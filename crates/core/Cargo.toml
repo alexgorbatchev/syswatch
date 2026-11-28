@@ -1,0 +1,43 @@
+[package]
+name = "syswatch-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "System sampling, process grouping and presentation models shared by the syswatch GUI and CLI"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+# default-features off drops `multithread`: sysinfo otherwise spins up a
+# rayon pool of one thread per core to refresh the process list.
+sysinfo = { version = "0.32", default-features = false, features = ["system", "disk", "network", "user"] }
+netwatch-sdk = "0.1"
+dirs = "5"
+# Latest-snapshot handoff the GUI can await; already in the tree through GPUI.
+async-channel = "2.5"
+# Local repository discovery/configuration only; no Git network transports.
+git2 = { version = "0.21", default-features = false }
+gix-url = "0.36"
+# Linux NVIDIA support is opt-in: it links libnvidia-ml, which only ships on
+# hosts with the proprietary driver installed.
+nvml-wrapper = { version = "0.12", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# IOReport + SMC bindings (Apple Silicon GPU temperature and power, no sudo).
+macpow = { version = "0.1", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[features]
+default = []
+gpu-nvidia = ["dep:nvml-wrapper"]

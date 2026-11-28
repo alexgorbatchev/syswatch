@@ -1,0 +1,19 @@
+//! Everything syswatch knows that does not depend on how it is shown.
+//!
+//! - [`collect`] samples the machine into [`collect::Snapshot`]s,
+//! - [`process_tree`] groups a snapshot's processes by project and tool,
+//! - [`history`] keeps the series graphs draw,
+//! - [`procs`] and [`dense`] turn those into presentation models: labels,
+//!   tones and series a frontend lays out without further arithmetic.
+//!
+//! Models carry semantic [`tone::Tone`]s rather than colours, so the GUI and
+//! the CLI resolve them against their own palettes.
+
+pub mod collect;
+pub mod dense;
+pub mod format;
+pub mod history;
+pub mod process_tree;
+pub mod procs;
+pub mod series;
+pub mod tone;

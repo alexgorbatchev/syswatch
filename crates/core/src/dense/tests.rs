@@ -1,0 +1,185 @@
+use super::*;
+use crate::collect::{DiskUsageTick, FanTick, InterfaceTick, ThermalZone};
+use crate::process_tree::GroupKey;
+use std::time::SystemTime;
+
+const GIB: u64 = 1024 * 1024 * 1024;
+
+fn snap(secs: u64) -> Snapshot {
+    let mut snap = Snapshot {
+        t: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
+        ..Default::default()
+    };
+    snap.host.hostname = "box".into();
+    snap.host.cpu_model = "AMD Ryzen 9".into();
+    snap.host.uptime_secs = 3660;
+    snap.cpu.usage_pct = 43.7;
+    snap.cpu.per_core = vec![25.0, 100.0];
+    snap.cpu.load_1 = 1.5;
+    snap.mem.total_bytes = 100 * GIB;
+    snap.mem.used_bytes = 28 * GIB;
+    snap.disk_io.read_rate = 90.0;
+    snap.disk_io.write_rate = 1900.0;
+    snap.net = vec![
+        InterfaceTick {
+            name: "lan0".into(),
+            is_up: true,
+            rx_rate: 10.0,
+            tx_rate: 400.0,
+            ..Default::default()
+        },
+        InterfaceTick {
+            name: "wifi0".into(),
+            is_up: true,
+            ..Default::default()
+        },
+        InterfaceTick {
+            name: "down0".into(),
+            rx_rate: 1e9,
+            ..Default::default()
+        },
+    ];
+    snap
+}
+
+fn history(samples: u64) -> History {
+    let mut history = History::default();
+    for secs in 0..samples {
+        history.push(&snap(secs));
+    }
+    history
+}
+
+#[test]
+fn cpu_reports_the_machine_and_its_graph_on_a_fixed_axis() {
+    let panel = CpuPanel::new(&snap(9), &history(5), 10);
+    assert_eq!(panel.subtitle, "AMD Ryzen 9 · 2 cores");
+    assert_eq!(panel.host, "syswatch  box  up 01:01");
+    assert_eq!(panel.graph.values.len(), 5);
+    assert_eq!(panel.graph.ceiling, 100.0);
+    assert_eq!(panel.load, [1.5, 0.0, 0.0]);
+    assert_eq!(panel.span, Some(Duration::from_secs(9)));
+    let mut unknown = snap(0);
+    unknown.cpu.per_core.clear();
+    let panel = CpuPanel::new(&unknown, &History::default(), 10);
+    assert_eq!(panel.subtitle, "AMD Ryzen 9");
+    assert_eq!(panel.span, None);
+}
+
+#[test]
+fn vitals_take_the_hottest_zone_and_fastest_fan() {
+    let zone = |temp_c| ThermalZone {
+        name: "cpu".into(),
+        temp_c,
+    };
+    let fan = |rpm| FanTick {
+        rpm,
+        ..Default::default()
+    };
+    let power = PowerTick {
+        thermal_zones: vec![zone(40.0), zone(f32::NAN), zone(93.0)],
+        fans: vec![fan(900), fan(1200)],
+        system_power_w: Some(12.5),
+        thermal_throttle_pct: Some(80),
+        ..Default::default()
+    };
+    let pressure = PressureTick {
+        cpu_some: 1.4,
+        ..Default::default()
+    };
+    let vitals = Vitals::new(&power, Some(&pressure));
+    assert_eq!(
+        vitals.temperature,
+        Some(Temperature {
+            celsius: 93.0,
+            hot: true,
+            share: 0.9
+        })
+    );
+    assert_eq!((vitals.fan_rpm, vitals.power_w), (Some(1200), Some(12.5)));
+    assert_eq!(vitals.cpu_pressure, Some(1.4));
+    assert_eq!(vitals.throttle, Some(Throttle::Capped(80)));
+    assert_eq!(Vitals::new(&PowerTick::default(), None), Vitals::default());
+}
+
+#[test]
+fn a_full_speed_limit_is_not_throttling() {
+    let power = PowerTick {
+        thermal_throttle_pct: Some(100),
+        ..Default::default()
+    };
+    assert_eq!(Vitals::new(&power, None).throttle, Some(Throttle::None));
+}
+
+#[test]
+fn memory_meters_use_their_own_denominators() {
+    let mut snap = snap(9);
+    let panel = MemPanel::new(&snap, &history(3), 10);
+    let shares: Vec<_> = panel.meters.iter().map(|m| m.share).collect();
+    assert_eq!(shares, [0.28, 0.72, 0.0]);
+    assert_eq!(panel.meters[1].kind, MeterKind::Headroom);
+    assert_eq!(panel.footer, "72.0 GB free");
+    assert_eq!(panel.resident.ceiling, (100 * GIB) as f64);
+    assert_eq!(panel.resident.average, (28 * GIB) as f64);
+
+    snap.mem.swap_total_bytes = 4 * GIB;
+    snap.mem.swap_used_bytes = GIB;
+    let panel = MemPanel::new(&snap, &history(3), 10);
+    assert_eq!(panel.meters[2].share, 0.25);
+    assert_eq!(panel.footer, "swap 1.0 GB / 4.0 GB");
+}
+
+#[test]
+fn the_network_mirror_shares_one_ceiling_and_names_the_busiest_link() {
+    let panel = NetPanel::new(&snap(9), &history(3), 10);
+    assert_eq!(panel.interface, "lan0");
+    assert_eq!(panel.interfaces_up, 2);
+    assert_eq!(panel.up.current, 400.0);
+    assert_eq!(panel.down.ceiling, panel.up.ceiling);
+    let offline = NetPanel::new(&Snapshot::default(), &History::default(), 10);
+    assert_eq!(offline.interface, "no link");
+}
+
+#[test]
+fn cores_keep_topology_order_and_their_own_history() {
+    let panel = CoresPanel::new(&snap(9), &history(4), 3);
+    assert_eq!(panel.cores.len(), 2);
+    assert_eq!(panel.cores[0].graph.values, [0.5, 0.5, 0.5]);
+    assert_eq!(panel.cores[1].graph.current, 1.0);
+    assert_eq!(panel.span, Some(Duration::from_secs(2)));
+    let fresh = CoresPanel::new(&snap(9), &History::default(), 3);
+    assert!(fresh.cores[0].graph.values.is_empty());
+}
+
+#[test]
+fn disk_hides_empty_filesystems_and_names_the_largest_device() {
+    let disk = |mount: &str, device: &str, total| DiskUsageTick {
+        mount_point: mount.into(),
+        device: device.into(),
+        total_bytes: total,
+        ..Default::default()
+    };
+    let mut snap = snap(9);
+    snap.disks = vec![
+        disk("/", "nvme0", 100),
+        disk("/proc", "proc", 0),
+        disk("/big", "sda", 900),
+    ];
+    let panel = DiskPanel::new(&snap, &history(3), 10);
+    assert_eq!(panel.device, "sda");
+    let mounts: Vec<_> = panel.volumes.iter().map(|v| v.mount.as_str()).collect();
+    assert_eq!(mounts, ["/", "/big"]);
+    assert_eq!(panel.read.ceiling, panel.write.ceiling);
+    assert_eq!(panel.write.ceiling, 2000.0);
+    assert_eq!(
+        DiskPanel::new(&Snapshot::default(), &History::default(), 10).device,
+        "disk"
+    );
+}
+
+#[test]
+fn recent_history_is_perceptually_scaled() {
+    let series = recent(&history(3), &GroupKey::Docker, 5);
+    assert_eq!(series.values, [0.0, 0.0, 0.0]);
+    assert_eq!(series.ceiling, 1.0);
+}
