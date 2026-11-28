@@ -33,8 +33,10 @@ rustPlatform.buildRustPackage {
   # The workspace's default members: the CLI and its core, without the GUI.
   nativeBuildInputs = [ pkg-config ];
 
-  # libgit2-sys builds its bundled libgit2; nixpkgs' hook asks for a system one.
-  env.LIBGIT2_NO_VENDOR = "0";
+  # nixpkgs' Rust hook asks libgit2-sys for a system libgit2; build the bundled
+  # one, which is the version the crate is tested with.
+  preBuild = "export LIBGIT2_NO_VENDOR=0";
+  preCheck = "export LIBGIT2_NO_VENDOR=0";
 
   # libpcap comes in through `netwatch-sdk`.
   buildInputs = [ libpcap ];
