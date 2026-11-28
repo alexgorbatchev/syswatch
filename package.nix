@@ -33,6 +33,9 @@ rustPlatform.buildRustPackage {
   # The workspace's default members: the CLI and its core, without the GUI.
   nativeBuildInputs = [ pkg-config ];
 
+  # libgit2-sys builds its bundled libgit2; nixpkgs' hook asks for a system one.
+  env.LIBGIT2_NO_VENDOR = "0";
+
   # libpcap comes in through `netwatch-sdk`.
   buildInputs = [ libpcap ];
 

@@ -468,123 +468,103 @@ fn parse_ss_process(field: &str) -> (Option<u32>, Option<String>) {
     (pid, name)
 }
 
-#[cfg(target_os = "macos")]
+/// Parse `lsof -F` output: one field per line, tagged by its first character.
+/// A process (`p`) or descriptor (`f`) line ends the connection before it.
+#[cfg(any(target_os = "macos", test))]
 fn parse_macos_lsof_connections(text: &str) -> Vec<ConnectionDetail> {
     let mut connections = Vec::new();
+    let mut current = ConnectionDetail {
+        protocol: String::new(),
+        local_addr: String::new(),
+        remote_addr: String::new(),
+        state: String::new(),
+        pid: None,
+        process_name: None,
+        kernel_rtt_us: None,
+    };
+    // Whether `current` has an address, and so is a connection.
+    let mut connected = false;
+    let address = |text: &str| text.trim_matches(|c| c == '[' || c == ']').to_string();
 
-    let mut pid: Option<u32> = None;
-    let mut process_name: Option<String> = None;
-    let mut protocol = String::new();
-    let mut state = String::new();
-    let mut local_addr = String::new();
-    let mut remote_addr = String::new();
-    let mut has_network = false;
-
-    for line in text.lines().filter(|line| !line.is_empty()) {
-        let tag = line.as_bytes()[0];
-        let value = &line[1..];
-
+    for line in text.lines() {
+        let Some(tag) = line.chars().next() else {
+            continue;
+        };
+        let value = &line[tag.len_utf8()..];
+        if matches!(tag, 'p' | 'f') && std::mem::take(&mut connected) {
+            connections.push(current.clone());
+        }
         match tag {
-            b'p' => {
-                flush_connection(
-                    &mut connections,
-                    &mut has_network,
-                    &protocol,
-                    &local_addr,
-                    &remote_addr,
-                    &state,
-                    pid,
-                    &process_name,
-                );
-                pid = value.parse().ok();
-                process_name = None;
+            'p' => {
+                current.pid = value.parse().ok();
+                current.process_name = None;
             }
-            b'c' => {
-                process_name = Some(value.to_string());
+            'c' => current.process_name = Some(value.to_string()),
+            'f' => {
+                current.protocol.clear();
+                current.state.clear();
             }
-            b'f' => {
-                flush_connection(
-                    &mut connections,
-                    &mut has_network,
-                    &protocol,
-                    &local_addr,
-                    &remote_addr,
-                    &state,
-                    pid,
-                    &process_name,
-                );
-                protocol.clear();
-                state.clear();
-            }
-            b'P' => {
-                protocol = value.to_string();
-            }
-            b'T' => {
-                if let Some(st) = value.strip_prefix("ST=") {
-                    state = st.to_string();
+            'P' => current.protocol = value.to_string(),
+            'T' => {
+                if let Some(state) = value.strip_prefix("ST=") {
+                    current.state = state.to_string();
                 }
             }
-            b'n' => {
-                if let Some(arrow_pos) = value.find("->") {
-                    local_addr = value[..arrow_pos]
-                        .trim_matches(|c| c == '[' || c == ']')
-                        .to_string();
-                    remote_addr = value[arrow_pos + 2..]
-                        .trim_matches(|c| c == '[' || c == ']')
-                        .to_string();
-                } else {
-                    local_addr = value.to_string();
-                    remote_addr = "*:*".to_string();
+            'n' => {
+                (current.local_addr, current.remote_addr) = match value.split_once("->") {
+                    Some((local, remote)) => (address(local), address(remote)),
+                    None => (value.to_string(), "*:*".to_string()),
                 };
-                has_network = true;
+                connected = true;
             }
             _ => {}
         }
     }
-
-    flush_connection(
-        &mut connections,
-        &mut has_network,
-        &protocol,
-        &local_addr,
-        &remote_addr,
-        &state,
-        pid,
-        &process_name,
-    );
-
-    connections
-}
-
-#[cfg(target_os = "macos")]
-fn flush_connection(
-    connections: &mut Vec<ConnectionDetail>,
-    has_network: &mut bool,
-    protocol: &str,
-    local_addr: &str,
-    remote_addr: &str,
-    state: &str,
-    pid: Option<u32>,
-    process_name: &Option<String>,
-) {
-    if !*has_network {
-        return;
+    if connected {
+        connections.push(current);
     }
-    connections.push(ConnectionDetail {
-        protocol: protocol.to_string(),
-        local_addr: local_addr.to_string(),
-        remote_addr: remote_addr.to_string(),
-        state: state.to_string(),
-        pid,
-        process_name: process_name.clone(),
-        kernel_rtt_us: None,
-    });
-    *has_network = false;
+    connections
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lsof_fields_group_into_one_connection_per_descriptor() {
+        let text = "p10\ncnode\nf5\nPTCP\nn127.0.0.1:80->[::1]:9000\nTST=ESTABLISHED\n\
+                    f6\nPUDP\nn*:5353\nf7\np11\ncssh\nf3\nPTCP\nn10.0.0.1:1->10.0.0.2:22\n";
+        let found = parse_macos_lsof_connections(text);
+        let summary: Vec<_> = found
+            .iter()
+            .map(|c| {
+                (
+                    c.pid,
+                    c.process_name.as_deref().unwrap_or(""),
+                    c.protocol.as_str(),
+                    c.state.as_str(),
+                    c.local_addr.as_str(),
+                    c.remote_addr.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (
+                    Some(10),
+                    "node",
+                    "TCP",
+                    "ESTABLISHED",
+                    "127.0.0.1:80",
+                    "::1]:9000"
+                ),
+                (Some(10), "node", "UDP", "", "*:5353", "*:*"),
+                (Some(11), "ssh", "TCP", "", "10.0.0.1:1", "10.0.0.2:22"),
+            ]
+        );
+        assert!(parse_macos_lsof_connections("").is_empty());
+    }
 
     #[test]
     fn empty_interfaces_yields_zero_rates() {
