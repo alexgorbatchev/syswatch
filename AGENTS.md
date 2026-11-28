@@ -11,19 +11,36 @@ shaped around his workflow. Prioritize his explicit product decisions over
 preserving upstream presentation or feature parity. Dense is the primary design
 target: understand which projects and tools consume resources, including helpers.
 
+SysWatch is a GPUI desktop app with a companion CLI.
+
 ## Commands
 
-- Run Dense: `cargo run --locked -- --dense`.
-- Test: `cargo test --locked`.
-- Format: `cargo fmt --all -- --check`.
-- Lint: `cargo clippy --locked -- -W clippy::all`.
-- Build the local executable: `cargo build --release --locked`.
-- Preview the built app: `./target/release/syswatch --dense`.
+- Prepare dependencies: `just setup`.
+- Launch the app: `just run`.
+- Run the CLI: `just cli procs tree`; in agent mode: `just cli-ai procs tree`.
+- Test one crate: `just core test [name]`, `just terminal test [name]` (the CLI),
+  `just gui test [name]`. Affected crates: `just test-affected [base]`.
+- Full validation: `just check`. Coverage gate: `just coverage`.
+- Render the app's states to PNG without a display:
+  `just gui screenshots [directory] [samples]`.
+- Build into `bin/`: `just build`.
+- On Linux run GUI cargo commands through `just`: its recipes find libraries
+  whose `-dev` packages are not installed.
+
+## Layout
+
+- `crates/core`: sampling, grouping and presentation models. No UI dependency.
+- `crates/gui`: the app. `components/` holds reusable drawing pieces, `dense/`
+  the view, `theme.rs` every colour, `command.rs` every key.
+- `crates/cli`: the `syswatch` command, on `cli-command-kit`.
+- `skills/syswatch/SKILL.md`: the CLI's agent skill.
 
 ## Product intent
 
 - Preserve Dense's panel layout and dotted graphs while using the shared
   project/application tree for its process panel.
+- Print the same process tree, fully expanded, from `syswatch procs tree` for
+  people and for agents (`AGENT=1`).
 - Keep repository → checkout/worktree → tool → helpers/PIDs as distinct rows.
   Never flatten a repository and process into a combined label or remove the
   project/folder hierarchy merely because it contains one PID.
@@ -69,32 +86,35 @@ target: understand which projects and tools consume resources, including helpers
 
 - Read applicable skills and inspect source, dependencies, and repository state
   before editing. Ground implementation and completion claims in tool evidence.
-- Reuse `src/process_tree.rs` and `src/process_tree/` for grouping, ranking,
-  ownership, and stable row identities in every process view. Build a view's
-  rows through `App::tree_rows` so drawing and key handling agree. Draw every
-  process list with `TreeTable` in `src/ui/tree.rs`, styled after Dense; views
-  supply only columns. Keep Dense's panels and other boxes in `src/ui/dense/`.
-  Avoid separate grouping or list rendering that drifts between views.
-- Keep grouping snapshot-based so replay and timeline scrubbing agree with live
-  views. Persist new attribution metadata in recordings, and version incompatible
-  postcard schema changes explicitly.
+- Use `crates/core/src/process_tree.rs` and its modules for grouping, ranking,
+  ownership and stable row identities. Build every frontend's rows through
+  `ProcessTable` in `crates/core/src/procs.rs`, and every Dense panel's data in
+  `crates/core/src/dense.rs`. Frontends lay out, color and print; they never
+  group, total or derive a statistic.
+- Carry emphasis as `Tone` and resolve it to colors in the frontend.
+- Keep grouping snapshot-based so it depends only on the displayed sample.
+- Sample only what a frontend shows: request it through `Probes`.
+- Keep process refreshes on their own sysinfo `System`. Sharing the aggregate
+  CPU instance divides process time by the wrong interval.
+- Pin `gpui-pre` and `gpui-pre-platform` to the same exact version.
 - Collect process/container metadata read-only. Keep actual OS PIDs and parent
   PIDs intact; display grouping must not fabricate process ancestry.
-- Scrub new externally sourced strings in `src/collect/sanitize.rs` before
+- Scrub new externally sourced strings in `crates/core/src/collect/sanitize.rs` before
   display, including fields introduced for grouping.
 - For runtime behavior changes, update a test file and require 90% code coverage
   excluding `scripts/`. Use red/green tests, then temporarily disable the change
   and confirm the tests fail. Report checks and coverage actually measured.
-- Test aggregation without double counting, navigation, stable selection,
-  narrow-terminal columns, and replay where the change affects them. Use
-  termctrl for interactive terminal verification.
+- Test aggregation without double counting, navigation, stable selection and
+  narrow windows where the change affects them. Use `just gui screenshots` for
+  visual verification of the app and termctrl for the CLI.
 - Use `rg` or codegraph for searches, `.tmp/` for temporary artifacts, and
   `.workspaces/` for worktrees. Never use heredocs.
 - Preserve unrelated work and unowned files. Stop and resync on concurrent index
   changes or Git conflicts; never stage, reset, or commit another agent's work.
-- Update `docs/REFERENCE.md` for user-visible behavior changes. If a CLI usage
-  skill exists, update it alongside changes to commands, flags, defaults, output,
-  environment variables, or side effects.
+- Update `docs/REFERENCE.md` for user-visible behavior changes. Update
+  `skills/syswatch/SKILL.md` and its `last_modified` in the same change as any
+  CLI command, argument, flag, default, output, environment variable or side
+  effect.
 - Persist standing guidance here by updating the relevant rule in place. Keep
   task history, progress, handoffs, and temporary approvals out of this file.
 - Never publish releases, tags, packages, or production deployments without

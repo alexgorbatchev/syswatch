@@ -1,124 +1,87 @@
-<p align="center">
-  <h1 align="center">SysWatch</h1>
-  <p align="center">
-    <strong>System diagnostics in your terminal.</strong>
-  </p>
-  <p align="center">
-    <a href="https://github.com/alexgorbatchev/syswatch/releases"><img src="https://img.shields.io/github/v/release/alexgorbatchev/syswatch" alt="Release"></a>
-    <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-blue" alt="Platform">
-    <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
-  </p>
-</p>
+`syswatch` shows which projects and tools are using your computer. It is a desktop resource monitor for macOS and Linux that groups processes by repository, with a command that prints the same process tree for people and agents.
 
-<p align="center">
-  <img src="demo-dense.gif" alt="SysWatch Dense: CPU, memory, network, per-core activity, disk throughput and processes on one screen" width="900">
-</p>
+# What It Does
 
-<p align="center">
-  <em>Live system activity in <code>syswatch --dense</code>.</em>
-</p>
+- **One dense window**: CPU, memory, network, cores, disks and processes share one screen of dotted graphs.
+- **Projects, not PIDs**: Processes group by repository, checkout, tool and helper, so a build and everything it spawned read as one row.
+- **Containers stay together**: Docker containers and their processes form their own group.
+- **Whole-machine numbers**: CPU percentages are shares of the machine, so rows compare directly.
+- **Scriptable**: `syswatch procs tree` prints the fully expanded tree, compactly when `AGENT=1`.
+- **Read-only**: It never signals or changes a process, and needs no elevated privileges.
 
-Monitor CPU, memory, disks, processes, GPU, power and network activity on macOS and Linux. Scrub recent history, record sessions, and investigate spikes with heuristic anomaly cards. SysWatch is read-only and runs without sudo; available measurements depend on your platform and permissions.
+# How It Works
 
-## Install
+- The app samples the machine every second and draws the newest sample at the right edge of every graph.
+- Each process belongs to the repository its working directory is in. A helper working in another project counts toward that project.
+- Select a row to see its owners, executables, working directory, owning tool and command. Expand it to see what it is made of.
+- Press `1`–`6` to zoom a panel, `p` to pause, and `?` for every key.
+- The command measures CPU use for a second, prints the tree and exits.
 
-Download a versioned archive for your platform from this fork's
-[GitHub Releases](https://github.com/alexgorbatchev/syswatch/releases).
-The release workflow packages macOS and Linux binaries (x86_64 and aarch64),
-static Linux variants, and an armv5te static build for older NAS hardware.
-Each archive contains `syswatch` and its MIT license; `SHA256SUMS` covers all archives.
+# How it Really Works
 
-1. Download your archive and `SHA256SUMS` from the same release.
-2. Verify the archive with `sha256sum --ignore-missing -c SHA256SUMS` on Linux,
-   or `shasum -a 256 <archive>` on macOS and compare it with `SHA256SUMS`.
-   Stop if the checksum differs.
-3. Extract the archive with `tar xzf <archive>`, then install the executable in
-   a directory on your `PATH`, for example `install -m 755 syswatch ~/.local/bin/syswatch`
-   after creating `~/.local/bin` and adding it to your `PATH`.
+- Repositories are identified from the local `origin` remote without contacting it. Repositories without a network remote combine by directory name, with a row for each checkout.
+- Graph statistics cover exactly what is visible: a peak that has scrolled off is not reported. Time labels come from measured sample times.
+- Process CPU and memory refresh every three seconds, aggregate readings every second, so the two can differ within a frame.
+- Processes without a known working directory group by application. `[system]` marks groups made only of operating system helpers, which sort last.
+- Rows sort by 5% CPU bands, then repositories first, then name, so small changes do not reorder them.
+- Reading other users' processes depends on your permissions. Missing details stay blank rather than estimated.
+- `syswatch` writes results to stdout and errors to stderr. It exits `0` on success, `1` on failure and `2` on invalid arguments.
 
-Package-manager distributions of upstream SysWatch do not contain this fork's changes.
+# Installation
 
-## Run
+Download the `syswatch` command for your platform from the [latest release](https://github.com/alexgorbatchev/syswatch/releases/latest). `SHA256SUMS` covers every archive. The desktop app has no packaged release.
 
-```bash
-syswatch                       # twelve tabs, default 1 Hz refresh
-syswatch --lite                # one 80×24 screen
-syswatch --dense               # all main subsystems, designed for 130×44
-syswatch --tab procs           # start on Processes
+```sh
+curl -LO https://github.com/alexgorbatchev/syswatch/releases/download/vX.X.X/syswatch-macos-aarch64-X.X.X.tar.gz
+tar xzf syswatch-macos-aarch64-X.X.X.tar.gz
 ```
 
-`1`–`9`, `0`, `-` and `+` switch tabs. `V` cycles views, `?` shows help, `q` quits.
-Use `←` / `→` to scrub recent history and `End` to return live.
+# Quick Start
 
-[Every keybinding](docs/REFERENCE.md#keys) · [Full-view demo](demo.gif)
+Show every project, tool and process:
 
-## The tabs
-
-| Key | Tab | Shows |
-|---|---|---|
-| 1 | Overview | Activity across subsystems |
-| 2 | CPU | Application/project CPU totals, waiting pressure, process details and core activity |
-| 3 | Memory | Memory use, swap and pressure |
-| 4 | Disks | Disk read/write activity |
-| 5 | Filesystems | Capacity, inode use and mounts |
-| 6 | Procs | Processes, resource use, sorting and filtering |
-| 7 | GPU | Utilisation and memory, where available |
-| 8 | Power | Battery and available power measurements |
-| 9 | Services | systemd or launchd services |
-| 0 | Net | Network traffic |
-| - | Timeline | Session events and history scrubbing |
-| + | Insights | Anomalies and suggested tabs to investigate |
-
-## Views
-
-| View | Size | For |
-|---|---|---|
-| Full | Tabbed | Exploring individual subsystems |
-| Lite (`--lite`) | 80×24 | SSH sessions and small terminals |
-| Dense (`--dense`) | Designed for 130×44 | CPU, memory, network, cores, disk and processes together |
-
-In Dense, `1`–`6` zoom a panel and `Esc` restores the grid.
-[View details](docs/REFERENCE.md#dense-view) · [Lite demo](demo-lite.gif)
-
-## Record and report
-
-Press `R` to record an interactive session or `S` to save a snapshot.
-
-```bash
-syswatch --record --keep 24h          # foreground recording without a TUI
-syswatch --replay session.swr         # replay a recording
-syswatch snapshot --json             # one live sample
-syswatch why                         # sample for 30s, explain detected anomalies
-syswatch diff before.swr after.swr   # compare recordings
+```sh
+syswatch procs tree
 ```
 
-Live scrubbing holds 120 samples (two minutes at the default refresh rate).
-Record longer sessions to disk. Headless recording rotates files and prunes old
-chunks according to `--keep`; it runs until stopped.
-[Recording and report details](docs/REFERENCE.md#whats-distinctive).
+Sample Output:
 
-## Docs
+```text
+box  3 groups · 5 PIDs · cpu 43.7% · mem 34.0 GB / 124.0 GB
 
-| | |
-|---|---|
-| [Reference](docs/REFERENCE.md) | Controls, views, recording and reports |
-| [Platform support](docs/REFERENCE.md#scope) | Sensors, permissions, NVIDIA support and ZFS |
-| [Architecture](docs/REFERENCE.md#architecture) | Collectors, history, rendering and refresh model |
-| [Security](SECURITY.md) | Security policy |
+APPLICATION / PROJECT  PROCS  PID  CPU       MEM
+ owner/repo               3       37%    1.5 GB
+╰─  ~/work/repo           3       37%    1.5 GB
+   ╰─  zed                3       37%    1.5 GB
+      ├  zed                   10  20%  512.0 MB
+      ╰─  rust-analyzer   2       17%    1.0 GB
+```
 
-## Related
+Show projects only, for an agent:
 
-[NetWatch](https://github.com/matthart1983/netwatch) covers network diagnostics;
-[DiskWatch](https://github.com/matthart1983/diskwatch) covers disk activity.
-They share the terminal layout and palette.
+```sh
+AGENT=1 syswatch procs tree | grep -E '^- '
+```
 
-## Thanks
+# Options & Flags
 
-Community packagers maintain the Nix and Arch packages.
-[Repology](https://repology.org/project/syswatch/versions) tracks package versions.
-File packaging issues with the packagers and
-[SysWatch bugs here](https://github.com/matthart1983/syswatch/issues).
+`syswatch`
 
-## License
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--help` | `-h` | | Show help for any command |
+| `--version` | `-V` | | Show the version |
 
-MIT
+`syswatch procs tree`
+
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--interval <MS>` | | `1000` | How long to measure CPU use, from 100 to 5000 milliseconds |
+
+`syswatch skill` prints how to install the agent skill, and `syswatch skill install <dir>` installs it.
+
+Set `AGENT=1` for compact output, and `NO_COLOR` for uncoloured terminal output. Human output and the app use [Nerd Font](https://www.nerdfonts.com/) icons; the app bundles its font.
+
+# License
+
+[MIT License](LICENSE), copyright 2026 Matt Hartley.

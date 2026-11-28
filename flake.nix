@@ -1,5 +1,5 @@
 {
-  description = "syswatch — single-host system diagnostics TUI";
+  description = "syswatch — which projects and tools use this computer";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";

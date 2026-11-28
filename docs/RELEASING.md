@@ -1,12 +1,12 @@
 ---
 created_on: 2026-10-30 20:37
-last_modified: 2026-10-30 20:37
+last_modified: 2026-11-28 13:52
 status: current
 ---
 
 # GitHub releases
 
-This fork distributes binaries through `alexgorbatchev/syswatch` GitHub Releases.
+This fork distributes the `syswatch` command through `alexgorbatchev/syswatch` GitHub Releases.
 The workflow uses the repository's automatic `GITHUB_TOKEN`; crates.io and
 upstream's Homebrew tap are not publication destinations.
 
@@ -22,8 +22,9 @@ upstream's Homebrew tap are not publication destinations.
 
 ## Publish
 
-1. Set the intended version in `Cargo.toml`, regenerate `Cargo.lock`, and keep
-   the Nix package version aligned. Commit and push the verified changes.
+1. Set the intended version in the workspace section of `Cargo.toml` and
+   regenerate `Cargo.lock`; the Nix package reads the same version. Commit and
+   push the verified changes.
 2. Create a new tag matching the package version exactly, for example
    `git tag -a v0.14.3 -m 'SysWatch 0.14.3'`, then `git push origin v0.14.3`.
    Never replace an existing tag. A tag/version mismatch fails the build.

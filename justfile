@@ -1,9 +1,51 @@
 set positional-arguments
 
-# Build the optimized executable.
-build:
-    cargo build --release --locked
+mod core 'crates/core'
+mod terminal 'crates/cli'
+mod gui 'crates/gui'
 
-# Build and run; forward all arguments unchanged (e.g. just run --dense).
-run *args:
-    cargo run --release --locked -- "$@"
+default:
+    @just --list
+
+# Prepare development dependencies
+setup:
+    cargo fetch --locked
+    just gui setup
+
+# Launch the desktop app
+run: (gui::run)
+
+# Run the CLI in human-facing mode
+cli *args:
+    @just terminal run "$@"
+
+# Run the CLI in agent-facing token-conservative mode
+cli-ai *args:
+    @just terminal run-ai "$@"
+
+# Run every test
+test: core::test terminal::test gui::test
+
+# Run only the tests of crates that differ from a base revision
+test-affected base="":
+    bash scripts/test-affected.sh {{ base }}
+
+# Apply formatting
+fmt:
+    cargo fmt --all
+
+# Fail on unformatted files without rewriting them
+fmt-check:
+    cargo fmt --all -- --check
+
+# Run Clippy with warnings as errors
+lint: core::lint terminal::lint gui::lint
+
+# Require 90% line and function coverage in every crate
+coverage: core::coverage terminal::coverage gui::coverage
+
+# Validate without modifying files
+check: fmt-check lint test
+
+# Build release binaries into bin/
+build: terminal::build gui::build
