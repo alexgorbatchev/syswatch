@@ -1,0 +1,48 @@
+use super::*;
+use gpui::TestAppContext;
+use std::time::{Duration, Instant};
+
+#[gpui::test]
+fn launching_opens_one_window_and_samples_this_machine(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| launch(cx).unwrap());
+    assert_eq!(cx.windows().len(), 1);
+    let window = cx.windows()[0].downcast::<DenseView>().unwrap();
+    let started = Instant::now();
+    loop {
+        cx.run_until_parked();
+        let rows = window
+            .read_with(cx, |view, cx| view.processes().read(cx).table().rows.len())
+            .unwrap();
+        if rows > 0 {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "no sample");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[gpui::test]
+fn a_live_monitor_pauses_its_collector(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let monitor = cx.new(|cx| Monitor::live(1000, cx));
+    monitor.update(cx, |monitor, cx| monitor.toggle_pause(cx));
+    assert!(monitor.read_with(cx, |monitor, _| monitor.paused()));
+}
+
+#[test]
+fn bundled_fonts_carry_the_family_the_views_ask_for() {
+    let fonts = [
+        &include_bytes!("../assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf")[..],
+        include_bytes!("../assets/fonts/JetBrainsMonoNerdFontMono-Bold.ttf"),
+    ];
+    for font in fonts {
+        // Name records store the family as UTF-16BE.
+        let family: Vec<u8> = "JetBrainsMono"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        assert!(font.windows(family.len()).any(|bytes| bytes == family));
+    }
+    assert!(FONT.starts_with("JetBrainsMono"));
+}

@@ -1,24 +1,24 @@
-pub mod collector;
-pub mod command;
+mod collector;
+mod command;
 mod containers;
 #[cfg(target_os = "macos")]
-pub mod disk_macos;
-pub mod gpu;
+mod disk_macos;
+mod gpu;
 #[cfg(target_os = "macos")]
-pub mod macos_sampler;
-pub mod model;
-pub mod power;
-pub mod proc_bandwidth;
-pub mod proc_gpu;
-pub mod proc_memory;
-pub mod process_scope;
-pub mod projects;
-pub mod ring;
-pub mod sanitize;
-pub mod services;
-pub mod worker;
+mod macos_sampler;
+mod model;
+mod power;
+mod proc_bandwidth;
+mod proc_gpu;
+mod proc_memory;
+pub(crate) mod process_scope;
+mod projects;
+mod ring;
+mod sanitize;
+mod services;
+mod worker;
 
 pub use collector::{Collector, Probes};
 pub use model::*;
 pub use ring::Ring;
-pub use worker::CollectorHandle;
+pub use worker::{CollectorHandle, MAX_TICK_MS, MIN_TICK_MS};

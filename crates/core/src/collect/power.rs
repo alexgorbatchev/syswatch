@@ -126,10 +126,10 @@ fn sample_inner() -> PowerTick {
                     tick.system_power_w = derive_linux_power_w(&path);
                     tick.battery = Some(bat);
                 }
-                Some("Mains") | Some("UPS") => {
-                    if read_trim(&path.join("online")).as_deref() == Some("1") {
-                        tick.source = PowerSource::Ac;
-                    }
+                Some("Mains") | Some("UPS")
+                    if read_trim(&path.join("online")).as_deref() == Some("1") =>
+                {
+                    tick.source = PowerSource::Ac;
                 }
                 _ => {}
             }
@@ -294,10 +294,12 @@ fn parse_macos_pmset_throttle(text: &str) -> u32 {
 // Gated to (linux | test) so non-Linux release builds don't warn dead.
 #[cfg(any(target_os = "linux", test))]
 fn parse_linux_battery(path: &std::path::Path) -> BatteryTick {
-    let mut bat = BatteryTick::default();
-    bat.charge_pct = read_trim(&path.join("capacity"))
-        .and_then(|s| s.parse::<f32>().ok())
-        .unwrap_or(0.0);
+    let mut bat = BatteryTick {
+        charge_pct: read_trim(&path.join("capacity"))
+            .and_then(|s| s.parse::<f32>().ok())
+            .unwrap_or(0.0),
+        ..Default::default()
+    };
     let status = read_trim(&path.join("status")).unwrap_or_default();
     bat.is_charging = status.eq_ignore_ascii_case("Charging");
     bat.fully_charged = status.eq_ignore_ascii_case("Full");

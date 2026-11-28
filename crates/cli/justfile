@@ -1,0 +1,36 @@
+set positional-arguments
+
+# Run in human-facing mode
+run *args:
+    @cargo run --quiet --locked -p syswatch -- "$@"
+
+# Run in agent-facing token-conservative mode
+run-ai *args:
+    @AGENT=1 cargo run --quiet --locked -p syswatch -- "$@"
+
+# Run the tests; a name filters them
+test *filter:
+    cargo test --locked -p syswatch "$@"
+
+# Run only the tests that differ from a base revision
+test-affected base="":
+    bash ../../scripts/test-affected.sh {{ base }}
+
+lint:
+    cargo clippy --locked -p syswatch --all-targets -- -D warnings
+
+fmt-check:
+    cargo fmt -p syswatch -- --check
+
+# Validate without modifying files
+check: fmt-check lint test
+
+# main.rs only wires the process to the tested library
+coverage:
+    cargo llvm-cov --locked -p syswatch --ignore-filename-regex 'crates/(core|gui)/|/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90
+
+# Build the release binary into bin/
+build:
+    cargo build --release --locked -p syswatch
+    mkdir -p ../../bin
+    cp ../../target/release/syswatch ../../bin/

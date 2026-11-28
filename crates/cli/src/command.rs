@@ -2,7 +2,7 @@
 
 use cli_command_kit::clap::{value_parser, Arg, Command};
 use cli_command_kit::{setup, HelpOptions, Mode, QuickstartItem, SkillSource, TechInfo};
-use syswatch_core::collect::worker::{MAX_TICK_MS, MIN_TICK_MS};
+use syswatch_core::collect::{MAX_TICK_MS, MIN_TICK_MS};
 
 use crate::Failure;
 

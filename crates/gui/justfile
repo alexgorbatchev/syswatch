@@ -1,0 +1,43 @@
+set positional-arguments
+
+# Where setup links libraries whose -dev packages are not installed.
+export LIBRARY_PATH := source_directory() / "../../.cache/linkdeps"
+
+# Make the linked system libraries available
+setup:
+    bash ../../scripts/link-linux-libs.sh
+
+# Launch the desktop app
+run: setup
+    cargo run --release --locked -p syswatch-gui
+
+# Run the tests; a name filters them
+test *filter: setup
+    cargo test --locked -p syswatch-gui --lib "$@"
+
+# Run only the tests that differ from a base revision
+test-affected base="":
+    bash ../../scripts/test-affected.sh {{ base }}
+
+# Render the view's states to PNG files without a display
+screenshots directory="../../.tmp/screenshots" samples="60": setup
+    cargo run --locked -p syswatch-gui --example screenshots -- {{ directory }} {{ samples }}
+
+lint: setup
+    cargo clippy --locked -p syswatch-gui --all-targets -- -D warnings
+
+fmt-check:
+    cargo fmt -p syswatch-gui -- --check
+
+# Validate without modifying files
+check: fmt-check lint test
+
+# main.rs only wires the process to the tested library
+coverage: setup
+    cargo llvm-cov --locked -p syswatch-gui --lib --ignore-filename-regex 'crates/(core|cli)/|/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90
+
+# Build the release binary into bin/
+build: setup
+    cargo build --release --locked -p syswatch-gui
+    mkdir -p ../../bin
+    cp ../../target/release/syswatch-gui ../../bin/

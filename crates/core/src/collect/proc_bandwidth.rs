@@ -593,7 +593,7 @@ mod tests {
         // zero rates. We don't assert empty because the host running
         // tests typically has active sockets.
         let map = compute_approx(&[]);
-        for (_pid, (rx, tx)) in &map {
+        for (rx, tx) in map.values() {
             assert_eq!(*rx, 0.0);
             assert_eq!(*tx, 0.0);
         }

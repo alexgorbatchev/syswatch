@@ -52,6 +52,17 @@ impl Probes {
     };
 }
 
+/// Device-level cumulative (read, written) bytes where the platform has them.
+#[cfg(target_os = "macos")]
+fn device_io() -> Option<(u64, u64)> {
+    super::disk_macos::collect_block_io()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn device_io() -> Option<(u64, u64)> {
+    None
+}
+
 /// Refresh only fields `collect_procs` reads. Users and commands never change
 /// once set; executables and working directories are re-read every scan so
 /// exec/chdir update application and project attribution.
@@ -438,20 +449,11 @@ impl Collector {
         // then summing per-process counters as the last resort.
         let (read_total, write_total) = netwatch_sdk::collectors::disk::collect_disk_io()
             .map(|io| (io.read_bytes, io.write_bytes))
-            .or_else(|| {
-                #[cfg(target_os = "macos")]
-                {
-                    super::disk_macos::collect_block_io()
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    None
-                }
-            })
+            .or_else(device_io)
             .unwrap_or_else(|| {
                 let mut r = 0u64;
                 let mut w = 0u64;
-                for (_pid, p) in self.procs.processes() {
+                for p in self.procs.processes().values() {
                     let io = p.disk_usage();
                     r = r.saturating_add(io.total_read_bytes);
                     w = w.saturating_add(io.total_written_bytes);

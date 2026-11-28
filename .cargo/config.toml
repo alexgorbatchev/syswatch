@@ -1,0 +1,4 @@
+[env]
+# Load fontconfig when the app starts instead of linking it, so building needs
+# no fontconfig headers or pkg-config.
+RUST_FONTCONFIG_DLOPEN = "on"

@@ -78,6 +78,7 @@ fn sample_inner() -> Option<Vec<ServiceTick>> {
     None
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub fn parse_launchctl_list(text: &str) -> Vec<ServiceTick> {
     let mut out = Vec::new();
     for (i, line) in text.lines().enumerate() {

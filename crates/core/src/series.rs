@@ -97,6 +97,11 @@ pub fn perceptual(share: f64) -> f64 {
 pub struct EasedCeiling(f64);
 
 impl EasedCeiling {
+    /// The ceiling as last drawn.
+    pub fn current(&self) -> f64 {
+        self.0
+    }
+
     /// Move toward `target` and return the ceiling to draw with.
     pub fn follow(&mut self, target: f64) -> f64 {
         self.0 = if target >= self.0 {

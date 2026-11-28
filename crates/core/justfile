@@ -1,0 +1,21 @@
+set positional-arguments
+
+# Run the tests; a name filters them
+test *filter:
+    cargo test --locked -p syswatch-core "$@"
+
+# Run only the tests that differ from a base revision
+test-affected base="":
+    bash ../../scripts/test-affected.sh {{ base }}
+
+lint:
+    cargo clippy --locked -p syswatch-core --all-targets -- -D warnings
+
+fmt-check:
+    cargo fmt -p syswatch-core -- --check
+
+# Validate without modifying files
+check: fmt-check lint test
+
+coverage:
+    cargo llvm-cov --locked -p syswatch-core --ignore-filename-regex 'crates/(cli|gui)/|/tests(/|\.rs)' --fail-under-lines 90 --fail-under-functions 90

@@ -53,7 +53,7 @@ pub fn rate(bytes_per_sec: f64) -> String {
 pub fn span(span: Option<Duration>) -> String {
     match span.map(|span| span.as_secs_f64().round() as u64) {
         None | Some(0) => "--".into(),
-        Some(s) if s < 90 => format!("{s}s"),
+        Some(s) if s < 600 => format!("{s}s"),
         Some(s) if s < 5400 => format!("{}m", s / 60),
         Some(s) => format!("{}h", s / 3600),
     }
@@ -155,7 +155,8 @@ mod tests {
         assert_eq!(span(None), "--");
         assert_eq!(span(secs(0)), "--");
         assert_eq!(span(secs(72)), "72s");
-        assert_eq!(span(secs(120)), "2m");
+        assert_eq!(span(secs(176)), "176s");
+        assert_eq!(span(secs(600)), "10m");
         assert_eq!(span(secs(7200)), "2h");
         assert_eq!(uptime(3660), "01:01");
         assert_eq!(uptime(39 * 86_400 + 8 * 3600 + 51 * 60), "39d 08:51");
