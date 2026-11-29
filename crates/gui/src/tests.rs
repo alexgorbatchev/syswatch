@@ -48,6 +48,19 @@ fn a_live_monitor_pauses_its_collector(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn the_window_opens_within_the_display() {
+    for (display, expected) in [
+        ((2560., 1440.), (1400., 940.)),
+        ((1400., 980.), (1400., 940.)),
+        ((1024., 668.), (1024., 628.)),
+        ((320., 240.), (640., 400.)),
+    ] {
+        let opened = opening_size(size(px(display.0), px(display.1)));
+        assert_eq!(opened, size(px(expected.0), px(expected.1)), "{display:?}");
+    }
+}
+
+#[test]
 fn bundled_fonts_carry_the_family_the_views_ask_for() {
     let fonts = [
         &include_bytes!("../assets/fonts/MapleMonoNormal-NF-Regular.ttf")[..],

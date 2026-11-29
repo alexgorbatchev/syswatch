@@ -198,7 +198,12 @@ impl NetPanel {
         Series::share_ceiling(&mut down_series, &mut up_series);
         Self {
             interface: up()
-                .max_by(|a, b| (a.rx_rate + a.tx_rate).total_cmp(&(b.rx_rate + b.tx_rate)))
+                // Idle links tie on rate; the one that carried most stays named.
+                .max_by(|a, b| {
+                    (a.rx_rate + a.tx_rate)
+                        .total_cmp(&(b.rx_rate + b.tx_rate))
+                        .then((a.rx_bytes + a.tx_bytes).cmp(&(b.rx_bytes + b.tx_bytes)))
+                })
                 .map_or_else(|| "no link".into(), |i| i.name.clone()),
             interfaces_up: up().count(),
             down: down_series,

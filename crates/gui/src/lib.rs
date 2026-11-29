@@ -13,8 +13,8 @@ use std::borrow::Cow;
 
 use anyhow::Context as _;
 use gpui::{
-    actions, px, size, App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, SharedString,
-    TitlebarOptions, WindowBounds, WindowOptions,
+    actions, px, size, App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, Pixels,
+    SharedString, Size, TitlebarOptions, WindowAppearance, WindowBounds, WindowOptions,
 };
 
 pub mod command;
@@ -33,6 +33,10 @@ use theme::Theme;
 pub const FONT: &str = "Maple Mono Normal NF";
 
 const TICK_MS: u64 = 1000;
+const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(940.));
+const WINDOW_MIN_SIZE: Size<Pixels> = size(px(640.), px(400.));
+/// No smaller than any desktop title bar.
+const TITLE_BAR: Pixels = px(40.);
 
 actions!(syswatch, [Quit]);
 
@@ -67,6 +71,13 @@ fn init_ely(cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The window opens at its preferred size where the display has room for it
+/// and its title bar.
+fn opening_size(display: Size<Pixels>) -> Size<Pixels> {
+    let room = size(display.width, display.height - TITLE_BAR);
+    WINDOW_SIZE.min(&room).max(&WINDOW_MIN_SIZE)
+}
+
 /// Open the app's window over live samples.
 pub fn launch(cx: &mut App) -> anyhow::Result<()> {
     init(cx)?;
@@ -81,11 +92,19 @@ pub fn launch(cx: &mut App) -> anyhow::Result<()> {
     })
     .detach();
     let monitor = cx.new(|cx| Monitor::live(TICK_MS, cx));
-    let bounds = Bounds::centered(None, size(px(1400.), px(940.)), cx);
+    // The title bar and borders match the window, whatever the system theme.
+    cx.set_window_appearance(Some(WindowAppearance::Dark));
+    let bounds = match cx.primary_display() {
+        Some(display) => {
+            let visible = display.visible_bounds();
+            Bounds::centered_at(visible.center(), opening_size(visible.size))
+        }
+        None => Bounds::centered(None, WINDOW_SIZE, cx),
+    };
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(640.), px(400.))),
+            window_min_size: Some(WINDOW_MIN_SIZE),
             titlebar: Some(TitlebarOptions {
                 title: Some(SharedString::from("syswatch")),
                 ..Default::default()

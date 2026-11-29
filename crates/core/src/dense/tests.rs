@@ -136,6 +136,13 @@ fn the_network_mirror_shares_one_ceiling_and_names_the_busiest_link() {
     assert_eq!(panel.interfaces_up, 2);
     assert_eq!(panel.up.current, 400.0);
     assert_eq!(panel.down.ceiling, panel.up.ceiling);
+    let mut idle = snap(9);
+    for (interface, carried) in idle.net.iter_mut().zip([5, 3, 9]) {
+        (interface.rx_rate, interface.tx_rate) = (0.0, 0.0);
+        interface.rx_bytes = carried;
+    }
+    let panel = NetPanel::new(&idle, &history(3), 10);
+    assert_eq!(panel.interface, "lan0");
     let offline = NetPanel::new(&Snapshot::default(), &History::default(), 10);
     assert_eq!(offline.interface, "no link");
 }
