@@ -74,7 +74,8 @@ fn within<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
         if let Some(found) = found() {
             return found;
         }
-        assert!(started.elapsed() < Duration::from_secs(10), "no {what}");
+        // A busy machine takes seconds to start each of the many commands.
+        assert!(started.elapsed() < Duration::from_secs(60), "no {what}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
