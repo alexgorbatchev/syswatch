@@ -21,3 +21,6 @@ syswatch-core = { workspace = true }
 anyhow = { workspace = true }
 cli-command-kit = { git = "https://github.com/alexgorbatchev/cli-command-kit-rust.git", rev = "3a1684cf6345a2a5389804c2f09d241f4e11539c" }
 comfy-table = { version = "8.0", default-features = false, features = ["custom_styling"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }

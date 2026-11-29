@@ -394,7 +394,7 @@ fn application_expansion_is_independent_in_each_directory_and_survives_reorderin
 
 #[test]
 fn home_directories_sort_before_other_names_after_repositories_in_each_cpu_band() {
-    let home = dirs::home_dir().unwrap();
+    let home = std::path::Path::new("/home/alex");
     let mut procs = vec![
         in_directory(1, "/bin/node", home.to_str(), 8.0),
         in_directory(2, "/bin/node", home.join("alpha").to_str(), 8.0),
@@ -407,7 +407,8 @@ fn home_directories_sort_before_other_names_after_repositories_in_each_cpu_band(
     procs[4].project = Some(project("github.com", "/work/busy"));
     procs[4].project.as_mut().unwrap().repo = "busy/repo".into();
     procs[5].scope = ProcessScope::System;
-    let snap = snapshot(procs);
+    let mut snap = snapshot(procs);
+    snap.host.home = Some("/home/alex".into());
     let grouped = groups(&snap, GroupMode::Project);
     assert_eq!(
         grouped.iter().map(|g| g.label.as_str()).collect::<Vec<_>>(),
@@ -424,8 +425,7 @@ fn home_directories_sort_before_other_names_after_repositories_in_each_cpu_band(
 
 #[test]
 fn checkout_sorting_uses_displayed_home_paths_and_cpu_bands() {
-    let home = dirs::home_dir().unwrap().join("checkout");
-    let home = home.to_str().unwrap();
+    let home = "/home/alex/checkout";
     let mut procs = vec![
         in_directory(1, "/bin/node", Some(home), 8.0),
         in_directory(2, "/bin/node", Some("/a-checkout"), 8.0),
@@ -433,6 +433,7 @@ fn checkout_sorting_uses_displayed_home_paths_and_cpu_bands() {
     procs[0].project = Some(project("github.com", home));
     procs[1].project = Some(project("github.com", "/a-checkout"));
     let mut snap = snapshot(procs);
+    snap.host.home = Some("/home/alex".into());
     let grouped = groups(&snap, GroupMode::Project);
     let mut state = TreeState::default();
     state.expanded.insert(RowKey::Group(grouped[0].key.clone()));

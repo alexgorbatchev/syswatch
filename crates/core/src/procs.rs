@@ -7,6 +7,7 @@ use crate::format;
 use crate::process_tree::{
     self, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Tree, TreeRow, TreeState,
 };
+use crate::signal::Target;
 use crate::tone::Tone;
 
 const FOLDER: char = '\u{f07b}';
@@ -65,12 +66,33 @@ pub struct Details {
     pub context: String,
 }
 
+/// What can be done with the selected row: the processes it stands for and
+/// what they run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Subject {
+    pub key: RowKey,
+    pub label: String,
+    /// Its processes when it was shown.
+    pub targets: Vec<Target>,
+    /// Set for a single process.
+    pub pid: Option<u32>,
+    pub command: Option<String>,
+    /// The one executable its processes run, while it is still on disk.
+    pub executable: Option<String>,
+    /// The directory it works in or stands for.
+    pub folder: Option<String>,
+    /// Whether it opens, and whether it is open.
+    pub open: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProcessTable {
     pub rows: Vec<ProcessRow>,
     /// The row the tree state selects, once it has one.
     pub selected: Option<usize>,
     pub details: Details,
+    /// The selected row's.
+    pub subject: Option<Subject>,
     pub groups: usize,
     pub pids: usize,
 }
@@ -85,7 +107,10 @@ impl ProcessTable {
         state.apply(state.reconcile(&rows));
         let selected = (!rows.is_empty()).then(|| state.selected_index(&rows));
         Self {
-            details: selected.map_or_else(Details::default, |index| details(&rows[index])),
+            details: selected.map_or_else(Details::default, |index| {
+                details(&rows[index], snap.host.home.as_deref())
+            }),
+            subject: selected.map(|index| subject(&rows[index], state)),
             rows: present(&rows, |key| state.expanded.contains(key)),
             selected,
             groups: groups.len(),
@@ -104,6 +129,67 @@ impl ProcessTable {
             pids: snap.procs.len(),
             ..Self::default()
         }
+    }
+}
+
+/// The branches under `key`, at every depth.
+pub fn branches_below(snap: &Snapshot, forest: &Forest, key: &RowKey) -> Vec<RowKey> {
+    let tree = Tree::new(snap, forest, GroupMode::Project, Metric::Cpu);
+    let rows = tree.expanded_rows(&tree.groups(None));
+    let Some(at) = rows.iter().position(|row| &row.key == key) else {
+        return Vec::new();
+    };
+    let depth = rows[at].depth;
+    rows[at + 1..]
+        .iter()
+        .take_while(|row| row.depth > depth)
+        .filter(|row| row.process.is_none())
+        .map(|row| row.key.clone())
+        .collect()
+}
+
+fn subject(row: &TreeRow<'_>, state: &TreeState) -> Subject {
+    let only = |paths: BTreeSet<&str>| match paths.len() {
+        1 => paths.into_iter().next().map(str::to_owned),
+        _ => None,
+    };
+    let members = || row.members.iter();
+    let checkouts = || {
+        only(
+            members()
+                .filter_map(|p| Some(p.project.as_ref()?.checkout.as_str()))
+                .collect(),
+        )
+    };
+    Subject {
+        key: row.key.clone(),
+        label: row.label.clone(),
+        targets: members()
+            .map(|p| Target {
+                pid: p.pid,
+                start: p.start_time,
+                name: p.name.clone(),
+            })
+            .collect(),
+        pid: row.process.map(|p| p.pid),
+        command: row
+            .process
+            .map(|p| p.cmd.clone())
+            .filter(|command| !command.is_empty()),
+        executable: only(members().filter_map(|p| p.exe.as_deref()).collect())
+            .filter(|path| !path.is_empty() && !path.ends_with(" (deleted)")),
+        folder: match &row.key {
+            RowKey::Process(..) => row.process.and_then(|p| p.cwd.clone()),
+            RowKey::Directory(_, path) | RowKey::Group(GroupKey::Directory { path }) => {
+                Some(path.clone())
+            }
+            RowKey::Group(GroupKey::Project { .. }) => checkouts(),
+            _ => None,
+        },
+        open: row
+            .process
+            .is_none()
+            .then(|| state.expanded.contains(&row.key)),
     }
 }
 
@@ -164,7 +250,7 @@ fn label(row: &TreeRow<'_>) -> Vec<Span> {
     spans
 }
 
-fn details(row: &TreeRow<'_>) -> Details {
+fn details(row: &TreeRow<'_>, home: Option<&str>) -> Details {
     let container = match &row.key {
         RowKey::Container(id) => Some(id.as_str()),
         _ => row.process.and_then(|p| p.docker_container.as_deref()),
@@ -181,7 +267,7 @@ fn details(row: &TreeRow<'_>) -> Details {
             .members
             .iter()
             .filter_map(|p| p.exe.as_deref())
-            .map(process_tree::display_path)
+            .map(|path| process_tree::display_path(path, home))
             .collect();
         return Details {
             summary: format!(
@@ -227,7 +313,7 @@ fn details(row: &TreeRow<'_>) -> Details {
             process
                 .cwd
                 .as_deref()
-                .map_or_else(|| "·".into(), process_tree::display_path),
+                .map_or_else(|| "·".into(), |path| process_tree::display_path(path, home)),
             format::command(&process.cmd)
         ),
     }

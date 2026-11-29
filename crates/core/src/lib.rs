@@ -2,6 +2,8 @@
 //!
 //! - [`collect`] samples the machine into [`collect::Snapshot`]s,
 //! - [`process_tree`] groups a snapshot's processes by project and tool,
+//! - [`remote`] samples another machine over SSH, and [`signal`] ends
+//!   processes,
 //! - [`history`] keeps the series graphs draw,
 //! - [`procs`] and [`panels`] turn those into presentation models: labels,
 //!   tones and series a frontend lays out without further arithmetic.
@@ -15,5 +17,7 @@ pub mod history;
 pub mod panels;
 pub mod process_tree;
 pub mod procs;
+pub mod remote;
 pub mod series;
+pub mod signal;
 pub mod tone;

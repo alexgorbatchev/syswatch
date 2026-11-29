@@ -356,7 +356,12 @@ impl Forest {
         };
         cell.get_or_init(|| {
             let ownership = OwnershipIndex::new(snap, mode);
-            let groups = partition(mode, snap.procs.iter().enumerate(), &ownership.read(snap));
+            let groups = partition(
+                mode,
+                snap.host.home.as_deref(),
+                snap.procs.iter().enumerate(),
+                &ownership.read(snap),
+            );
             Partition { ownership, groups }
         })
     }
@@ -368,6 +373,7 @@ impl Forest {
 fn fingerprint(snap: &Snapshot) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     snap.procs.len().hash(&mut hasher);
+    snap.host.home.hash(&mut hasher);
     for p in &snap.procs {
         (p.pid, p.ppid, p.start_time, p.scope).hash(&mut hasher);
         (&p.name, &p.cmd, &p.exe, &p.cwd).hash(&mut hasher);
@@ -397,6 +403,7 @@ impl ForestCache {
 
 fn partition<'s, M>(
     mode: GroupMode,
+    home: Option<&str>,
     procs: impl IntoIterator<Item = (M, &'s ProcTick)>,
     ownership: &Ownership<'s, '_>,
 ) -> Vec<Part<M>> {
@@ -413,7 +420,7 @@ fn partition<'s, M>(
             (GroupKey::Docker, "Docker".into(), '\u{f0868}')
         } else if let Some(location) = location::of(process).filter(|_| mode == GroupMode::Project)
         {
-            location.group()
+            location.group(home)
         } else {
             (GroupKey::Application { identity }, owner_label, owner_icon)
         };
@@ -599,6 +606,17 @@ impl TreeState {
         self.selected_members = reconciled.members;
         self.previous_rows = reconciled.keys.clone();
         reconciled.keys
+    }
+
+    /// Open or close `key` and every branch in `below`.
+    pub fn set_expanded(&mut self, key: &RowKey, below: Vec<RowKey>, expanded: bool) {
+        for key in std::iter::once(key.clone()).chain(below) {
+            if expanded {
+                self.expanded.insert(key);
+            } else {
+                self.expanded.remove(&key);
+            }
+        }
     }
 
     /// Return the selection to the first row, forgetting what it followed.
@@ -820,7 +838,12 @@ impl<'s> Build<'s, '_> {
             .into_iter()
             .map(|(path, procs)| {
                 let totals = Totals::of(self.snap, procs.iter().copied());
-                (path, procs, totals, display_path(path))
+                (
+                    path,
+                    procs,
+                    totals,
+                    display_path(path, self.snap.host.home.as_deref()),
+                )
             })
             .collect();
         checkouts.sort_by(|a, b| {
@@ -860,6 +883,7 @@ impl<'s> Build<'s, '_> {
     ) {
         let parts = partition(
             GroupMode::Application,
+            self.snap.host.home.as_deref(),
             procs.iter().map(|&p| (p, p)),
             &self.ownership,
         );
@@ -902,8 +926,9 @@ impl<'s> Build<'s, '_> {
     }
 }
 
-pub fn display_path(path: &str) -> String {
-    if let Some(home) = dirs::home_dir() {
+/// `path` with `home`, on the machine it is from, shortened to `~`.
+pub fn display_path(path: &str, home: Option<&str>) -> String {
+    if let Some(home) = home {
         if let Ok(rest) = std::path::Path::new(path).strip_prefix(home) {
             return if rest.as_os_str().is_empty() {
                 "~".into()

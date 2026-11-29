@@ -2195,6 +2195,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glob"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
 name = "glow"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2232,7 +2238,7 @@ dependencies = [
 [[package]]
 name = "gpui-components"
 version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/gpui-components?rev=1b5b928585f8c8715dd4c8a570fcd24cd4f6cd0e#1b5b928585f8c8715dd4c8a570fcd24cd4f6cd0e"
+source = "git+https://github.com/alexgorbatchev/gpui-components?rev=ccf5b629c17e9f5637af5cc171277b1978869ece#ccf5b629c17e9f5637af5cc171277b1978869ece"
 dependencies = [
  "ely-core",
  "gpui-pre",
@@ -5688,6 +5694,7 @@ dependencies = [
  "anyhow",
  "cli-command-kit",
  "comfy-table",
+ "serde_json",
  "syswatch-core",
 ]
 
@@ -5699,6 +5706,7 @@ dependencies = [
  "dirs 5.0.1",
  "git2",
  "gix-url",
+ "glob",
  "libc",
  "macpow",
  "netwatch-sdk",
@@ -5714,11 +5722,14 @@ name = "syswatch-gui"
 version = "0.15.0"
 dependencies = [
  "anyhow",
+ "dirs 5.0.1",
  "ely-core",
  "gpui-components",
  "gpui-pre",
  "gpui-pre-platform",
+ "serde_json",
  "syswatch-core",
+ "tempfile",
 ]
 
 [[package]]
@@ -6763,7 +6774,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

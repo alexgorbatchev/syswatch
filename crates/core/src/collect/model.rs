@@ -12,6 +12,9 @@ pub struct HostInfo {
     pub uptime_secs: u64,
     pub cpu_model: String,
     pub cpu_cores: u32,
+    /// The home directory of the user sampling it, shown as `~`.
+    #[serde(default)]
+    pub home: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

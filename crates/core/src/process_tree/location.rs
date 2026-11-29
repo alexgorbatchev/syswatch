@@ -32,7 +32,7 @@ pub(super) fn of(process: &ProcTick) -> Option<Location<'_>> {
 }
 
 impl Location<'_> {
-    pub fn group(&self) -> (GroupKey, String, char) {
+    pub fn group(&self, home: Option<&str>) -> (GroupKey, String, char) {
         match self {
             Self::Checkout { host, repo, .. } => (
                 GroupKey::Project {
@@ -46,7 +46,7 @@ impl Location<'_> {
                 GroupKey::Directory {
                     path: (*path).into(),
                 },
-                display_path(path),
+                display_path(path, home),
                 '\u{f07b}',
             ),
         }

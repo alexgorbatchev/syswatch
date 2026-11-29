@@ -4,7 +4,7 @@ description: Use when finding which projects, tools, containers or processes are
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-28 13:40
-  last_modified: 2026-11-28 23:45
+  last_modified: 2026-11-29 18:30
   status: current
 ---
 
@@ -18,9 +18,9 @@ AGENT=1 syswatch procs tree --interval 3000
 
 ## syswatch
 
-Reads local process, repository and container metadata. It never signals, changes or contacts anything.
+Reads local process, repository and container metadata. Only `syswatch serve` acts, on requests from its input.
 
-- `--help`, `-h` (bool, default: false): print help. `syswatch help`, `syswatch help help`, `syswatch help procs tree`, `syswatch help skill` and `syswatch help skill install` print the same screens, and every command accepts `--help`.
+- `--help`, `-h` (bool, default: false): print help. `syswatch help`, `syswatch help help`, `syswatch help procs tree`, `syswatch help serve`, `syswatch help skill` and `syswatch help skill install` print the same screens, and every command accepts `--help`.
 - `--version`, `-V` (bool, default: false): print the version.
 
 ## syswatch procs
@@ -53,6 +53,17 @@ host:box groups:66 pids:339 cpu:43.7% mem:34.9GB/124.9GB
 - Top-level rows list tools before system rows, then by descending 5% CPU band, repositories first within a band, then by name.
 
 Human output shows the same rows as aligned columns with Nerd Font icons and gray branch lines. It is coloured on a terminal unless `NO_COLOR` is set.
+
+## syswatch serve
+
+The far end of the desktop app's SSH connection; the app starts it. It writes one JSON object per line to stdout, starting with `{"hello":{"version":"..."}}` and followed by a `sample` per interval, reads one request per line from stdin, and exits when stdin ends. It opens no port.
+
+Requests are `{"pause":true}`, `{"pause":false}` and `{"signal":{"signal":"terminate","targets":[{"pid":1234,"start":{"secs_since_epoch":1764000000,"nanos_since_epoch":0},"name":"zed"}]}}`, where `signal` is `terminate` (SIGTERM) or `kill` (SIGKILL). It signals only processes whose start time still matches, with the permissions of the user running it, and answers `{"signalled":{...}}` with each refusal and why.
+
+- `--interval` (uint64, default: 1000): how often to measure, in milliseconds, from 100 to 5000.
+- `--protocol` (uint32, default: any): the protocol the app speaks. Any but this program's own, `1`, is an invalid argument.
+- `--check` (bool, default: false): start nothing; exit `0` when the protocol is spoken.
+- `--help`, `-h` (bool, default: false): print help.
 
 ## syswatch skill
 

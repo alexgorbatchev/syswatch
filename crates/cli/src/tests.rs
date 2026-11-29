@@ -43,7 +43,7 @@ fn environment(mode: Mode, color: bool) -> Environment {
 fn output(args: &[&str], environment: Environment) -> Result<String, Failure> {
     let mut out = Vec::new();
     let args = std::iter::once("syswatch").chain(args.iter().copied());
-    run(args, environment, |_| machine(), &mut out)?;
+    run(args, environment, |_| machine(), io::empty(), &mut out)?;
     Ok(String::from_utf8(out).unwrap())
 }
 
@@ -127,6 +127,7 @@ fn the_interval_reaches_the_sampler_and_is_bounded() {
             asked = Some(interval);
             machine()
         },
+        io::empty(),
         &mut Vec::new(),
     )
     .unwrap();
@@ -225,6 +226,7 @@ fn output_failures_are_reported_but_a_closed_pipe_is_not() {
             args.iter().copied(),
             environment(mode, false),
             |_| machine(),
+            io::empty(),
             &mut Broken(kind),
         )
         .unwrap_err()
@@ -265,4 +267,30 @@ fn errors_fold_the_home_directory() {
 fn a_real_sample_contains_this_process() {
     let snap = sample(Duration::from_millis(200));
     assert!(snap.procs.iter().any(|p| p.pid == std::process::id()));
+}
+
+#[test]
+fn serving_greets_and_ends_with_its_input() {
+    let text = output(
+        &["serve", "--interval", "100"],
+        environment(Mode::Agent, false),
+    )
+    .unwrap();
+    let first = text.lines().next().unwrap();
+    let reply: remote::Reply = serde_json::from_str(first).unwrap();
+    assert!(matches!(reply, remote::Reply::Hello { .. }), "{first}");
+}
+
+#[test]
+fn a_check_tells_whether_the_protocol_is_spoken() {
+    let check = |protocol: &str| {
+        output(
+            &["serve", "--protocol", protocol, "--check"],
+            environment(Mode::Agent, false),
+        )
+    };
+    assert_eq!(check(&remote::PROTOCOL.to_string()).unwrap(), "");
+    let newer = (remote::PROTOCOL + 1).to_string();
+    assert_eq!(check(&newer).unwrap_err().status(), 2);
+    assert_eq!(check("0").unwrap_err().status(), 2);
 }

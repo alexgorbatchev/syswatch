@@ -1,0 +1,369 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::time::Instant;
+
+use super::*;
+use crate::remote::Custom;
+use crate::remote::Destination;
+use crate::signal::Target;
+
+/// A helper that greets, then does `then`.
+fn helper(then: &str) -> String {
+    format!(
+        "#!/bin/sh\ncase \"$*\" in\n\"serve --protocol 1 --check\") exit 0 ;;\n\
+         \"serve --protocol 1 --interval 500\") ;;\n*) exit 2 ;;\nesac\n\
+         echo '{{\"hello\":{{\"version\":\"1\"}}}}'\n{then}\n"
+    )
+}
+
+/// The far end: a directory with its own home and programs.
+struct Remote(tempfile::TempDir);
+
+impl Remote {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let ssh = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/remote/connection/fake-ssh.sh");
+        std::os::unix::fs::symlink(ssh, directory.path().join("ssh")).unwrap();
+        fs::create_dir_all(directory.path().join("home")).unwrap();
+        Self(directory)
+    }
+
+    fn program(self, path: &str, text: &str) -> Self {
+        let path = self.0.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        self
+    }
+
+    fn ssh(&self) -> Ssh {
+        Ssh {
+            program: self.0.path().join("ssh"),
+            askpass: None,
+            helpers: Helpers::new([self.0.path().join("package")]),
+            tick_ms: 500,
+        }
+    }
+
+    fn open(&self) -> Connection {
+        Connection::open(&self.ssh(), &Host::alias("box"))
+    }
+
+    fn arguments(&self) -> Vec<String> {
+        let text = fs::read_to_string(self.0.path().join("arguments")).unwrap();
+        text.lines().map(Into::into).collect()
+    }
+}
+
+fn within<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        if let Some(found) = found() {
+            return found;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "no {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn event(connection: &Connection) -> Event {
+    within("event", || connection.events().try_recv().ok())
+}
+
+fn status(connection: &Connection) -> Status {
+    match event(connection) {
+        Event::Status(status) => status,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The far end's copy of a snapshot of this machine.
+fn sample(name: &str) -> String {
+    let mut snap = Snapshot::default();
+    snap.host.hostname = name.into();
+    let sample = Reply::Sample(Box::new(snap));
+    String::from_utf8(line(&sample).unwrap()).unwrap()
+}
+
+#[test]
+fn an_installed_helper_streams_until_the_handle_goes() {
+    let remote = Remote::new().program(
+        "home/.cache/syswatch/syswatch",
+        &helper(&format!("echo '{}'\ncat >/dev/null", sample("far").trim())),
+    );
+    let connection = remote.open();
+    assert_eq!(status(&connection), Status::Connecting);
+    assert_eq!(status(&connection), Status::Live);
+    let snapshot = within("snapshot", || connection.snapshots().try_recv().ok());
+    assert_eq!(snapshot.host.hostname, "far");
+    let events = connection.events();
+    drop(connection);
+    let ended = within("end", || match events.try_recv() {
+        Ok(Event::Status(Status::Ended(reason))) => Some(reason),
+        _ => None,
+    });
+    assert_eq!(ended, "The connection was lost");
+}
+
+#[test]
+fn a_helper_on_the_path_will_do_behind_a_noisy_login() {
+    let remote = Remote::new()
+        .program("login", "#!/bin/sh\necho welcome\necho '{\"motd\":1}'\n")
+        .program("home/.cache/syswatch/syswatch", "#!/bin/sh\nexit 2\n")
+        .program("bin/syswatch", &helper("cat >/dev/null"));
+    let connection = remote.open();
+    assert_eq!(status(&connection), Status::Connecting);
+    assert_eq!(status(&connection), Status::Live);
+}
+
+#[test]
+fn a_missing_helper_is_installed_only_when_told_to() {
+    let remote = Remote::new().program(
+        &format!("package/syswatch-{}", Platform::LOCAL),
+        &helper("echo '{\"signalled\":{\"signal\":\"kill\",\"asked\":3,\"refusals\":[]}}'\ncat >/dev/null"),
+    );
+    let connection = remote.open();
+    assert_eq!(status(&connection), Status::Connecting);
+    let Status::NeedsHelper {
+        platform,
+        available,
+    } = status(&connection)
+    else {
+        panic!("it is not there");
+    };
+    assert_eq!(Platform::from_uname(&platform), Some(Platform::LOCAL));
+    assert!(available);
+    std::thread::sleep(Duration::from_millis(200));
+    let cache = remote.0.path().join("home/.cache");
+    assert!(!cache.exists(), "installed without being asked");
+
+    connection.install();
+    connection.install();
+    assert_eq!(status(&connection), Status::Installing);
+    assert_eq!(status(&connection), Status::Live);
+    assert!(matches!(
+        event(&connection),
+        Event::Signalled { asked: 3, .. }
+    ));
+    let installed: Vec<_> = fs::read_dir(cache.join("syswatch"))
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .collect();
+    assert_eq!(installed.len(), 1, "a part was left behind");
+    let mode = installed[0].metadata().unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+#[test]
+fn a_helper_that_does_not_run_there_is_reported() {
+    let remote = Remote::new().program(
+        &format!("package/syswatch-{}", Platform::LOCAL),
+        "#!/bin/sh\nexit 126\n",
+    );
+    let connection = remote.open();
+    status(&connection);
+    status(&connection);
+    connection.install();
+    assert_eq!(status(&connection), Status::Installing);
+    let Status::Ended(reason) = status(&connection) else {
+        panic!("it runs");
+    };
+    assert!(reason.contains("does not run"), "{reason}");
+}
+
+#[test]
+fn without_a_helper_to_install_it_waits() {
+    let remote = Remote::new();
+    let connection = remote.open();
+    status(&connection);
+    assert!(matches!(
+        status(&connection),
+        Status::NeedsHelper {
+            available: false,
+            ..
+        }
+    ));
+    connection.install();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(connection.events().try_recv().is_err());
+}
+
+#[test]
+fn requests_reach_the_helper() {
+    let remote = Remote::new().program(
+        "bin/syswatch",
+        &helper("read -r line\nprintf '%s' \"$line\" >\"$HOME/asked\"\nexit 0"),
+    );
+    let connection = remote.open();
+    status(&connection);
+    status(&connection);
+    connection.send(&Request::Pause(true));
+    assert!(matches!(status(&connection), Status::Ended(_)));
+    let asked = fs::read_to_string(remote.0.path().join("home/asked")).unwrap();
+    assert_eq!(asked, "{\"pause\":true}");
+}
+
+#[test]
+fn what_ssh_says_is_the_reason_it_ended() {
+    let failing = |login: &str| {
+        let remote = Remote::new().program("login", &format!("#!/bin/sh\n{login}\n"));
+        let connection = remote.open();
+        assert_eq!(status(&connection), Status::Connecting);
+        match status(&connection) {
+            Status::Ended(reason) => reason,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(
+        failing("printf 'a\\nb\\nc\\n\\nme@box: Permission \\033[1mdenied\\n' >&2; exit 1"),
+        "b · c · me@box: Permission ·[1mdenied"
+    );
+    assert_eq!(failing("exit 1"), "SSH ended with status 255");
+    assert_eq!(failing("kill -9 $PPID"), "SSH ended");
+    let long = failing("printf '%02000d' 0 >&2; exit 1");
+    assert!(long.chars().count() < 2000, "{}", long.len());
+}
+
+#[test]
+fn data_no_helper_sends_ends_it() {
+    for (then, reason) in [
+        ("echo nonsense; sleep 5", "Unexpected data"),
+        ("printf 'half a line'", "The connection was lost"),
+    ] {
+        let remote = Remote::new().program("bin/syswatch", &helper(then));
+        let connection = remote.open();
+        status(&connection);
+        status(&connection);
+        let Status::Ended(said) = status(&connection) else {
+            panic!("it went on");
+        };
+        assert!(said.starts_with(reason), "{said}");
+    }
+    let remote = Remote::new().program("login", "#!/bin/sh\nyes hello | head -2000\n");
+    let connection = remote.open();
+    status(&connection);
+    assert!(matches!(status(&connection), Status::Ended(_)));
+}
+
+#[test]
+fn nothing_from_the_far_end_is_shown_unscrubbed() {
+    let refused = "{\"signalled\":{\"signal\":\"kill\",\"asked\":1,\"refusals\":[{\"target\":\
+                   {\"pid\":1,\"start\":null,\"name\":\"a\\u001bb\"},\"reason\":\"c\\u001bd\"}]}}";
+    let sample = sample("e\u{1b}f");
+    let remote = Remote::new().program(
+        "bin/syswatch",
+        &helper(&format!(
+            "printf '%s\\n' '{refused}' '{}'\ncat >/dev/null",
+            sample.trim()
+        )),
+    );
+    let connection = remote.open();
+    status(&connection);
+    status(&connection);
+    let Event::Signalled { refusals, .. } = event(&connection) else {
+        panic!("another event");
+    };
+    assert_eq!(refusals[0].target.name, "a·b");
+    assert_eq!(refusals[0].reason, "c·d");
+    let snapshot = within("snapshot", || connection.snapshots().try_recv().ok());
+    assert_eq!(snapshot.host.hostname, "e·f");
+}
+
+#[test]
+fn a_login_asks_through_the_prompt() {
+    let remote = Remote::new()
+        .program(
+            "login",
+            "#!/bin/sh\ntest \"$SSH_ASKPASS_REQUIRE\" = force && \"$SSH_ASKPASS\" 'Password:'\n",
+        )
+        .program("bin/syswatch", &helper("cat >/dev/null"));
+    // Stands in for this application: its socket must be there to ask through.
+    let remote = remote.program(
+        "askpass",
+        "#!/bin/sh\ntest -S \"$SYSWATCH_ASKPASS\" && exec sleep 0.2\n",
+    );
+    let ssh = Ssh {
+        askpass: Some(remote.0.path().join("askpass")),
+        ..remote.ssh()
+    };
+    let connection = Connection::open(&ssh, &Host::alias("box"));
+    assert_eq!(status(&connection), Status::Connecting);
+    assert_eq!(status(&connection), Status::Live);
+    assert!(!remote.arguments().contains(&"BatchMode=yes".into()));
+}
+
+#[test]
+fn questions_become_events() {
+    let (tx, rx) = async_channel::unbounded();
+    let ssh = Ssh {
+        askpass: Some("askpass".into()),
+        ..Remote::new().ssh()
+    };
+    let listener = listen(&ssh, &tx).unwrap().unwrap();
+    let socket = listener.socket();
+    let asked = std::thread::spawn(move || super::super::askpass::ask(&socket, "Password:", None));
+    let Ok(Event::Prompt(prompt)) = rx.recv_blocking() else {
+        panic!("no question");
+    };
+    prompt.answer("secret");
+    assert_eq!(asked.join().unwrap().unwrap().as_deref(), Some("secret"));
+}
+
+#[test]
+fn the_command_line_keeps_the_connection_to_itself() {
+    let remote = Remote::new().program("bin/syswatch", &helper("exit 0"));
+    let host = Host {
+        name: "x".into(),
+        destination: Destination::Custom(Custom {
+            host: "far.example".into(),
+            port: Some(2222),
+            ..Custom::default()
+        }),
+    };
+    let connection = Connection::open(&remote.ssh(), &host);
+    within("end", || {
+        matches!(status(&connection), Status::Ended(_)).then_some(())
+    });
+    let arguments = remote.arguments();
+    for option in [
+        "BatchMode=yes",
+        "ClearAllForwardings=yes",
+        "ForwardAgent=no",
+        "ControlMaster=no",
+        "RemoteCommand=none",
+    ] {
+        assert!(arguments.contains(&option.to_owned()), "{option}");
+    }
+    let end = arguments.len();
+    assert_eq!(
+        arguments[end - 5..end - 1],
+        ["-p", "2222", "--", "far.example"]
+    );
+}
+
+#[test]
+fn a_connection_that_cannot_start_ends_at_once() {
+    let mut ssh = Remote::new().ssh();
+    ssh.program = "/nonexistent/ssh".into();
+    let connection = Connection::open(&ssh, &Host::alias("box"));
+    assert_eq!(status(&connection), Status::Connecting);
+    let Status::Ended(reason) = status(&connection) else {
+        panic!("it started");
+    };
+    assert!(
+        reason.starts_with("cannot run /nonexistent/ssh"),
+        "{reason}"
+    );
+    let connection = Connection::open(&Remote::new().ssh(), &Host::alias("-oProxyCommand=id"));
+    status(&connection);
+    assert!(matches!(status(&connection), Status::Ended(_)));
+    connection.send(&Request::Signal {
+        signal: Signal::Kill,
+        targets: vec![Target {
+            pid: 1,
+            start: None,
+            name: String::new(),
+        }],
+    });
+}

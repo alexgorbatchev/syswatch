@@ -23,6 +23,9 @@ async-channel = "2.5"
 # Local repository discovery/configuration only; no Git network transports.
 git2 = { version = "0.21", default-features = false }
 gix-url = "0.36"
+# `Include` patterns in an SSH configuration.
+glob = "0.3"
+tempfile = { workspace = true }
 # Linux NVIDIA support is opt-in: it links libnvidia-ml, which only ships on
 # hosts with the proprietary driver installed.
 nvml-wrapper = { version = "0.12", optional = true }
@@ -33,9 +36,6 @@ macpow = { version = "0.1", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-[dev-dependencies]
-tempfile = { workspace = true }
 
 [features]
 default = []

@@ -1,12 +1,15 @@
 //! The command tree and its help metadata.
 
-use cli_command_kit::clap::{value_parser, Arg, Command};
+use cli_command_kit::clap::{value_parser, Arg, ArgAction, Command};
 use cli_command_kit::{setup, HelpOptions, Mode, QuickstartItem, SkillSource, TechInfo};
 use syswatch_core::collect::{MAX_TICK_MS, MIN_TICK_MS};
+use syswatch_core::remote::PROTOCOL;
 
 use crate::Failure;
 
 pub const INTERVAL: &str = "interval";
+pub const PROTOCOL_ARG: &str = "protocol";
+pub const CHECK: &str = "check";
 
 /// The full command tree with help screens installed for `mode`.
 pub fn command(mode: Mode) -> Result<Command, Failure> {
@@ -27,16 +30,38 @@ fn tree() -> Command {
                 .subcommand(
                     Command::new("tree")
                         .about("Show every project, tool and program with its CPU and memory use")
-                        .arg(
-                            Arg::new(INTERVAL)
-                                .long(INTERVAL)
-                                .value_name("MS")
-                                .help("How long to measure CPU use, in milliseconds")
-                                .value_parser(value_parser!(u64).range(MIN_TICK_MS..=MAX_TICK_MS))
-                                .default_value("1000"),
-                        ),
+                        .arg(interval("How long to measure CPU use, in milliseconds")),
                 ),
         )
+        .subcommand(
+            Command::new("serve")
+                .about("Let the app on another computer watch this one")
+                .arg(interval("How often to measure, in milliseconds"))
+                .arg(
+                    Arg::new(PROTOCOL_ARG)
+                        .long(PROTOCOL_ARG)
+                        .value_name("VERSION")
+                        .help("The protocol the app speaks")
+                        .value_parser(
+                            value_parser!(u32).range(i64::from(PROTOCOL)..=i64::from(PROTOCOL)),
+                        ),
+                )
+                .arg(
+                    Arg::new(CHECK)
+                        .long(CHECK)
+                        .help("Only tell whether the protocol is spoken")
+                        .action(ArgAction::SetTrue),
+                ),
+        )
+}
+
+fn interval(help: &'static str) -> Arg {
+    Arg::new(INTERVAL)
+        .long(INTERVAL)
+        .value_name("MS")
+        .help(help)
+        .value_parser(value_parser!(u64).range(MIN_TICK_MS..=MAX_TICK_MS))
+        .default_value("1000")
 }
 
 pub fn help_options() -> HelpOptions {
@@ -56,6 +81,22 @@ pub fn help_options() -> HelpOptions {
             quickstart: vec![QuickstartItem {
                 command: "AGENT=1 syswatch procs tree".into(),
                 comment: "one compact line per row".into(),
+            }],
+            ..Default::default()
+        },
+    );
+    options.catalog.insert(
+        "syswatch serve".into(),
+        TechInfo {
+            summary: "Stream samples to the app over SSH".into(),
+            description: "The app starts this at the far end of an SSH connection. It writes one \
+                          JSON object per line to standard output, reads requests from standard \
+                          input and exits when that ends. A request can pause sampling or signal \
+                          processes of the connecting user."
+                .into(),
+            quickstart: vec![QuickstartItem {
+                command: "AGENT=1 syswatch serve --check".into(),
+                comment: "exit status 0 when the protocol is spoken".into(),
             }],
             ..Default::default()
         },

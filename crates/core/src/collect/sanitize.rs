@@ -11,8 +11,8 @@
 //! cursor moves and OSC 52 clipboard writes.
 //!
 //! So we scrub once, at the boundary where a `Snapshot` enters the process —
-//! `Collector::sample` for live data, `recording::read` for replay — rather
-//! than at each of the ~40 render sites. Everything downstream (TUI, JSON
+//! `Collector::sample` for this machine, `remote::Connection` for others —
+//! rather than at each of the ~40 render sites. Everything downstream (TUI, JSON
 //! snapshot dump, recording file) is then safe by construction.
 //!
 //! Issue #21.
@@ -54,6 +54,12 @@ fn scrub(s: &mut String) {
     }
 }
 
+/// Scrub one string from outside, such as another program's message.
+pub(crate) fn scrubbed(mut s: String) -> String {
+    scrub(&mut s);
+    s
+}
+
 fn scrub_opt(s: &mut Option<String>) {
     if let Some(s) = s.as_mut() {
         scrub(s);
@@ -69,6 +75,7 @@ pub fn scrub_snapshot(snap: &mut Snapshot) {
     scrub(&mut snap.host.hostname);
     scrub(&mut snap.host.os);
     scrub(&mut snap.host.cpu_model);
+    scrub_opt(&mut snap.host.home);
 
     for d in &mut snap.disks {
         scrub(&mut d.mount_point);
@@ -220,6 +227,7 @@ mod tests {
         snap.host.hostname = evil.into();
         snap.host.os = evil.into();
         snap.host.cpu_model = evil.into();
+        snap.host.home = Some(evil.into());
         snap.power.thermal_zones = vec![ThermalZone {
             name: evil.into(),
             temp_c: 0.0,

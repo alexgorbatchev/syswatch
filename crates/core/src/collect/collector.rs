@@ -166,6 +166,7 @@ impl Collector {
             uptime_secs: System::uptime(),
             cpu_model,
             cpu_cores: cpu_count,
+            home: dirs::home_dir().and_then(|home| home.into_os_string().into_string().ok()),
         };
 
         Self {

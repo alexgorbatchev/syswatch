@@ -2,12 +2,13 @@
 //! [`syswatch_core`]. Nothing here samples or groups processes itself.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::time::Duration;
 
 use cli_command_kit::clap::{self, ArgMatches};
 use cli_command_kit::{write_skill, Mode};
 use syswatch_core::collect::{Collector, Probes, Snapshot};
+use syswatch_core::remote;
 
 mod command;
 mod failure;
@@ -32,11 +33,13 @@ pub fn sample(interval: Duration) -> Snapshot {
     collector.sample()
 }
 
-/// Parse `args` and write the result to `out`. `sample` supplies the snapshot.
+/// Parse `args` and write the result to `out`. `sample` supplies the snapshot,
+/// and `input` what is asked of a served connection.
 pub fn run<I, T>(
     args: I,
     environment: Environment,
     sample: impl FnOnce(Duration) -> Snapshot,
+    input: impl BufRead + Send + 'static,
     out: &mut impl Write,
 ) -> Result<(), Failure>
 where
@@ -62,19 +65,25 @@ where
     {
         return Ok(());
     }
-    let Some(("procs", procs)) = matches.subcommand() else {
-        return Err(unhandled(&matches));
-    };
-    match procs.subcommand() {
-        Some(("tree", tree)) => {
-            let millis = *tree
-                .get_one::<u64>(command::INTERVAL)
-                .expect("the interval has a default");
-            let snap = sample(Duration::from_millis(millis));
-            Ok(tree::write(&snap, environment, out)?)
-        }
-        _ => Err(unhandled(procs)),
+    match matches.subcommand() {
+        Some(("procs", procs)) => match procs.subcommand() {
+            Some(("tree", tree)) => {
+                let snap = sample(Duration::from_millis(interval(tree)));
+                Ok(tree::write(&snap, environment, out)?)
+            }
+            _ => Err(unhandled(procs)),
+        },
+        // Parsing refused any other protocol.
+        Some(("serve", serve)) if serve.get_flag(command::CHECK) => Ok(()),
+        Some(("serve", serve)) => Ok(remote::serve(input, out, interval(serve))?),
+        _ => Err(unhandled(&matches)),
     }
+}
+
+fn interval(matches: &ArgMatches) -> u64 {
+    *matches
+        .get_one(command::INTERVAL)
+        .expect("the interval has a default")
 }
 
 /// clap requires a subcommand at every level, so reaching this means the

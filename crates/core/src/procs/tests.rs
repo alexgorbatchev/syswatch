@@ -167,7 +167,10 @@ fn details_for(snap: &Snapshot, find: impl Fn(&TreeRow<'_>) -> bool) -> Details 
     let forest = Forest::new(snap);
     let tree = Tree::new(snap, &forest, GroupMode::Project, Metric::Cpu);
     let rows = tree.expanded_rows(&tree.groups(None));
-    details(rows.iter().find(|row| find(row)).expect("row"))
+    details(
+        rows.iter().find(|row| find(row)).expect("row"),
+        snap.host.home.as_deref(),
+    )
 }
 
 #[test]
@@ -212,4 +215,116 @@ fn process_details_name_the_owning_tool_and_parent() {
         .context
         .starts_with("container abcdef123456789 · cwd ·"));
     assert_eq!(join(Vec::<String>::new()), "·");
+}
+
+/// The machine's table with everything open and `find`'s row selected.
+fn subject_of(snap: &Snapshot, find: impl Fn(&ProcessRow) -> bool) -> Subject {
+    let forest = Forest::new(snap);
+    let mut state = TreeState::default();
+    let all = ProcessTable::expanded(snap);
+    let row = all.rows.iter().find(|row| find(row)).expect("row");
+    for row in all.rows.iter().filter(|row| row.expandable) {
+        state.expanded.insert(row.key.clone());
+    }
+    state.selected = Some(row.key.clone());
+    let table = ProcessTable::navigable(snap, &forest, &mut state);
+    table.subject.expect("a selection")
+}
+
+#[test]
+fn a_group_stands_for_its_processes() {
+    let snap = machine();
+    let found = subject_of(&snap, |row| row.text() == "owner/repo");
+    let pids: BTreeSet<_> = found.targets.iter().map(|target| target.pid).collect();
+    assert_eq!(pids, BTreeSet::from([10, 11, 12]));
+    assert_eq!((found.pid, found.command), (None, None));
+    assert_eq!(found.executable, None, "it runs two programs");
+    assert_eq!(found.folder.as_deref(), Some("/work/repo"));
+    assert_eq!(found.open, Some(true));
+
+    let helpers = subject_of(&snap, |row| row.text() == "rust-analyzer" && row.count == 2);
+    assert_eq!(
+        helpers.executable.as_deref(),
+        Some("/usr/bin/rust-analyzer")
+    );
+    assert_eq!(helpers.folder, None);
+    let checkout = subject_of(&snap, |row| row.text() == "/work/repo");
+    assert_eq!(checkout.folder.as_deref(), Some("/work/repo"));
+    let container = subject_of(&snap, |row| row.text().starts_with("container"));
+    assert_eq!((container.folder, container.targets.len()), (None, 1));
+
+    let mut two = machine();
+    two.procs[1].project.as_mut().unwrap().checkout = "/work/other".into();
+    let found = subject_of(&two, |row| row.text() == "owner/repo");
+    assert_eq!(found.folder, None, "it has two checkouts");
+}
+
+#[test]
+fn a_process_stands_for_itself() {
+    let mut snap = machine();
+    let started = std::time::UNIX_EPOCH + std::time::Duration::from_secs(9);
+    snap.procs[1].start_time = Some(started);
+    let found = subject_of(&snap, |row| row.pid == Some(11));
+    assert_eq!(
+        found.targets,
+        [Target {
+            pid: 11,
+            start: Some(started),
+            name: "rust-analyzer".into()
+        }]
+    );
+    assert_eq!(found.pid, Some(11));
+    assert_eq!(
+        found.command.as_deref(),
+        Some("/usr/bin/rust-analyzer --flag")
+    );
+    assert_eq!(found.folder.as_deref(), Some("/work/repo/sub"));
+    assert_eq!(found.open, None);
+
+    snap.procs[1].exe = Some("/opt/worker (deleted)".into());
+    snap.procs[1].cmd.clear();
+    let found = subject_of(&snap, |row| row.pid == Some(11));
+    assert_eq!((found.executable, found.command), (None, None));
+}
+
+#[test]
+fn a_whole_branch_opens_and_closes_at_once() {
+    let snap = machine();
+    let forest = Forest::new(&snap);
+    let mut state = TreeState::default();
+    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    let root = table.rows[0].key.clone();
+    let below = branches_below(&snap, &forest, &root);
+    assert_eq!(below.len(), 3, "the checkout, the tool and its helpers");
+    state.set_expanded(&root, below.clone(), true);
+    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    assert_eq!(outline(&table.rows).len(), 9);
+    state.set_expanded(&root, below, false);
+    assert!(state.expanded.is_empty());
+    let gone = RowKey::Container("gone".into());
+    assert_eq!(branches_below(&snap, &forest, &gone), []);
+}
+
+#[test]
+fn home_is_the_sampled_machines() {
+    let mut snap = machine();
+    snap.host.home = Some("/work".into());
+    let table = ProcessTable::expanded(&snap);
+    assert_eq!(table.rows[1].text(), "~/repo");
+    let found = details_for(&snap, |row| row.process.is_some_and(|p| p.pid == 11));
+    assert!(
+        found.context.starts_with("cwd ~/repo/sub"),
+        "{}",
+        found.context
+    );
+    // Grouping is rebuilt when it changes.
+    let cache = process_tree::ForestCache::default();
+    for process in &mut snap.procs {
+        process.project = None;
+    }
+    for (home, label) in [(Some("/work"), "~/repo/sub"), (None, "/work/repo/sub")] {
+        snap.host.home = home.map(Into::into);
+        let table = ProcessTable::navigable(&snap, &cache.get(&snap), &mut TreeState::default());
+        assert_eq!(table.rows[0].text(), label);
+    }
 }
