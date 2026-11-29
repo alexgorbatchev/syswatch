@@ -105,7 +105,12 @@ fn sampling(size: Size) -> anyhow::Result<Row> {
 
 /// What sampling may take, and for each process.
 const SAMPLING: Duration = Duration::from_millis(10);
-const SAMPLING_PROCESS: Duration = Duration::from_micros(75);
+const SAMPLING_PROCESS: Duration = Duration::from_micros(if cfg!(target_os = "macos") {
+    // It asks the kernel rather than reading files, which compares differently.
+    120
+} else {
+    75
+});
 
 /// Processes there are to look at, the kernel's own among them.
 fn processes() -> u32 {
