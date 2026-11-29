@@ -323,9 +323,6 @@ impl HostForm {
         let field = |field| {
             let wrong = self.wrong.get(&field);
             let mut form = FormField::new(id(field), label(field));
-            if field == Field::Host {
-                form = form.required();
-            }
             if let Some(wrong) = wrong {
                 form = form.error(wrong.clone());
             }

@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::note;
-use crate::layout::PANEL_PADDING;
+use crate::layout::{LINE, PANEL_PADDING};
 
 type OnOpen = Box<dyn Fn(&mut Window, &mut App)>;
 
@@ -114,6 +114,7 @@ impl RenderOnce for Panel {
             .min_w_0()
             .overflow_hidden()
             .p(PANEL_PADDING)
+            .line_height(LINE)
             .gap_2()
             .rounded(theme.radius(Radius::Lg))
             .border_1()

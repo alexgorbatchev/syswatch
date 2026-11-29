@@ -25,7 +25,7 @@ use ely_core::primitives::{lent, Severity};
 use ely_core::shell::ResizeBorder;
 use ely_core::theme::{ActiveTheme as _, Radius, TextSize};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Decorations, Entity, FocusHandle, Focusable,
+    div, prelude::*, AnyElement, App, Context, Decorations, Entity, FocusHandle, Focusable,
     KeyDownEvent, Render, ScrollHandle, StyleRefinement, Window,
 };
 use syswatch_core::format;
@@ -708,7 +708,8 @@ impl Render for MainWindow {
                 .text_color(theme.colors.fg)
                 .font_family(FONT)
                 .text_size(theme.text_size(TextSize::Base))
-                .line_height(px(18.))
+                // No line height: GPUI lays out dialogs with it, but paints them
+                // with its own, which sets labels of buttons and fields low.
                 .child(toolbar)
                 .child(content)
                 .children(dialog)

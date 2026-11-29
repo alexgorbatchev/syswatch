@@ -7,6 +7,7 @@ use syswatch_core::remote::{Event, Helpers, Platform, Reply, Status};
 
 use super::menu::{choose, item, toasts, type_keys, wait};
 use super::*;
+use ely_core::theme::TextSize;
 
 /// A helper that greets and sends one sample of a machine called `far`.
 fn helper() -> String {
@@ -78,6 +79,25 @@ impl Lab {
 }
 
 const CONFIG: &str = "Host web\n HostName 10.0.0.1\nHost db\nHost *\n User me\n";
+
+/// GPUI paints a layer over the window with its own line height, whatever the
+/// layer was laid out with, so any other sets labels off their middle.
+#[gpui::test]
+fn labels_over_the_window_keep_the_line_height_they_paint_with(cx: &mut TestAppContext) {
+    let lab = Lab::new(CONFIG);
+    let (_, _, cx) = lab.open(cx);
+    let painted = cx.update(|window, cx| {
+        let size = cx.theme().text_size(TextSize::Base);
+        let rem = window.rem_size();
+        (gpui::phi().to_pixels(size.into(), rem)).round()
+    });
+    cx.simulate_keystrokes(add_host_keys());
+    cx.run_until_parked();
+    for label in ["segment-label Custom", "segment-label SSH config"] {
+        let bounds = cx.debug_bounds(label).expect(label);
+        assert_eq!(bounds.size.height, painted, "{label}");
+    }
+}
 
 fn add_host_keys() -> &'static str {
     crate::command::ADD_HOST_KEYS

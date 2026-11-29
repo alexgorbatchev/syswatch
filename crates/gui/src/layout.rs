@@ -13,6 +13,8 @@ pub const PAGE_CHART: Pixels = px(260.);
 pub const TOOLBAR: Pixels = px(46.);
 /// The process panel with its header, details and a few rows.
 pub const MIN_PROCESSES: Pixels = px(300.);
+/// A line of a panel's text.
+pub const LINE: Pixels = px(18.);
 pub const ROW: Pixels = px(26.);
 
 /// Samples across an overview chart and a page's chart.
