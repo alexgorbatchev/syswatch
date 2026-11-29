@@ -117,11 +117,13 @@ fn commands_tell_what_the_collector_does() {
     assert_eq!(shell.host.hostname, local.host.hostname);
     assert_eq!(shell.host.cpu_cores, local.host.cpu_cores);
     assert_eq!(shell.host.home, local.host.home);
-    assert!(shell.host.os.ends_with(" arch"), "{}", shell.host.os);
+    // A machine may not tell what it runs.
+    assert!(shell.host.os.ends_with("arch"), "{}", shell.host.os);
     assert!(shell.host.uptime_secs.abs_diff(local.host.uptime_secs) <= 5);
     assert_eq!(shell.mem.total_bytes, local.mem.total_bytes);
     let gib = 1024 * 1024 * 1024;
-    assert!(shell.mem.used_bytes.abs_diff(local.mem.used_bytes) < 2 * gib);
+    let (there, here_used) = (shell.mem.used_bytes, local.mem.used_bytes);
+    assert!(there.abs_diff(here_used) < 2 * gib, "{there} {here_used}");
     assert!(shell.cpu.usage_pct > 0. && shell.cpu.usage_pct <= 100.);
     let names = |snap: &Snapshot| {
         snap.net
