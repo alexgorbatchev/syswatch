@@ -101,7 +101,7 @@ fn pressure(data: &MemPanel, scene: &Scene) -> Div {
             .flex_none()
             .gap(scene.metrics.cell)
             .mr(scene.metrics.cell)
-            .child(scene.colored(label, scene.theme.border))
+            .child(scene.colored(label, scene.theme.muted))
             .child(scene.toned(format!("{pct:.1}%"), Tone::pressure(pct)))
     }))
 }

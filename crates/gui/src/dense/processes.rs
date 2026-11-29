@@ -166,7 +166,7 @@ impl Processes {
             metrics,
         });
         let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
-        let (accent, quiet) = (theme.accent, theme.border);
+        let (accent, quiet) = (theme.accent, theme.muted);
         let (labels, cells) = (painter.clone(), painter);
         let (select, toggle) = (cx.entity(), cx.entity());
         ColumnTree::new("processes", rows)
@@ -299,7 +299,7 @@ fn columns(frame: Frame, metrics: &Metrics, theme: &Theme) -> [Column; 6] {
     let readout = |title: &'static str, cells: usize| {
         Column::new(title, metrics.cells(cells))
             .align(Align::End)
-            .text_color(theme.border)
+            .text_color(theme.muted)
     };
     [
         readout("PROCS", COUNT_CELLS),
@@ -310,7 +310,7 @@ fn columns(frame: Frame, metrics: &Metrics, theme: &Theme) -> [Column; 6] {
             .font_weight(FontWeight::BOLD),
         readout("MEM", MEMORY_CELLS),
         readout("", RECENT_GAP_CELLS),
-        Column::new("RECENT", metrics.cells(recent_cells(frame))).text_color(theme.border),
+        Column::new("RECENT", metrics.cells(recent_cells(frame))).text_color(theme.muted),
     ]
 }
 

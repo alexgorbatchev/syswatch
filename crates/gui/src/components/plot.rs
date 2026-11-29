@@ -59,7 +59,7 @@ pub fn plot(
                     .absolute()
                     .left_0()
                     .top(metrics.lines(label.line))
-                    .child(gutter_label(label.text, theme.border, theme, metrics)),
+                    .child(gutter_label(label.text, theme.muted, theme, metrics)),
             )
         },
     );

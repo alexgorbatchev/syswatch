@@ -62,7 +62,7 @@ fn block(graph_columns: usize, scene: &Scene) -> Div {
 }
 
 fn header(span: String, graph_columns: usize, scene: &Scene) -> Div {
-    let color = scene.theme.border;
+    let color = scene.theme.muted;
     block(graph_columns, scene)
         .child(scene.colored("CORE", color).w(scene.metrics.cells(4)))
         .child(readout("UTIL", 6, color, &scene.metrics))

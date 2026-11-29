@@ -98,7 +98,7 @@ impl Theme {
             accent: cyan.into(),
             primary: rgb(0xc5d1d6).into(),
             secondary: rgb(0xa0b0b6).into(),
-            muted: rgb(0x6b8088).into(),
+            muted: rgb(0x6d828a).into(),
             good: green.into(),
             warn: amber.into(),
             critical: red.into(),
@@ -187,5 +187,39 @@ mod tests {
         ] {
             assert_eq!(theme.selected_tone(tone), theme.tone(tone));
         }
+    }
+
+    /// WCAG contrast ratio.
+    fn contrast(text: Hsla, background: Hsla) -> f32 {
+        let luminance = |color: Hsla| {
+            let color = Rgba::from(color);
+            let linear = |channel: f32| match channel {
+                low if low <= 0.04045 => low / 12.92,
+                high => ((high + 0.055) / 1.055).powf(2.4),
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let (a, b) = (luminance(text) + 0.05, luminance(background) + 0.05);
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn text_stays_readable() {
+        let theme = Theme::dark();
+        for tone in [
+            Tone::Primary,
+            Tone::Muted,
+            Tone::Good,
+            Tone::Warn,
+            Tone::Critical,
+            Tone::Memory,
+        ] {
+            let plain = contrast(theme.tone(tone), theme.background);
+            let selected = contrast(theme.selected_tone(tone), theme.selection);
+            assert!(plain >= 4.5, "{tone:?} {plain}");
+            assert!(selected >= 4.5, "{tone:?} selected {selected}");
+        }
+        // Lines only: too faint for text.
+        assert!(contrast(theme.border, theme.background) < 4.5);
     }
 }
