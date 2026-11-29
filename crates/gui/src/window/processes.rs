@@ -31,7 +31,8 @@ const MEMORY: usize = 3;
 const RECENT: usize = 5;
 
 /// Nerd Font icons differ in width, so each gets the same slot.
-const ICON: Pixels = px(22.);
+const ICON: Pixels = px(18.);
+const ICON_GAP: Pixels = px(6.);
 const RECENT_WIDTH: Pixels = px(160.);
 /// Samples in a row's CPU history.
 const RECENT_SAMPLES: usize = 60;
@@ -218,6 +219,8 @@ impl Painter {
                 div()
                     .flex_none()
                     .w(ICON)
+                    .mr(ICON_GAP)
+                    .text_center()
                     .text_color(self.color(at, row.tone()))
                     .child(row.icon.to_string()),
             )
@@ -321,7 +324,10 @@ impl Render for Processes {
                 self.table.groups, self.table.pids
             ))
             .size_full()
-            .child(div().relative().flex_1().min_h_0().child(tree).child(bar))
+            .child(div().relative().flex_1().min_h_0().child(tree).child(
+                // Beside the rows, not their titles.
+                div().absolute().top(ROW).bottom_0().right_0().child(bar),
+            ))
             .child(self.details(cx))
     }
 }

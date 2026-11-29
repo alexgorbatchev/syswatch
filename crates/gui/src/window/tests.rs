@@ -371,6 +371,32 @@ fn losing_rows_while_scrolled_to_the_end_keeps_the_list_full(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn scrollbars_keep_to_what_they_scroll(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(60)));
+    let row = drawn("column-tree-row-", 0, "", &view, cx).expect("a drawn row");
+    let thumb = cx
+        .debug_bounds("scrollbar-thumb")
+        .expect("the list's thumb");
+    assert!(
+        (thumb.top() - row.top()).abs() < px(1.),
+        "under the titles: {thumb:?}, {row:?}"
+    );
+    cx.simulate_resize(size(px(700.), px(400.)));
+    cx.simulate_keystrokes("2");
+    cx.run_until_parked();
+    // A new page's extent is known after its first frame.
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let panel = cx.debug_bounds("panel-Cores").expect("cores");
+    let thumb = cx
+        .debug_bounds("scrollbar-thumb")
+        .expect("the page's thumb");
+    let (before, after) = (thumb.left() - panel.right(), px(700.) - thumb.right());
+    assert!((before - after).abs() < px(0.5), "{before:?} {after:?}");
+    assert!(before > px(1.));
+}
+
+#[gpui::test]
 fn paging_moves_the_view_only_when_the_selection_leaves_it(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(60)));
     let top = |view: &Entity<MainWindow>, cx: &mut VisualTestContext| {
