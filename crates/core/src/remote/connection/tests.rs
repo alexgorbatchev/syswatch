@@ -4,8 +4,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::*;
-use crate::remote::Custom;
-use crate::remote::Destination;
+use crate::remote::{Custom, Destination};
 use crate::signal::Target;
 
 /// A helper that greets, then does `then`.
@@ -44,6 +43,19 @@ impl Remote {
             helpers: Helpers::new([self.0.path().join("package")]),
             tick_ms: 500,
         }
+    }
+
+    /// Where the copy to install would be found.
+    fn package(self, text: &str) -> Self {
+        self.program(&format!("package/syswatch-{}", Platform::LOCAL), text)
+    }
+
+    fn installed(self, text: &str) -> Self {
+        self.program("home/.cache/syswatch/syswatch", text)
+    }
+
+    fn home(&self, path: &str) -> std::path::PathBuf {
+        self.0.path().join("home").join(path)
     }
 
     fn open(&self) -> Connection {
@@ -88,13 +100,13 @@ fn sample(name: &str) -> String {
 
 #[test]
 fn an_installed_helper_streams_until_the_handle_goes() {
-    let remote = Remote::new().program(
-        "home/.cache/syswatch/syswatch",
-        &helper(&format!("echo '{}'\ncat >/dev/null", sample("far").trim())),
-    );
+    let remote = Remote::new().installed(&helper(&format!(
+        "echo '{}'\ncat >/dev/null",
+        sample("far").trim()
+    )));
     let connection = remote.open();
     assert_eq!(status(&connection), Status::Connecting);
-    assert_eq!(status(&connection), Status::Live);
+    assert_eq!(status(&connection), Status::Live(Measure::Helper));
     let snapshot = within("snapshot", || connection.snapshots().try_recv().ok());
     assert_eq!(snapshot.host.hostname, "far");
     let events = connection.events();
@@ -107,86 +119,159 @@ fn an_installed_helper_streams_until_the_handle_goes() {
 }
 
 #[test]
-fn a_helper_on_the_path_will_do_behind_a_noisy_login() {
+fn a_command_on_the_path_will_do_behind_a_noisy_login() {
     let remote = Remote::new()
         .program("login", "#!/bin/sh\necho welcome\necho '{\"motd\":1}'\n")
-        .program("home/.cache/syswatch/syswatch", "#!/bin/sh\nexit 2\n")
         .program("bin/syswatch", &helper("cat >/dev/null"));
     let connection = remote.open();
     assert_eq!(status(&connection), Status::Connecting);
-    assert_eq!(status(&connection), Status::Live);
+    assert_eq!(status(&connection), Status::Live(Measure::Helper));
+}
+
+fn shell(installable: bool) -> Status {
+    Status::Live(Measure::Shell { installable })
+}
+
+fn snapshot(connection: &Connection) -> Snapshot {
+    within("snapshot", || connection.snapshots().try_recv().ok())
 }
 
 #[test]
-fn a_missing_helper_is_installed_only_when_told_to() {
-    let remote = Remote::new().program(
-        &format!("package/syswatch-{}", Platform::LOCAL),
-        &helper("echo '{\"signalled\":{\"signal\":\"kill\",\"asked\":3,\"refusals\":[]}}'\ncat >/dev/null"),
-    );
+fn a_machine_is_measured_with_what_it_has() {
+    let remote = Remote::new().program("login", "#!/bin/sh\necho welcome\n");
     let connection = remote.open();
     assert_eq!(status(&connection), Status::Connecting);
-    let Status::NeedsHelper {
-        platform,
-        available,
-    } = status(&connection)
-    else {
-        panic!("it is not there");
-    };
-    assert_eq!(Platform::from_uname(&platform), Some(Platform::LOCAL));
-    assert!(available);
-    std::thread::sleep(Duration::from_millis(200));
-    let cache = remote.0.path().join("home/.cache");
-    assert!(!cache.exists(), "installed without being asked");
-
+    assert_eq!(status(&connection), shell(false));
+    let first = snapshot(&connection);
+    assert!(first.procs.iter().any(|p| p.pid == std::process::id()));
+    assert!(first.mem.total_bytes > 0);
+    snapshot(&connection);
     connection.install();
+    assert!(!remote.home(".cache").exists(), "left something behind");
+    let events = connection.events();
+    drop(connection);
+    // Nothing is left to report, nor anything that could.
+    within("end", || events.is_closed().then_some(()));
+}
+
+#[test]
+fn a_pause_and_a_signal_reach_a_machine_without_a_helper() {
+    let mut sleeper = Command::new("sleep").arg("60").spawn().unwrap();
+    let remote = Remote::new();
+    let connection = remote.open();
+    status(&connection);
+    status(&connection);
+    let seen = snapshot(&connection);
+    let process = seen.procs.iter().find(|p| p.pid == sleeper.id()).unwrap();
+    let target = Target {
+        pid: process.pid,
+        start: process.start_time,
+        name: process.name.clone(),
+    };
+    connection.send(Request::Pause(true));
+    connection.send(Request::Signal {
+        signal: Signal::Kill,
+        targets: vec![target],
+    });
+    let Event::Signalled { refusals, .. } = event(&connection) else {
+        panic!("another event");
+    };
+    assert_eq!(refusals, []);
+    assert!(!sleeper.wait().unwrap().success());
+    while connection.snapshots().try_recv().is_ok() {}
+    std::thread::sleep(Duration::from_millis(1200));
+    assert!(connection.snapshots().try_recv().is_err(), "it went on");
+    connection.send(Request::Pause(false));
+    snapshot(&connection);
+}
+
+#[test]
+fn a_helper_is_installed_only_when_told_to() {
+    let remote = Remote::new().package(&helper(
+        "echo '{\"signalled\":{\"signal\":\"kill\",\"asked\":3,\"refusals\":[]}}'\ncat >>\"$HOME/asked\"",
+    ));
+    let connection = remote.open();
+    assert_eq!(status(&connection), Status::Connecting);
+    assert_eq!(status(&connection), shell(true));
+    snapshot(&connection);
+    assert!(
+        !remote.home(".cache").exists(),
+        "installed without being asked"
+    );
+    connection.send(Request::Pause(true));
     connection.install();
     assert_eq!(status(&connection), Status::Installing);
-    assert_eq!(status(&connection), Status::Live);
+    assert_eq!(status(&connection), Status::Live(Measure::Helper));
     assert!(matches!(
         event(&connection),
         Event::Signalled { asked: 3, .. }
     ));
-    let installed: Vec<_> = fs::read_dir(cache.join("syswatch"))
+    let installed: Vec<_> = fs::read_dir(remote.home(".cache/syswatch"))
         .unwrap()
         .map(|entry| entry.unwrap())
         .collect();
     assert_eq!(installed.len(), 1, "a part was left behind");
     let mode = installed[0].metadata().unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
+    // It is as paused as the machine was.
+    within("pause", || {
+        let asked = fs::read_to_string(remote.home("asked")).unwrap_or_default();
+        asked.contains("{\"pause\":true}").then_some(())
+    });
 }
 
 #[test]
-fn a_helper_that_does_not_run_there_is_reported() {
-    let remote = Remote::new().program(
-        &format!("package/syswatch-{}", Platform::LOCAL),
-        "#!/bin/sh\nexit 126\n",
+fn an_installed_copy_is_kept_the_same_as_this_one() {
+    let remote = Remote::new()
+        .installed(&helper("echo old; exit 0"))
+        .package(&helper("cat >/dev/null"));
+    let connection = remote.open();
+    assert_eq!(status(&connection), Status::Connecting);
+    assert_eq!(status(&connection), Status::Installing);
+    assert_eq!(status(&connection), Status::Live(Measure::Helper));
+    drop(connection);
+    let package = remote
+        .0
+        .path()
+        .join(format!("package/syswatch-{}", Platform::LOCAL));
+    assert_eq!(
+        fs::read(remote.home(".cache/syswatch/syswatch")).unwrap(),
+        fs::read(package).unwrap()
     );
+    // Once it is, it is only started.
+    let connection = remote.open();
+    assert_eq!(status(&connection), Status::Connecting);
+    assert_eq!(status(&connection), Status::Live(Measure::Helper));
+}
+
+#[test]
+fn a_copy_that_does_not_run_there_leaves_the_machine_measured() {
+    let remote = Remote::new().package("#!/bin/sh\nexit 126\n");
     let connection = remote.open();
     status(&connection);
-    status(&connection);
+    assert_eq!(status(&connection), shell(true));
     connection.install();
     assert_eq!(status(&connection), Status::Installing);
-    let Status::Ended(reason) = status(&connection) else {
-        panic!("it runs");
-    };
-    assert!(reason.contains("does not run"), "{reason}");
+    assert!(matches!(event(&connection), Event::NotInstalled));
+    assert_eq!(status(&connection), shell(true));
+    while connection.snapshots().try_recv().is_ok() {}
+    snapshot(&connection);
+    // Nor does one found there, which is as it should be.
+    drop(connection);
+    let connection = remote.open();
+    assert_eq!(status(&connection), Status::Connecting);
+    assert_eq!(status(&connection), shell(true));
 }
 
 #[test]
-fn without_a_helper_to_install_it_waits() {
-    let remote = Remote::new();
+fn a_machine_that_cannot_be_measured_says_so() {
+    let remote = Remote::new().program("bin/uname", "#!/bin/sh\necho Plan9\n");
     let connection = remote.open();
     status(&connection);
-    assert!(matches!(
+    assert_eq!(
         status(&connection),
-        Status::NeedsHelper {
-            available: false,
-            ..
-        }
-    ));
-    connection.install();
-    std::thread::sleep(Duration::from_millis(200));
-    assert!(connection.events().try_recv().is_err());
+        Status::Ended("SysWatch cannot measure Plan9 Plan9".into())
+    );
 }
 
 #[test]
@@ -198,7 +283,7 @@ fn requests_reach_the_helper() {
     let connection = remote.open();
     status(&connection);
     status(&connection);
-    connection.send(&Request::Pause(true));
+    connection.send(Request::Pause(true));
     assert!(matches!(status(&connection), Status::Ended(_)));
     let asked = fs::read_to_string(remote.0.path().join("home/asked")).unwrap();
     assert_eq!(asked, "{\"pause\":true}");
@@ -289,7 +374,7 @@ fn a_login_asks_through_the_prompt() {
     };
     let connection = Connection::open(&ssh, &Host::alias("box"));
     assert_eq!(status(&connection), Status::Connecting);
-    assert_eq!(status(&connection), Status::Live);
+    assert_eq!(status(&connection), Status::Live(Measure::Helper));
     assert!(!remote.arguments().contains(&"BatchMode=yes".into()));
 }
 
@@ -343,6 +428,14 @@ fn the_command_line_keeps_the_connection_to_itself() {
 }
 
 #[test]
+fn any_shell_passes_the_script_on() {
+    assert!(!BOOTSTRAP.contains(['\n', '!']), "{BOOTSTRAP}");
+    assert_eq!(BOOTSTRAP.matches('\'').count(), 2, "{BOOTSTRAP}");
+    assert_ne!(token(), token());
+    assert_eq!(token().len(), 32);
+}
+
+#[test]
 fn a_connection_that_cannot_start_ends_at_once() {
     let mut ssh = Remote::new().ssh();
     ssh.program = "/nonexistent/ssh".into();
@@ -358,7 +451,7 @@ fn a_connection_that_cannot_start_ends_at_once() {
     let connection = Connection::open(&Remote::new().ssh(), &Host::alias("-oProxyCommand=id"));
     status(&connection);
     assert!(matches!(status(&connection), Status::Ended(_)));
-    connection.send(&Request::Signal {
+    connection.send(Request::Signal {
         signal: Signal::Kill,
         targets: vec![Target {
             pid: 1,

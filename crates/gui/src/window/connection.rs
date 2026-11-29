@@ -2,7 +2,7 @@
 //! questions asked on the way.
 
 use ely_core::buttons::{Button, ButtonVariant};
-use ely_core::feedback::{Banner, EmptyState, ErrorView};
+use ely_core::feedback::{Banner, ErrorView};
 use ely_core::forms::{PasswordInput, TextInput};
 use ely_core::motion::Spinner;
 use ely_core::overlays::Dialog;
@@ -62,36 +62,8 @@ pub(super) fn page(
     let content = match status {
         Status::Connecting => busy(format!("Connecting to {name}…"), cancel(), cx),
         // Until the first sample.
-        Status::Live => busy(format!("Measuring {name}…"), cancel(), cx),
+        Status::Live(_) => busy(format!("Measuring {name}…"), cancel(), cx),
         Status::Installing => busy(format!("Installing SysWatch on {name}…"), cancel(), cx),
-        Status::NeedsHelper {
-            available: true, ..
-        } => EmptyState::new(
-            "needs-helper",
-            IconName::Download,
-            format!("SysWatch isn't installed on {name}"),
-        )
-        .body(
-            "Watching this host needs the syswatch command there. Install puts one \
-             file in your cache folder on it, which runs only while you are connected.",
-        )
-        .action(cancel())
-        .action(primary("host-install", "Install", |main, _, cx| {
-            main.install(cx)
-        }))
-        .into_any_element(),
-        Status::NeedsHelper { platform, .. } => EmptyState::new(
-            "no-helper",
-            IconName::Server,
-            format!("SysWatch isn't installed on {name}"),
-        )
-        .body(format!(
-            "This app has no copy for {platform} to install. Put the syswatch command \
-             on the host's PATH, then connect again."
-        ))
-        .action(cancel())
-        .action(connect())
-        .into_any_element(),
         Status::Ended(reason) => ErrorView::new(
             "not-connected",
             IconName::Server,
@@ -147,9 +119,47 @@ pub(super) fn banner(name: &str, status: &Status, main: &Entity<MainWindow>) -> 
             Severity::Info,
             format!("Connecting to {name}…"),
         ),
+        Status::Installing => Banner::new(
+            "host-lost",
+            Severity::Info,
+            format!("Installing SysWatch on {name}…"),
+        ),
         _ => return None,
     };
     Some(banner.into_any_element())
+}
+
+/// Asks whether to install the copy that comes with the app.
+pub(super) fn install(name: &str, main: &Entity<MainWindow>, cx: &App) -> AnyElement {
+    let (close, accept) = (main.clone(), main.clone());
+    let title = format!("Install SysWatch on {name}?");
+    Dialog::new("host-install", title, move |_, cx| {
+        close.update(cx, |main, cx| main.close_dialog(cx));
+    })
+    .child(message(
+        "This puts one file on the host, ~/.cache/syswatch/syswatch, and keeps it the \
+         same as this app. It runs only while you are connected.",
+        cx,
+    ))
+    .child(message(
+        "It adds temperatures, fans and power, and on a Mac the use of each core and \
+         where every process works.",
+        cx,
+    ))
+    .action(|close| {
+        Button::new("install-cancel", "Cancel")
+            .variant(ButtonVariant::Ghost)
+            .on_click(move |_, window, cx| close(window, cx))
+    })
+    .action(move |close| {
+        marked("install-ok").child(Button::new("install-ok", "Install").primary().on_click(
+            move |_, window, cx| {
+                close(window, cx);
+                accept.update(cx, |main, cx| main.install(cx));
+            },
+        ))
+    })
+    .into_any_element()
 }
 
 /// What `ssh` asks, as a title and the button that agrees.

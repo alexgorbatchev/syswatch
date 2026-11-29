@@ -40,7 +40,7 @@ use crate::command::{
 use crate::components::{message, scrolled};
 use crate::hosts::Hosts;
 use crate::layout::{cards_height, GAP, MIN_PROCESSES};
-use crate::monitor::{Monitor, Signalled};
+use crate::monitor::{Monitor, NotInstalled, Signalled};
 use crate::{theme, FONT};
 use dashboard::Dashboard;
 use host_form::{HostForm, Saved};
@@ -91,6 +91,8 @@ enum Dialog {
     Shortcuts,
     Hosts,
     Form(Entity<HostForm>),
+    /// Install the copy that comes with the app on the host shown.
+    Install,
     End {
         signal: Signal,
         subject: Box<Subject>,
@@ -106,6 +108,8 @@ struct Shown {
     /// Whether it is another machine.
     remote: bool,
     connected: bool,
+    /// Whether a copy can be installed for full detail.
+    can_install: bool,
     /// The saved hosts, and whether each is shown.
     hosts: Vec<(String, bool)>,
 }
@@ -168,6 +172,15 @@ impl MainWindow {
         .detach();
         cx.subscribe(&monitor, |this, _, signalled: &Signalled, cx| {
             this.report(signalled, cx);
+        })
+        .detach();
+        cx.subscribe(&monitor, |this, monitor, _: &NotInstalled, cx| {
+            let machine = this.machines.iter().find(|m| m.monitor == monitor);
+            let name = machine.map_or("", Machine::name);
+            let toast = Toast::new(format!("SysWatch does not run on {name}"))
+                .body("It is measured without it, as before.")
+                .severity(Severity::Danger);
+            this.toast(toast, cx);
         })
         .detach();
         // The toolbar names the machine once it is known, and shows a pause.
@@ -316,6 +329,10 @@ impl MainWindow {
         self.monitor()
             .clone()
             .update(cx, |monitor, cx| monitor.disconnect(cx));
+    }
+
+    pub fn offer_install(&mut self, cx: &mut Context<Self>) {
+        self.open(Dialog::Install, cx);
     }
 
     pub(crate) fn install(&mut self, cx: &mut Context<Self>) {
@@ -518,6 +535,10 @@ impl MainWindow {
             Dialog::Shortcuts => shortcuts::dialog(&main, cx).into_any_element(),
             Dialog::Hosts => host_list::dialog(&main, self.hosts.read(cx), cx).into_any_element(),
             Dialog::Form(form) => form.clone().into_any_element(),
+            Dialog::Install => {
+                let name = self.machines[self.shown].name();
+                connection::install(name, &main, cx)
+            }
             Dialog::End {
                 signal,
                 subject,
@@ -577,6 +598,7 @@ impl MainWindow {
                 .as_ref()
                 .map(|snap| format!("up {}", format::uptime(snap.host.uptime_secs))),
             remote: machine.host.is_some(),
+            can_install: monitor.can_install(),
             connected: !matches!(monitor.status(), Some(Status::Ended(_))),
             hosts: self
                 .hosts
@@ -597,8 +619,6 @@ impl MainWindow {
         let status = monitor.status();
         let waiting = match status {
             None => false,
-            // Nothing new can be shown until this is settled.
-            Some(Status::NeedsHelper { .. } | Status::Installing) => true,
             Some(_) => monitor.snapshot.is_none(),
         };
         if let (Some(status), Some(host), true) = (status, &machine.host, waiting) {

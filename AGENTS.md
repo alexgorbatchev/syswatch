@@ -11,8 +11,8 @@ shaped around his workflow. Prioritize his explicit product decisions over
 preserving upstream presentation or feature parity. The overview is the primary
 design target: understand which projects and tools consume resources, including helpers.
 
-SysWatch is a GPUI desktop app with a companion CLI. The CLI is also what the app
-runs on other machines, over SSH.
+SysWatch is a GPUI desktop app with a companion CLI. The app shows other machines
+over SSH, with their own commands or with a copy of the CLI.
 
 ## Commands
 
@@ -110,12 +110,17 @@ runs on other machines, over SSH.
 - Set text in the bundled Maple Mono Normal NF, as t3code-rust does, and take
   colours from Ely's palettes.
 - Pin `gpui-pre` and `gpui-pre-platform` to the exact version Ely requires.
+- Never require anything on a host. `remote/shell/` measures it with commands any
+  POSIX system has, and its tests compare the result with the local collector's;
+  installing the CLI only adds detail, and the copy is kept identical to the app's.
 - Show another machine through the same `Snapshot`, so every view works on it.
   Nothing in presentation may read this machine's files, users or environment:
   carry it in the snapshot. Raise `remote::PROTOCOL` with any change that an
   installed helper of the previous version would misread.
+- Treat everything a host prints as untrusted: tell the script's own lines by the
+  connection's token, and send paths and PIDs back only as data.
 - Change a host only when the person asked for that change: install the helper
-  after a press, and signal processes after a confirmation. Signal through
+  after a press and then replace only that copy, and signal processes after a confirmation. Signal through
   `signal::send`, which checks start times.
 - Reach hosts with the system's `ssh` alone, never save a secret, and pass a host's
   details to it only after `Host::problems` accepts them.

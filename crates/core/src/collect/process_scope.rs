@@ -43,6 +43,11 @@ const SYSTEM_HELPERS: &[&str] = &[
 ];
 
 pub fn classify(exe: Option<&Path>, name: &OsStr) -> ProcessScope {
+    classify_on(cfg!(target_os = "linux"), exe, name)
+}
+
+/// As [`classify`], of a process on Linux or elsewhere.
+pub fn classify_on(linux: bool, exe: Option<&Path>, name: &OsStr) -> ProcessScope {
     let exe_name = exe.and_then(Path::file_name).filter(|s| !s.is_empty());
     let Some(basename) = exe_name.unwrap_or(name).to_str().filter(|s| !s.is_empty()) else {
         return ProcessScope::Unknown;
@@ -52,7 +57,7 @@ pub fn classify(exe: Option<&Path>, name: &OsStr) -> ProcessScope {
         basename == *known
             // Linux comm truncates names to 15 bytes. Only accept truncated
             // matches when the executable basename could not be obtained.
-            || (cfg!(target_os = "linux") && exe_name.is_none() && known.get(..15) == Some(basename))
+            || (linux && exe_name.is_none() && known.get(..15) == Some(basename))
     });
     if helper {
         ProcessScope::System

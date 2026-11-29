@@ -28,7 +28,7 @@
 - Processes without a known working directory group by application. `[system]` marks groups made only of operating system helpers, which sort last.
 - Rows sort by 5% CPU bands, then repositories first, then name, so small changes do not reorder them.
 - Reading other users' processes depends on your permissions. Missing details stay blank rather than estimated.
-- A host is measured by the `syswatch` command there, over the one SSH connection, only while you are connected. Where it is missing, the app offers to install its own copy in `~/.cache/syswatch` on that host.
+- Hosts need nothing installed: the commands they already have measure them, over the one SSH connection. For temperatures, fans and power, and full detail on a Mac, the app can install its own copy in `~/.cache/syswatch` there, and keeps it the same as the app.
 - Saved hosts are in `syswatch/hosts.json` in your configuration directory. Passwords and passphrases are never saved.
 - `syswatch` writes results to stdout and errors to stderr. It exits `0` on success, `1` on failure and `2` on invalid arguments.
 

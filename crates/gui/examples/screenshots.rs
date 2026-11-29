@@ -14,7 +14,7 @@ use gpui::{
 use syswatch_core::collect::{Collector, Probes, Snapshot};
 use syswatch_core::process_tree::Step;
 use syswatch_core::remote::askpass::{self, Listener};
-use syswatch_core::remote::{Event, Helpers, Host, HostFile, Ssh, Status};
+use syswatch_core::remote::{Event, Helpers, Host, HostFile, Measure, Ssh, Status};
 use syswatch_gui::command::{Command, View};
 use syswatch_gui::hosts::Hosts;
 use syswatch_gui::monitor::Monitor;
@@ -29,6 +29,8 @@ enum Do {
     Host(&'static str, Status, bool),
     /// Have `ssh` ask something about the host shown.
     Ask(&'static str),
+    /// Offer to install on the host shown.
+    Offer,
 }
 
 /// A name, an appearance, a window size and what to do first.
@@ -113,6 +115,9 @@ fn main() -> anyhow::Result<()> {
                         press(key, handle, &mut cx)?;
                     }
                 }
+                Do::Offer => {
+                    cx.update(|cx| window.update(cx, |view, _, cx| view.offer_install(cx)))?
+                }
                 Do::Ask(text) => {
                     let (tx, rx) = std::sync::mpsc::channel();
                     let listener = Listener::new(move |prompt| {
@@ -173,7 +178,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn states() -> Vec<State> {
-    use Do::{Ask, Host, Press, Run};
+    use Do::{Ask, Host, Offer, Press, Run};
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
     let toggle = || Run(Command::Move(Step::Toggle));
     let next = || Run(Command::Move(Step::Next(1)));
@@ -181,10 +186,7 @@ fn states() -> Vec<State> {
     let show = |view| vec![Run(Command::Show(view))];
     let expand = || vec![first(), toggle(), next(), toggle(), next(), toggle()];
     let custom = || vec![Run(Command::AddHost), Press("shift-tab enter")];
-    let offer = |available| Status::NeedsHelper {
-        platform: "FreeBSD amd64".into(),
-        available,
-    };
+    let live = |installable| Status::Live(Measure::Shell { installable });
     let refused = || Status::Ended("deploy@10.0.0.1: Permission denied (publickey).".into());
     vec![
         ("overview", dark, LARGE, vec![]),
@@ -281,13 +283,13 @@ fn states() -> Vec<State> {
             "host-install",
             dark,
             LARGE,
-            vec![Host("web", offer(true), false)],
+            vec![Host("web", live(true), true), Offer],
         ),
         (
-            "host-unsupported",
+            "host-installing",
             light,
             LARGE,
-            vec![Host("web", offer(false), false)],
+            vec![Host("web", live(true), true), Host("web", Status::Installing, false)],
         ),
         (
             "host-failed",
@@ -299,7 +301,7 @@ fn states() -> Vec<State> {
             "host-live",
             dark,
             LARGE,
-            vec![Host("web", Status::Live, true)],
+            vec![Host("web", live(true), true)],
         ),
         (
             "host-lost",
@@ -315,7 +317,7 @@ fn states() -> Vec<State> {
             "host-narrow",
             dark,
             (640., 400.),
-            vec![Host("web", Status::Live, true)],
+            vec![Host("web", live(true), true)],
         ),
     ]
 }

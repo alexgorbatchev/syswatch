@@ -1,6 +1,6 @@
-mod collector;
+pub(crate) mod collector;
 mod command;
-mod containers;
+pub(crate) mod containers;
 #[cfg(target_os = "macos")]
 mod disk_macos;
 mod gpu;
@@ -12,7 +12,7 @@ mod proc_bandwidth;
 mod proc_gpu;
 mod proc_memory;
 pub(crate) mod process_scope;
-mod projects;
+pub(crate) mod projects;
 mod ring;
 mod sanitize;
 mod services;

@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-11-29 19:00
+last_modified: 2026-11-29 20:30
 status: current
 ---
 
@@ -107,19 +107,34 @@ A host that does not answer fails after 20 seconds, and a lost one is noticed wi
 minute. The last readings stay on screen under a notice; connect again from it or from
 the computer menu.
 
-### The command on the host
+### How a host is measured
 
-The host is measured by `syswatch serve`, which speaks over the connection, opens no
-port and ends with it. SysWatch starts `~/.cache/syswatch/syswatch` or the `syswatch`
-on the host's `PATH`, whichever speaks the app's protocol. Otherwise it offers to
-install its own copy as `~/.cache/syswatch/syswatch`, readable by that user alone, and
-does nothing until you agree. Packages carry copies for Linux and macOS on x86_64 and
-aarch64; elsewhere, put the command on the host's `PATH`. Delete the directory to
-remove it.
+Nothing has to be installed. A short shell script, sent over the connection and
+never stored, answers each request with what the host's own commands print: `/proc`
+on Linux, and `ps`, `vm_stat`, `netstat`, `ioreg`, `iostat` and `lsof` on macOS. Any
+POSIX shell will do, busybox's included. Processes refresh every three seconds,
+volumes every fifteen, and checkouts every thirty. Only a checkout's path and the
+address of its `origin` are read from it, and credentials in that address are
+dropped. Network file systems are left out, because one that went away would stop
+the script.
+
+Temperatures, fans and power are not measured this way. On macOS neither is the use
+of each core or, for other users' processes, their working directory; a reading takes
+a second there. Other systems are not measured.
+
+**Install SysWatch** in the computer menu adds what is missing. It puts this
+package's copy at `~/.cache/syswatch/syswatch` on the host, readable by that user
+alone, and starts it as `syswatch serve`, which speaks over the connection, opens no
+port and ends with it. Whenever the app connects and the copy there is not identical
+to its own, it is replaced. Packages carry copies for Linux and macOS on x86_64 and
+aarch64. A copy that does not run there is reported and the host is measured as
+before. Delete the directory to go back. A `syswatch` on the host's `PATH` that
+speaks the app's protocol is used too, and never replaced.
 
 The connecting user's permissions on the host decide what can be read and ended there.
-Host names, process names and everything else it reports are cleaned as local ones
-are.
+Host names, process names and everything else a host reports are cleaned as local
+ones are, and lines its processes put in their names or arguments cannot pass for the
+script's.
 
 ## Charts
 
@@ -233,8 +248,8 @@ shown as `--`; SysWatch never estimates them.
 ## Architecture
 
 - `crates/core` samples the machine, groups processes and builds presentation
-  models with semantic tones. It has no UI dependency. Its `remote` module carries
-  samples and requests over SSH as one JSON object per line.
+  models with semantic tones. It has no UI dependency. Its `remote` module measures
+  other machines over SSH, with their own commands or with a copy of the CLI.
 - `crates/gui` draws those models with GPUI. A collector thread hands over the
   newest sample; an unread one is replaced.
 - `crates/cli` prints them, and serves them to the app on another computer.

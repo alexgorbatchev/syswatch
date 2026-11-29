@@ -45,6 +45,13 @@ fn machines(shown: &Shown, main: &Entity<MainWindow>) -> Menu {
         menu = menu.group("Hosts", shown.hosts.iter().map(host));
     }
     menu = menu.separator();
+    if shown.can_install {
+        let label = format!("Install SysWatch on {}…", shown.name);
+        menu = menu.item(item(
+            MenuItem::new(label).icon(IconName::Download),
+            |main, _, cx| main.offer_install(cx),
+        ));
+    }
     if shown.remote {
         menu = menu.item(match shown.connected {
             true => item(MenuItem::new("Disconnect"), |main, _, cx| {

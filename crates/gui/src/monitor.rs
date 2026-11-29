@@ -8,7 +8,7 @@ use syswatch_core::collect::{CollectorHandle, Probes, Snapshot};
 use syswatch_core::history::History;
 use syswatch_core::process_tree::ForestCache;
 use syswatch_core::remote::askpass::{Prompt, Question};
-use syswatch_core::remote::{Connection, Event, Request, Status};
+use syswatch_core::remote::{Connection, Event, Measure, Request, Status};
 use syswatch_core::signal::{self, Refusal, Signal, Target};
 
 #[derive(Default)]
@@ -19,6 +19,8 @@ pub struct Monitor {
     /// Process grouping for the displayed sample, shared by redraws.
     pub forests: ForestCache,
     paused: bool,
+    /// Whether the connection was live, and so was told of a pause.
+    told: bool,
     source: Source,
     /// Where the connection to another machine stands.
     status: Option<Status>,
@@ -46,6 +48,11 @@ pub struct Signalled {
 
 impl EventEmitter<Signalled> for Monitor {}
 
+/// The copy that was to be installed does not run there.
+pub struct NotInstalled;
+
+impl EventEmitter<NotInstalled> for Monitor {}
+
 impl Monitor {
     /// Sample this machine every `tick_ms` until dropped.
     pub fn live(tick_ms: u64, cx: &mut Context<Self>) -> Self {
@@ -69,6 +76,7 @@ impl Monitor {
     pub fn connect(&mut self, connection: Connection, cx: &mut Context<Self>) {
         let (snapshots, events) = (connection.snapshots(), connection.events());
         self.prompts.clear();
+        self.told = false;
         self.source = Source::Remote(connection);
         self.status = Some(Status::Connecting);
         self.receive = vec![
@@ -114,13 +122,15 @@ impl Monitor {
         match event {
             Event::Status(Status::Ended(reason)) => self.end_with(reason, cx),
             Event::Status(status) => {
-                let live = status == Status::Live;
+                // A far end that was not live before does not know it was paused.
+                let began = matches!(status, Status::Live(_)) && !self.told;
+                self.told |= began;
                 self.status = Some(status);
-                // The far end does not know it was paused.
-                if live && self.paused {
+                if began && self.paused {
                     self.send_pause();
                 }
             }
+            Event::NotInstalled => cx.emit(NotInstalled),
             Event::Prompt(prompt) => {
                 self.asked += 1;
                 self.prompts.push_back((self.asked, prompt));
@@ -145,7 +155,13 @@ impl Monitor {
 
     /// Whether samples are arriving.
     pub fn is_live(&self) -> bool {
-        matches!(self.status, None | Some(Status::Live))
+        matches!(self.status, None | Some(Status::Live(_)))
+    }
+
+    /// Whether [`Self::install`] can give full detail.
+    pub fn can_install(&self) -> bool {
+        let shell = Measure::Shell { installable: true };
+        self.status == Some(Status::Live(shell))
     }
 
     pub fn install(&self) {
@@ -171,7 +187,7 @@ impl Monitor {
     /// End processes on the machine shown.
     pub fn signal(&mut self, signal: Signal, targets: Vec<Target>, cx: &mut Context<Self>) {
         if let Source::Remote(connection) = &self.source {
-            connection.send(&Request::Signal { signal, targets });
+            connection.send(Request::Signal { signal, targets });
             return;
         }
         let asked = targets.len();
@@ -206,7 +222,7 @@ impl Monitor {
         match &self.source {
             Source::None => {}
             Source::Local(collector) => collector.set_paused(self.paused),
-            Source::Remote(connection) => connection.send(&Request::Pause(self.paused)),
+            Source::Remote(connection) => connection.send(Request::Pause(self.paused)),
         }
     }
 }

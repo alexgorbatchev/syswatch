@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use syswatch_core::remote::askpass;
-use syswatch_core::remote::{Event, Helpers, Platform, Reply, Status};
+use syswatch_core::remote::{Event, Helpers, Measure, Platform, Reply, Status};
 
 use super::menu::{choose, item, toasts, type_keys, wait};
 use super::*;
@@ -77,6 +77,8 @@ impl Lab {
         saved.into_iter().map(|host| host.name).collect()
     }
 }
+
+const HELPED: Status = Status::Live(Measure::Helper);
 
 const CONFIG: &str = "Host web\n HostName 10.0.0.1\nHost db\nHost *\n User me\n";
 
@@ -270,7 +272,7 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     choose("web", cx);
     assert_eq!(name(&view, cx), "web");
     wait("sample", cx, |cx| row_count(&view, cx) == 2);
-    assert_eq!(status(&view, cx), Some(Status::Live));
+    assert_eq!(status(&view, cx), Some(HELPED));
     assert_eq!(selected(&view, cx), "owner/repo00");
 
     // Its files are not here, so none are opened.
@@ -294,7 +296,7 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     assert!(!view.read_with(cx, |view, cx| view.monitor().read(cx).paused()));
     machines(cx);
     choose("web", cx);
-    assert_eq!(status(&view, cx), Some(Status::Live), "it stayed connected");
+    assert_eq!(status(&view, cx), Some(HELPED), "it stayed connected");
 
     machines(cx);
     choose("Disconnect", cx);
@@ -307,9 +309,7 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     machines(cx);
     choose("Connect", cx);
-    wait("connection", cx, |cx| {
-        status(&view, cx) == Some(Status::Live)
-    });
+    wait("connection", cx, |cx| status(&view, cx) == Some(HELPED));
     // Paused before, so the far end is told again.
     wait("pause", cx, |_| {
         let asked = fs::read_to_string(lab.path("home/asked")).unwrap_or_default();
@@ -326,11 +326,27 @@ fn the_helper_is_installed_after_a_press(cx: &mut TestAppContext) {
         hosts.add(vec![Host::alias("web")], cx).unwrap()
     });
     view.update(cx, |view, cx| view.show_host("web", cx));
-    wait("offer", cx, |cx| {
-        matches!(status(&view, cx), Some(Status::NeedsHelper { .. }))
-    });
-    press("host-install", cx);
+    wait("sample", cx, |cx| row_count(&view, cx) > 0);
+    let bare = Status::Live(Measure::Shell { installable: true });
+    assert_eq!(status(&view, cx), Some(bare.clone()), "nothing is needed");
+    machines(cx);
+    choose("Install SysWatch on web…", cx);
+    assert!(covered(&view, cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), Some(bare), "it was declined");
+    machines(cx);
+    choose("Install SysWatch on web…", cx);
+    press("install-ok", cx);
+    wait("helper", cx, |cx| status(&view, cx) == Some(HELPED));
     wait("sample", cx, |cx| row_count(&view, cx) == 2);
+    // It cannot be installed twice.
+    machines(cx);
+    assert!(item("Install SysWatch on web…", cx).is_none());
+    cx.simulate_keystrokes("escape");
+    let monitor = view.read_with(cx, |view, _| view.monitor().clone());
+    monitor.update(cx, |monitor, cx| monitor.take(Event::NotInstalled, cx));
+    assert_eq!(toasts(&view, cx), ["SysWatch does not run on web"]);
 }
 
 #[gpui::test]
@@ -371,18 +387,13 @@ fn failures_are_shown_and_tried_again(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("panel-Cores").is_some());
-    for status in [
-        Status::Installing,
-        Status::NeedsHelper {
-            platform: "Plan9 mips".into(),
-            available: false,
-        },
-    ] {
-        monitor.update(cx, |monitor, cx| monitor.take(Event::Status(status), cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("panel-Cores").is_none());
-    }
-    press("host-disconnect", cx);
+    monitor.update(cx, |monitor, cx| {
+        monitor.take(Event::Status(Status::Installing), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-Cores").is_some());
+    machines(cx);
+    choose("Disconnect", cx);
     assert!(matches!(status(&view, cx), Some(Status::Ended(_))));
 }
 

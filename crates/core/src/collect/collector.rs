@@ -731,8 +731,8 @@ fn collect_pressure() -> Option<PressureTick> {
     None
 }
 
-#[cfg(target_os = "linux")]
-mod zfs {
+pub(crate) mod zfs {
+    #[cfg(target_os = "linux")]
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     pub fn arc_adjust(used: u64, available: u64, total: u64, arc_bytes: u64) -> (u64, u64) {
@@ -742,7 +742,7 @@ mod zfs {
 
     /// Parse `size` and `c_min` from /proc/spl/kstat/zfs/arcstats text.
     /// Returns (resident size, non-reclaimable floor).
-    fn parse_arcstats(text: &str) -> Option<(u64, u64)> {
+    pub fn parse_arcstats(text: &str) -> Option<(u64, u64)> {
         let mut size: Option<u64> = None;
         let mut c_min: Option<u64> = None;
         for line in text.lines() {
@@ -767,10 +767,14 @@ mod zfs {
     /// re-probe every 3s at the fastest rate and every 150s at the slowest.
     /// Probing once at startup would be cheaper and wrong — ZFS loads on
     /// demand, so a module inserted after launch would never be noticed.
+    #[cfg(target_os = "linux")]
     const REPROBE_INTERVAL: u32 = 30;
+    #[cfg(target_os = "linux")]
     static REPROBE_TICKS: AtomicU32 = AtomicU32::new(1);
+    #[cfg(target_os = "linux")]
     static FOUND: AtomicBool = AtomicBool::new(false);
 
+    #[cfg(target_os = "linux")]
     pub fn read_arc_size() -> u64 {
         // Between probes a host without ZFS pays one relaxed load and a
         // branch — no syscall at all.
@@ -895,8 +899,7 @@ fn mem_pressure_level() -> Option<MemPressureLevel> {
 /// full avg10=0.03 avg60=0.01 avg300=0.00 total=6789
 /// ```
 /// The cpu file may omit the `full` line on older kernels → 0.0.
-#[cfg(any(target_os = "linux", test))]
-fn parse_psi_avg10(text: &str) -> (f32, f32) {
+pub(crate) fn parse_psi_avg10(text: &str) -> (f32, f32) {
     let mut some = 0.0;
     let mut full = 0.0;
     for line in text.lines() {

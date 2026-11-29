@@ -20,13 +20,12 @@ pub(super) fn docker_container(pid: u32, exe: Option<&Path>, args: &[OsString]) 
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn valid_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn from_cgroup(text: &str) -> Option<&str> {
+/// From a process's cgroups, wherever it runs.
+pub(crate) fn from_cgroup(text: &str) -> Option<&str> {
     for line in text.lines() {
         let Some(path) = line.splitn(3, ':').nth(2) else {
             continue;
@@ -48,8 +47,8 @@ fn from_cgroup(text: &str) -> Option<&str> {
     None
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn from_shim<'a>(exe: Option<&Path>, args: &'a [OsString]) -> Option<&'a str> {
+/// From a shim's executable and arguments, wherever it runs.
+pub(crate) fn from_shim<'a>(exe: Option<&Path>, args: &'a [OsString]) -> Option<&'a str> {
     // Linux can deny /proc/PID/exe for a root-owned shim while exposing argv.
     // In that case use argv[0], still requiring its exact executable basename,
     // Docker's namespace, and a complete container ID. A known exe wins.

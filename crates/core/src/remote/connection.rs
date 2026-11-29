@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStderr, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 
 use super::askpass::{Listener, Prompt, SOCKET};
-use super::helper::{bootstrap, Helpers, Platform, MISSING, UNUSABLE};
+use super::helper::{checksum, Helpers, Platform};
 use super::host::Host;
-use super::protocol::{line, Reply, Request};
+use super::protocol::{line, Reply, Request, PROTOCOL};
+use super::shell::{Answer, Asks, Measured, System, SCRIPT};
 use crate::collect::{scrub_snapshot, scrubbed, Snapshot};
 use crate::signal::{Refusal, Signal};
 
@@ -25,6 +26,8 @@ const MOST_NOISE: usize = 1000;
 /// What is kept of what `ssh` says went wrong.
 const MESSAGE_LINES: usize = 3;
 const MESSAGE_CHARS: usize = 400;
+/// What the first readings are measured over.
+const BASELINE: Duration = Duration::from_millis(500);
 /// How long what `ssh` says may trail its exit. A process it left behind can
 /// hold its output open far longer.
 const LAST_WORDS: Duration = Duration::from_millis(500);
@@ -45,17 +48,23 @@ pub struct Ssh {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
     Connecting,
-    /// Connected, but SysWatch is not there.
-    NeedsHelper {
-        /// What the machine calls its platform.
-        platform: String,
-        /// Whether [`Connection::install`] can help.
-        available: bool,
-    },
+    /// Putting this package's copy on the machine, or a newer one.
     Installing,
-    Live,
+    Live(Measure),
     /// Over, and why.
     Ended(String),
+}
+
+/// What measures a machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    /// The commands it already has.
+    Shell {
+        /// Whether [`Connection::install`] can give full detail.
+        installable: bool,
+    },
+    /// The `syswatch` command there.
+    Helper,
 }
 
 /// Something a connection reports besides snapshots.
@@ -69,6 +78,8 @@ pub enum Event {
         asked: usize,
         refusals: Vec<Refusal>,
     },
+    /// The copy that was asked for does not run there.
+    NotInstalled,
 }
 
 /// Ends with its handle.
@@ -76,15 +87,14 @@ pub struct Connection {
     snapshots: Receiver<Snapshot>,
     events: Receiver<Event>,
     /// Closed to end the far end's input.
-    writes: mpsc::Sender<Outgoing>,
-    helper: Arc<Mutex<Option<PathBuf>>>,
+    controls: mpsc::Sender<Control>,
     child: Option<Arc<Mutex<Child>>>,
     _listener: Option<Listener>,
 }
 
-enum Outgoing {
-    Line(Vec<u8>),
-    File(PathBuf),
+enum Control {
+    Ask(Request),
+    Install,
 }
 
 impl Connection {
@@ -93,8 +103,7 @@ impl Connection {
         // The newest snapshot replaces one nobody has read yet.
         let (snapshot_tx, snapshots) = async_channel::bounded(1);
         let (event_tx, events) = async_channel::unbounded();
-        let (writes, outgoing) = mpsc::channel();
-        let helper = Arc::default();
+        let (controls, asked) = mpsc::channel();
         let _ = event_tx.try_send(Event::Status(Status::Connecting));
         let started = listen(ssh, &event_tx)
             .and_then(|listener| Ok((spawn(ssh, host, listener.as_ref())?, listener)));
@@ -108,20 +117,21 @@ impl Connection {
                 let child = Arc::new(Mutex::new(child));
                 let (stdin, stdout, stderr) = pipes;
                 let problems = Problems::of(stderr);
-                let failed = event_tx.clone();
-                // Ends when the handle is dropped, closing the far end's input.
-                std::thread::spawn(move || write(stdin, &outgoing, &failed));
-                let reader = Reader {
-                    ssh: ssh.clone(),
+                let reporter = Reporter {
                     snapshots: snapshot_tx,
                     events: event_tx,
-                    helper: Arc::clone(&helper),
+                };
+                let far = Far {
+                    ssh: ssh.clone(),
+                    token: token(),
+                    stdin,
+                    stdout: BufReader::new(stdout),
                 };
                 let running = Arc::clone(&child);
                 // Ends with the process, which the handle ends.
                 std::thread::spawn(move || {
-                    let outcome = reader.read(BufReader::new(stdout));
-                    reader.finish(outcome, &running, problems);
+                    let outcome = drive(far, &reporter, asked);
+                    finish(&reporter, outcome, &running, problems);
                 });
                 (Some(child), listener)
             }
@@ -135,8 +145,7 @@ impl Connection {
         Self {
             snapshots,
             events,
-            writes,
-            helper,
+            controls,
             child,
             _listener: listener,
         }
@@ -151,23 +160,14 @@ impl Connection {
         self.events.clone()
     }
 
-    /// Put this package's helper where the machine's user keeps caches and
-    /// start it. Only [`Status::NeedsHelper`] waits for this.
+    /// Put this package's copy where the machine's user keeps caches and measure
+    /// with it. Only [`Measure::Shell`] takes this.
     pub fn install(&self) {
-        let helper = self
-            .helper
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(helper) = helper {
-            let _ = self.writes.send(Outgoing::File(helper));
-        }
+        let _ = self.controls.send(Control::Install);
     }
 
-    pub fn send(&self, request: &Request) {
-        if let Ok(line) = line(request) {
-            let _ = self.writes.send(Outgoing::Line(line));
-        }
+    pub fn send(&self, request: Request) {
+        let _ = self.controls.send(Control::Ask(request));
     }
 }
 
@@ -226,163 +226,377 @@ fn spawn(ssh: &Ssh, host: &Host, listener: Option<&Listener>) -> io::Result<Chil
     }
     command
         .args(host.arguments())
-        .arg(bootstrap(ssh.tick_ms))
+        .arg(BOOTSTRAP)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
 }
 
-/// Send what is asked until the handle is gone. Closing the input then ends the
-/// far end.
-fn write(mut stdin: ChildStdin, outgoing: &mpsc::Receiver<Outgoing>, events: &Sender<Event>) {
-    while let Ok(next) = outgoing.recv() {
-        let sent = match next {
-            Outgoing::Line(line) => stdin.write_all(&line),
-            Outgoing::File(path) => {
-                let _ = events.try_send(Event::Status(Status::Installing));
-                std::fs::read(&path).and_then(|bytes| {
-                    writeln!(stdin, "{}", bytes.len())?;
-                    stdin.write_all(&bytes)
-                })
-            }
-        };
-        // The reader reports why the connection ended.
-        if sent.and_then(|()| stdin.flush()).is_err() {
-            return;
-        }
-    }
+/// What the far end's login shell passes on to `sh`, which reads the script it
+/// is to run: its size on a line, then its bytes. It is one word in single
+/// quotes, on one line, so that any shell passes it on unread.
+const BOOTSTRAP: &str = r#"exec sh -c 'read -r n && s=$(head -c "$n") && eval "$s"'"#;
+
+/// Something no process of the other machine can know.
+fn token() -> String {
+    let mut bytes = [0; 16];
+    // Without it, a line cannot be told from one a process made up.
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut random| random.read_exact(&mut bytes))
+        .expect("the system has random numbers");
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// How the far end's output ended.
+/// How a connection ended.
 enum Outcome {
-    /// It stopped, after being live or not.
+    /// The far end stopped, after being live or not.
     Closed { was_live: bool },
-    /// The helper that was installed does not run there.
-    Unusable,
-    /// Nothing reads the snapshots any more.
+    /// Nothing listens any more.
     Dropped,
-    /// It said something no helper says.
-    Unreadable(String),
+    /// It said something it never says, or cannot be measured.
+    Unusable(String),
 }
 
-struct Reader {
-    ssh: Ssh,
+struct Reporter {
     snapshots: Sender<Snapshot>,
     events: Sender<Event>,
-    helper: Arc<Mutex<Option<PathBuf>>>,
 }
 
-impl Reader {
+impl Reporter {
     fn status(&self, status: Status) {
-        let _ = self.events.try_send(Event::Status(status));
+        self.event(Event::Status(status));
     }
 
-    fn read(&self, mut out: impl BufRead) -> Outcome {
-        let mut live = false;
-        let mut noise = 0;
-        let mut bytes = Vec::new();
-        loop {
-            bytes.clear();
-            match (&mut out).take(LONGEST_LINE).read_until(b'\n', &mut bytes) {
-                Ok(0) | Err(_) => return Outcome::Closed { was_live: live },
-                Ok(_) if bytes.last() != Some(&b'\n') => {
-                    return match bytes.len() as u64 == LONGEST_LINE {
-                        true => Outcome::Unreadable("a line without end".into()),
-                        false => Outcome::Closed { was_live: live },
-                    };
-                }
-                Ok(_) => {}
-            }
-            if live {
-                match serde_json::from_slice(&bytes).map(|reply| self.pass_on(reply)) {
-                    Ok(true) => continue,
-                    Ok(false) => return Outcome::Dropped,
-                    Err(error) => return Outcome::Unreadable(error.to_string()),
-                }
-            }
-            if let Ok(Reply::Hello { .. }) = serde_json::from_slice(&bytes) {
-                live = true;
-                self.status(Status::Live);
-                continue;
-            }
-            let text = String::from_utf8_lossy(&bytes);
-            let text = text.trim_end();
-            if let Some(uname) = text.strip_prefix(MISSING) {
-                self.missing(uname);
-            } else if text == UNUSABLE {
-                return Outcome::Unusable;
-            } else {
-                // A login shell's own output.
-                noise += 1;
-                if noise > MOST_NOISE {
-                    return Outcome::Unreadable("a login shell that does not stop".into());
-                }
-            }
-        }
+    /// Nobody may be left to hear it.
+    fn event(&self, event: Event) {
+        let _ = self.events.try_send(event);
     }
 
     /// Returns whether anyone is still listening.
-    fn pass_on(&self, reply: Reply) -> bool {
-        match reply {
-            Reply::Hello { .. } => true,
-            Reply::Sample(mut snapshot) => {
-                // Nothing from another machine is shown unscrubbed.
-                scrub_snapshot(&mut snapshot);
-                self.snapshots.force_send(*snapshot).is_ok()
-            }
-            Reply::Signalled {
-                signal,
-                asked,
-                mut refusals,
-            } => {
-                for refusal in &mut refusals {
-                    refusal.target.name = scrubbed(std::mem::take(&mut refusal.target.name));
-                    refusal.reason = scrubbed(std::mem::take(&mut refusal.reason));
-                }
-                let event = Event::Signalled {
-                    signal,
-                    asked,
-                    refusals,
-                };
-                self.events.try_send(event).is_ok()
-            }
-        }
+    fn snapshot(&self, mut snapshot: Snapshot) -> bool {
+        // Nothing from another machine is shown unscrubbed.
+        scrub_snapshot(&mut snapshot);
+        self.snapshots.force_send(snapshot).is_ok()
     }
 
-    fn missing(&self, uname: &str) {
-        let platform = Platform::from_uname(uname);
-        let found = platform.and_then(|platform| self.ssh.helpers.find(platform));
-        let available = found.is_some();
-        *self.helper.lock().unwrap_or_else(PoisonError::into_inner) = found;
-        self.status(Status::NeedsHelper {
-            platform: shortened(uname),
-            available,
+    fn signalled(&self, signal: Signal, asked: usize, mut refusals: Vec<Refusal>) {
+        for refusal in &mut refusals {
+            refusal.target.name = scrubbed(std::mem::take(&mut refusal.target.name));
+            refusal.reason = shortened(&refusal.reason);
+        }
+        self.event(Event::Signalled {
+            signal,
+            asked,
+            refusals,
         });
     }
+}
 
-    fn finish(&self, outcome: Outcome, child: &Mutex<Child>, problems: Problems) {
-        // Its output is over or of no use; `ssh` may still have to be told.
-        if !matches!(outcome, Outcome::Closed { .. }) {
-            let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
-        }
-        let exit = reap(child);
-        let said = problems.said();
-        let reason = match outcome {
-            Outcome::Dropped => return,
-            Outcome::Unusable => "The installed helper does not run on this host".into(),
-            Outcome::Unreadable(why) => {
-                format!("Unexpected data from the host: {}", shortened(&why))
-            }
-            Outcome::Closed { .. } if !said.is_empty() => said,
-            Outcome::Closed { was_live: true } => "The connection was lost".into(),
-            Outcome::Closed { was_live: false } => match exit.and_then(|exit| exit.code()) {
-                Some(code) => format!("SSH ended with status {code}"),
-                None => "SSH ended".into(),
-            },
-        };
-        self.status(Status::Ended(reason));
+/// The far end and what is said to and by it.
+struct Far {
+    ssh: Ssh,
+    token: String,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+/// What a line of the far end is.
+enum Line {
+    /// The script's own.
+    Mark(String),
+    Text(Vec<u8>),
+}
+
+impl Far {
+    fn write(&mut self, text: &str) -> io::Result<()> {
+        self.stdin.write_all(text.as_bytes())?;
+        self.stdin.flush()
     }
+
+    fn line(&mut self) -> io::Result<Line> {
+        let bytes = self.bytes()?;
+        let mark = bytes
+            .strip_prefix(b"@@")
+            .and_then(|rest| rest.strip_prefix(self.token.as_bytes()))
+            .and_then(|rest| rest.strip_prefix(b" "));
+        Ok(match mark {
+            Some(mark) => Line::Mark(String::from_utf8_lossy(mark).trim_end().to_owned()),
+            None => Line::Text(bytes),
+        })
+    }
+
+    /// A whole line. Its end is how the far end ends.
+    fn bytes(&mut self) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        (&mut self.stdout)
+            .take(LONGEST_LINE)
+            .read_until(b'\n', &mut bytes)?;
+        if bytes.last() == Some(&b'\n') {
+            return Ok(bytes);
+        }
+        Err(match bytes.len() as u64 == LONGEST_LINE {
+            true => io::Error::new(io::ErrorKind::InvalidData, "a line without end"),
+            false => io::ErrorKind::UnexpectedEof.into(),
+        })
+    }
+
+    /// Start the script and read what it says of the machine.
+    fn greet(&mut self) -> io::Result<Greeting> {
+        let script = format!(
+            "token={}\nprotocol={PROTOCOL}\ninterval={}\n{SCRIPT}",
+            self.token, self.ssh.tick_ms
+        );
+        self.write(&format!("{}\n{script}", script.len()))?;
+        // A login shell's own output comes first.
+        for _ in 0..MOST_NOISE {
+            let Line::Mark(mark) = self.line()? else {
+                continue;
+            };
+            let words: Vec<_> = mark.split(' ').collect();
+            if let ["host", installed, path, system, arch] = words.as_slice() {
+                return Ok(Greeting {
+                    installed: (*installed != "-").then(|| (*installed).to_owned()),
+                    on_path: *path != "-",
+                    system: (*system).to_owned(),
+                    arch: (*arch).to_owned(),
+                });
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a login shell that does not stop",
+        ))
+    }
+
+    /// Start the copy there, or say why it does not start.
+    fn run_helper(&mut self, request: &str, bytes: &[u8]) -> io::Result<bool> {
+        self.write(request)?;
+        self.stdin.write_all(bytes)?;
+        self.stdin.flush()?;
+        loop {
+            match self.line()? {
+                Line::Mark(mark) if mark == "end" => return Ok(false),
+                Line::Mark(_) => {}
+                Line::Text(text) => {
+                    if let Ok(Reply::Hello { .. }) = serde_json::from_slice(&text) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Asks for Far {
+    fn ask(&mut self, request: &str) -> io::Result<Answer> {
+        self.write(&format!("{request}\n"))?;
+        let mut answer = Answer::default();
+        let mut size = 0;
+        loop {
+            match self.line()? {
+                Line::Mark(mark) if mark == "end" => return Ok(answer),
+                Line::Mark(mark) => answer.section(&mark),
+                Line::Text(text) => {
+                    size += text.len() as u64;
+                    if size > LONGEST_LINE {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "an answer without end",
+                        ));
+                    }
+                    answer.text(&text);
+                }
+            }
+        }
+    }
+}
+
+/// What the far end is.
+struct Greeting {
+    /// The checksum of the copy installed there.
+    installed: Option<String>,
+    /// Whether one on its `PATH` speaks this protocol.
+    on_path: bool,
+    system: String,
+    arch: String,
+}
+
+/// Measure the machine until either end is gone.
+fn drive(mut far: Far, reporter: &Reporter, controls: mpsc::Receiver<Control>) -> Outcome {
+    let greeting = match far.greet() {
+        Ok(greeting) => greeting,
+        Err(error) => return ended(&error, false),
+    };
+    let uname = format!("{} {}", greeting.system, greeting.arch);
+    let copy = Platform::from_uname(&uname)
+        .and_then(|platform| far.ssh.helpers.find(platform))
+        .and_then(|path| std::fs::read(path).ok());
+    let started = match (&greeting.installed, &copy) {
+        // Both ends are the same program, whatever either is called.
+        (Some(installed), Some(copy)) if *installed != checksum(copy) => {
+            reporter.status(Status::Installing);
+            far.run_helper(&format!("install {}\n", copy.len()), copy)
+        }
+        (Some(_), _) => far.run_helper("run\n", &[]),
+        (None, _) if greeting.on_path => far.run_helper("run\n", &[]),
+        (None, _) => Ok(false),
+    };
+    match started {
+        Ok(true) => return listen_to_helper(far, reporter, controls),
+        Ok(false) => {}
+        Err(error) => return ended(&error, false),
+    }
+    let Some(system) = System::named(&greeting.system) else {
+        return Outcome::Unusable(format!("SysWatch cannot measure {}", shortened(&uname)));
+    };
+    let mut measured = match Measured::start(system, &greeting.arch, &mut far, BASELINE) {
+        Ok(measured) => measured,
+        Err(error) => return ended(&error, false),
+    };
+    let live = Status::Live(Measure::Shell {
+        installable: copy.is_some(),
+    });
+    reporter.status(live.clone());
+    let tick = Duration::from_millis(far.ssh.tick_ms);
+    let mut paused = false;
+    loop {
+        if !paused {
+            match measured.snapshot(&mut far) {
+                Ok(snapshot) => {
+                    if !reporter.snapshot(snapshot) {
+                        return Outcome::Dropped;
+                    }
+                }
+                Err(error) => return ended(&error, true),
+            }
+        }
+        let next = Instant::now() + tick;
+        loop {
+            let wait = match paused {
+                // Until something is asked.
+                true => Duration::from_secs(3600),
+                false => next.saturating_duration_since(Instant::now()),
+            };
+            let control = match controls.recv_timeout(wait) {
+                Ok(control) => control,
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Outcome::Dropped,
+            };
+            match control {
+                Control::Ask(Request::Pause(pause)) => {
+                    paused = pause;
+                    if !paused {
+                        break;
+                    }
+                }
+                Control::Ask(Request::Signal { signal, targets }) => {
+                    match measured.signal(signal, &targets, &mut far) {
+                        Ok(refusals) => reporter.signalled(signal, targets.len(), refusals),
+                        Err(error) => return ended(&error, true),
+                    }
+                }
+                Control::Install => {
+                    let Some(copy) = &copy else { continue };
+                    reporter.status(Status::Installing);
+                    match far.run_helper(&format!("install {}\n", copy.len()), copy) {
+                        Ok(true) => {
+                            if paused {
+                                // A new helper does not know.
+                                let pause = line(&Request::Pause(true)).unwrap_or_default();
+                                let _ = far.stdin.write_all(&pause);
+                            }
+                            return listen_to_helper(far, reporter, controls);
+                        }
+                        Ok(false) => {
+                            reporter.event(Event::NotInstalled);
+                            reporter.status(live.clone());
+                        }
+                        Err(error) => return ended(&error, true),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Pass on what a helper says, and to it what is asked.
+fn listen_to_helper(far: Far, reporter: &Reporter, controls: mpsc::Receiver<Control>) -> Outcome {
+    let Far {
+        mut stdin, stdout, ..
+    } = far;
+    reporter.status(Status::Live(Measure::Helper));
+    // Ends when the handle is dropped, closing the far end's input.
+    std::thread::spawn(move || {
+        while let Ok(control) = controls.recv() {
+            let Control::Ask(request) = control else {
+                continue;
+            };
+            let Ok(line) = line(&request) else { continue };
+            if stdin.write_all(&line).and_then(|()| stdin.flush()).is_err() {
+                return;
+            }
+        }
+    });
+    let mut out = stdout;
+    loop {
+        let mut bytes = Vec::new();
+        match (&mut out).take(LONGEST_LINE).read_until(b'\n', &mut bytes) {
+            Ok(_) if bytes.last() == Some(&b'\n') => {}
+            Ok(_) if bytes.len() as u64 == LONGEST_LINE => {
+                return Outcome::Unusable("a line without end".into())
+            }
+            Ok(_) | Err(_) => return Outcome::Closed { was_live: true },
+        }
+        let heard = match serde_json::from_slice(&bytes) {
+            Ok(Reply::Hello { .. }) => true,
+            Ok(Reply::Sample(snapshot)) => reporter.snapshot(*snapshot),
+            Ok(Reply::Signalled {
+                signal,
+                asked,
+                refusals,
+            }) => {
+                reporter.signalled(signal, asked, refusals);
+                true
+            }
+            Err(error) => return Outcome::Unusable(unexpected(&error.to_string())),
+        };
+        if !heard {
+            return Outcome::Dropped;
+        }
+    }
+}
+
+fn unexpected(what: &str) -> String {
+    format!("Unexpected data from the host: {}", shortened(what))
+}
+
+fn ended(error: &io::Error, was_live: bool) -> Outcome {
+    match error.kind() {
+        io::ErrorKind::InvalidData => Outcome::Unusable(unexpected(&error.to_string())),
+        _ => Outcome::Closed { was_live },
+    }
+}
+
+/// Say why it is over.
+fn finish(reporter: &Reporter, outcome: Outcome, child: &Mutex<Child>, problems: Problems) {
+    // Its output is over or of no use; `ssh` may still have to be told.
+    if !matches!(outcome, Outcome::Closed { .. }) {
+        let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
+    }
+    let exit = reap(child);
+    let said = problems.said();
+    let reason = match outcome {
+        Outcome::Dropped => return,
+        Outcome::Unusable(why) => why,
+        Outcome::Closed { .. } if !said.is_empty() => said,
+        Outcome::Closed { was_live: true } => "The connection was lost".into(),
+        Outcome::Closed { was_live: false } => match exit.and_then(|exit| exit.code()) {
+            Some(code) => format!("SSH ended with status {code}"),
+            None => "SSH ended".into(),
+        },
+    };
+    reporter.status(Status::Ended(reason));
 }
 
 /// Wait for the process without holding it, so the handle can always end it.
