@@ -7,7 +7,15 @@ use syswatch_core::process_tree::Step;
 
 actions!(
     syswatch,
-    [Quit, CloseWindow, TogglePause, ShowShortcuts, Minimize]
+    [
+        Quit,
+        CloseWindow,
+        TogglePause,
+        ShowShortcuts,
+        Minimize,
+        AddHost,
+        ManageHosts
+    ]
 );
 
 /// Show a view.
@@ -87,6 +95,11 @@ pub enum Command {
     PageDown,
     Expand,
     Collapse,
+    /// Open the selected row's menu.
+    Menu,
+    /// Add a machine reached over SSH.
+    AddHost,
+    ManageHosts,
 }
 
 /// Shortcuts shown to people: the keystrokes and what they do.
@@ -103,6 +116,8 @@ pub const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["enter"], "Expand or collapse"),
     (&["right"], "Expand"),
     (&["left"], "Collapse"),
+    (&["shift-f10"], "Open the row's menu"),
+    (&["secondary-n"], "Add a host"),
     (&["?"], "Show these shortcuts"),
     (&["secondary-w"], "Close the window"),
     (&["secondary-q"], "Quit"),
@@ -133,6 +148,8 @@ pub fn command(keystroke: &Keystroke) -> Option<Command> {
         "enter" | "space" => Command::Move(Step::Toggle),
         "right" => Command::Expand,
         "left" => Command::Collapse,
+        "menu" => Command::Menu,
+        "f10" if modifiers.shift => Command::Menu,
         key => Command::Show(View::from_digit(key.parse().ok()?)?),
     })
 }
@@ -148,6 +165,9 @@ macro_rules! secondary {
     };
 }
 
+/// The keys that add a host.
+pub const ADD_HOST_KEYS: &str = secondary!("n");
+
 /// Bind the shortcuts menus show.
 pub fn bind(cx: &mut App) {
     let show = |keys, view| KeyBinding::new(keys, Show(view), None);
@@ -155,6 +175,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new(secondary!("q"), Quit, None),
         KeyBinding::new(secondary!("w"), CloseWindow, None),
         KeyBinding::new(secondary!("m"), Minimize, None),
+        KeyBinding::new(ADD_HOST_KEYS, AddHost, None),
         show(secondary!("1"), View::Overview),
         show(secondary!("2"), View::Cpu),
         show(secondary!("3"), View::Memory),
@@ -177,6 +198,10 @@ pub fn menus() -> Vec<Menu> {
                     MenuItem::action("Pause or Resume", TogglePause),
                 ]),
         ),
+        Menu::new("Hosts").items([
+            MenuItem::action("Add Host…", AddHost),
+            MenuItem::action("Manage Hosts…", ManageHosts),
+        ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Close Window", CloseWindow),
@@ -210,6 +235,8 @@ mod tests {
             ("space", Command::Move(Step::Toggle)),
             ("right", Command::Expand),
             ("left", Command::Collapse),
+            ("shift-f10", Command::Menu),
+            ("menu", Command::Menu),
             ("1", Command::Show(View::Overview)),
             ("6", Command::Show(View::Processes)),
         ];
@@ -220,7 +247,7 @@ mod tests {
 
     #[test]
     fn other_keys_do_nothing() {
-        for key in ["x", "q", "7", "0", "alt-p", "ctrl-p", "cmd-1", "/"] {
+        for key in ["x", "q", "7", "0", "alt-p", "ctrl-p", "cmd-1", "/", "f10"] {
             assert_eq!(parsed(key), None, "{key}");
         }
     }

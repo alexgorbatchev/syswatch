@@ -1,8 +1,9 @@
 # Security Policy
 
-syswatch is a read-only, single-host diagnostics tool by design — it observes
-the system and never mutates it. That keeps the attack surface small, but
-"small" isn't "zero", and reports are very welcome.
+syswatch observes the machines it shows and changes nothing on them until the
+person using it says so: ending processes after a confirmation, and installing
+its own command on an SSH host after a press. That keeps the attack surface
+small, but "small" isn't "zero", and reports are very welcome.
 
 ## Reporting a vulnerability
 
@@ -31,12 +32,12 @@ please reproduce on the current version before reporting.
 
 ## Scope — what we care about most
 
-1. **Violations of the read-only promise** — any code path where syswatch
-   modifies system state, however indirectly. That promise is the product;
-   breaking it is a security bug.
+1. **Changes nobody asked for** — any code path where syswatch modifies system
+   state, on this machine or a host, without the press or confirmation that
+   asks for it, or signals another process than the one shown.
 2. **Parsing untrusted data** — syswatch renders process names, file paths,
    log fragments, and device strings that other (possibly malicious local)
-   software controls. Crashes, hangs, or terminal escape-sequence injection
+   software controls, and everything an SSH host sends. Crashes, hangs, or terminal escape-sequence injection
    through those values are in scope.
 3. **Privilege handling** — anything that leverages an elevated syswatch
    process (some collectors read more when run with sudo) to do work for an
@@ -44,6 +45,10 @@ please reproduce on the current version before reporting.
 4. **Information exposure** — session exports or snapshots landing with
    overly permissive file modes, or leaking data from other users' processes
    beyond what the OS already grants.
+
+5. **SSH** — host details that reach `ssh` or a shell as anything but that
+   detail, and passwords or passphrases that are saved, logged or shown to
+   another user.
 
 Out of scope: vulnerabilities in dependencies with no syswatch-specific
 exploit path (report upstream, though a heads-up is welcome), and issues that

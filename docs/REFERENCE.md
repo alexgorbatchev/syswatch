@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-11-28 23:45
+last_modified: 2026-11-29 19:00
 status: current
 ---
 
@@ -30,7 +30,7 @@ labels do not fit.
 
 Colours follow the system's light or dark appearance. The toolbar is the window's
 title bar on macOS and on Linux where the app may draw its own; other Linux window
-managers add theirs above it.
+managers add theirs above it. Windows under 1000 pixels wide leave out the uptime.
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -43,12 +43,83 @@ managers add theirs above it.
 | `Home` `End` | Select the first or last row |
 | `Enter` or `Space` | Expand or collapse the row |
 | `→` `←` | Expand, collapse the row |
+| `Shift` with `F10`, or the menu key | Open the row's menu |
+| `Ctrl`/`Cmd` with `N` | Add a host |
 | `Ctrl`/`Cmd` with `M` | Minimize the window |
 | `Ctrl`/`Cmd` with `W` | Close the window |
 | `Ctrl`/`Cmd` with `Q` | Quit |
 
 Click a row to select it and double-click it to expand it. The line under the list
 describes the selected row; hover over it to read all of it.
+
+## Row menu
+
+Right-click a row to select it and open its menu.
+
+| Item | Does |
+| :--- | :--- |
+| Expand, Collapse | Opens or closes the row |
+| Expand All, Collapse All | Does the same to every row under it |
+| Copy | Copies the name, or the PID, command, program path or folder path where the row has one |
+| Open Folder | Opens the process's working directory, or the folder, checkout or only checkout the row stands for |
+| Show Program in Files (Finder on macOS) | Shows the one program the row's processes run, while it is still on disk |
+| Terminate | Asks every process in the row to exit (`SIGTERM`) |
+| Force Quit | Ends every process in the row at once (`SIGKILL`) |
+
+Terminate and Force Quit ask first, and name how many processes end and where. They
+act on the processes the row had when its menu opened. A process that exited since
+is skipped, even if another one has its PID by then: the start time must match. PID 1
+is always refused. A message lists the processes that could not be ended and why;
+SysWatch has only your own permissions.
+
+On another computer folders and programs cannot be opened, and nothing can be ended
+while it is not connected.
+
+## Other computers
+
+The computer menu in the toolbar shows this computer and the saved hosts. Choosing a
+host connects to it, and it stays connected while others are shown. Each computer
+keeps its own history, selection and pause.
+
+### Adding hosts
+
+- **SSH config** lists the hosts `~/.ssh/config` and the files it includes name,
+  without patterns. Everything about them is read from there when connecting.
+- **Custom** takes a host and, where your SSH config does not say, a port, user,
+  private key and hosts to connect through (as `ssh -J` takes them). The name defaults
+  to the details. `Host` and `Match` sections of your SSH config still apply.
+
+Values that `ssh` or a shell could read as anything but that detail are refused.
+Manage Hosts changes and removes saved hosts; changing one disconnects it. They are
+saved in `syswatch/hosts.json` in the configuration directory (`~/.config` on Linux,
+`~/Library/Application Support` on macOS). A file that cannot be read is never
+written over.
+
+### Connecting
+
+SysWatch runs the `ssh` on your `PATH`, so keys, agents, jump hosts and host keys work
+as they do in a terminal. Passwords, passphrases and unknown host keys are asked for
+in the window, for the computer named in its title, and are passed to `ssh` without
+being saved. Forwarding, remote commands and local commands your SSH config sets up
+are turned off, and an existing shared connection is used but never created.
+
+A host that does not answer fails after 20 seconds, and a lost one is noticed within a
+minute. The last readings stay on screen under a notice; connect again from it or from
+the computer menu.
+
+### The command on the host
+
+The host is measured by `syswatch serve`, which speaks over the connection, opens no
+port and ends with it. SysWatch starts `~/.cache/syswatch/syswatch` or the `syswatch`
+on the host's `PATH`, whichever speaks the app's protocol. Otherwise it offers to
+install its own copy as `~/.cache/syswatch/syswatch`, readable by that user alone, and
+does nothing until you agree. Packages carry copies for Linux and macOS on x86_64 and
+aarch64; elsewhere, put the command on the host's `PATH`. Delete the directory to
+remove it.
+
+The connecting user's permissions on the host decide what can be read and ended there.
+Host names, process names and everything else it reports are cleaned as local ones
+are.
 
 ## Charts
 
@@ -162,7 +233,8 @@ shown as `--`; SysWatch never estimates them.
 ## Architecture
 
 - `crates/core` samples the machine, groups processes and builds presentation
-  models with semantic tones. It has no UI dependency.
+  models with semantic tones. It has no UI dependency. Its `remote` module carries
+  samples and requests over SSH as one JSON object per line.
 - `crates/gui` draws those models with GPUI. A collector thread hands over the
   newest sample; an unread one is replaced.
-- `crates/cli` prints them.
+- `crates/cli` prints them, and serves them to the app on another computer.

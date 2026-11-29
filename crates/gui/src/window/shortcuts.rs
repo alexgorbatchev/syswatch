@@ -12,8 +12,8 @@ use crate::command::{Command, SHORTCUTS};
 pub(super) fn dialog(main: &Entity<MainWindow>, cx: &App) -> impl IntoElement {
     let muted = cx.theme().colors.fg_muted;
     let close = main.clone();
-    Dialog::new("shortcut-list", "Keyboard shortcuts", move |_, cx| {
-        close.update(cx, |main, cx| main.run(Command::Shortcuts, cx))
+    Dialog::new("shortcut-list", "Keyboard shortcuts", move |window, cx| {
+        close.update(cx, |main, cx| main.run(Command::Shortcuts, window, cx))
     })
     .child(
         div()

@@ -6,14 +6,17 @@
 - **Projects, not PIDs**: Processes group by repository, checkout, tool and helper, so a build and everything it spawned read as one row.
 - **Containers stay together**: Docker containers and their processes form their own group.
 - **Whole-machine numbers**: CPU percentages are shares of the machine, so rows compare directly.
+- **Other computers**: The same views show any Linux or Mac you reach over SSH, from your SSH config or from details you type.
 - **Scriptable**: `syswatch procs tree` prints the fully expanded tree, compactly when `AGENT=1`.
-- **Read-only**: It never signals or changes a process, and needs no elevated privileges.
+- **Careful**: It only reads until you tell it to end a process, asks before it does, and needs no elevated privileges.
 
 # How It Works
 
 - The app samples the machine every second and draws the newest sample at the right edge of every chart. It follows the system's light or dark appearance.
 - Each process belongs to the repository its working directory is in. A helper working in another project counts toward that project.
 - Select a row to see its owners, executables, working directory, owning tool and command. Expand it to see what it is made of.
+- Right-click a row to expand it, copy what is known about it, open its folder or end its processes.
+- Pick a computer in the toolbar. Connecting uses your system's `ssh`, with its keys, agent and settings, and asks for passwords in the app.
 - Pick a view in the toolbar, press a card, or press `1`–`6`. `p` pauses and `?` lists every shortcut.
 - The command measures CPU use for a second, prints the tree and exits.
 
@@ -25,6 +28,8 @@
 - Processes without a known working directory group by application. `[system]` marks groups made only of operating system helpers, which sort last.
 - Rows sort by 5% CPU bands, then repositories first, then name, so small changes do not reorder them.
 - Reading other users' processes depends on your permissions. Missing details stay blank rather than estimated.
+- A host is measured by the `syswatch` command there, over the one SSH connection, only while you are connected. Where it is missing, the app offers to install its own copy in `~/.cache/syswatch` on that host.
+- Saved hosts are in `syswatch/hosts.json` in your configuration directory. Passwords and passphrases are never saved.
 - `syswatch` writes results to stdout and errors to stderr. It exits `0` on success, `1` on failure and `2` on invalid arguments.
 
 # Installation
@@ -92,6 +97,14 @@ AGENT=1 syswatch procs tree | grep -E '^- '
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--interval <MS>` | | `1000` | How long to measure CPU use, from 100 to 5000 milliseconds |
+
+`syswatch serve` is what the app runs on a host; you do not need to run it.
+
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--interval <MS>` | | `1000` | How often to measure, from 100 to 5000 milliseconds |
+| `--protocol <VERSION>` | | | The protocol the app speaks; any other than its own is refused |
+| `--check` | | | Only tell whether the protocol is spoken |
 
 `syswatch skill` prints how to install the agent skill, and `syswatch skill install <dir>` installs it.
 

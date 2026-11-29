@@ -3,19 +3,22 @@
 use std::rc::Rc;
 
 use ely_core::layout::Scrollbar;
+use ely_core::menus::{ContextMenu, Menu};
 use ely_core::primitives::Tooltip;
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
 use ely_core::typography::Ellipsis;
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Axis, Context, Div, Entity, FontWeight, Hsla, Pixels,
-    Render, ScrollStrategy, SharedString, StyledText, TextRun, UniformListScrollHandle, Window,
+    div, point, prelude::*, px, AnyElement, App, Axis, Context, Div, Entity, EventEmitter,
+    FontWeight, Hsla, Pixels, Point, Render, ScrollStrategy, SharedString, StyledText, TextRun,
+    UniformListScrollHandle, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, TreeRow};
 use syswatch_core::panels::recent;
 use syswatch_core::process_tree::{RowKey, Step, TreeState};
-use syswatch_core::procs::{ProcessRow, ProcessTable};
+use syswatch_core::procs::{branches_below, ProcessRow, ProcessTable, Subject};
 use syswatch_core::tone::Tone;
 
+use super::row_menu::{self, Asked, Place};
 use crate::command::{Command, View};
 use crate::components::{chart, Panel, Trace};
 use crate::layout::ROW;
@@ -44,7 +47,18 @@ pub struct Processes {
     tree: TreeState,
     table: Rc<ProcessTable>,
     scroll: UniformListScrollHandle,
+    menu: Option<RowMenu>,
 }
+
+/// A row's menu: what it was opened on, even when rows move meanwhile.
+struct RowMenu {
+    subject: Subject,
+    /// Counts openings, so each one is heard once.
+    number: u64,
+    at: Point<Pixels>,
+}
+
+impl EventEmitter<Asked> for Processes {}
 
 impl Processes {
     pub fn new(monitor: Entity<Monitor>, cx: &mut Context<Self>) -> Self {
@@ -55,6 +69,7 @@ impl Processes {
             tree: TreeState::default(),
             table: Rc::default(),
             scroll: UniformListScrollHandle::new(),
+            menu: None,
         };
         this.rebuild(cx);
         this
@@ -83,6 +98,7 @@ impl Processes {
             Command::Expand if self.selected().is_some_and(|row| row.expanded) => return,
             Command::Collapse if !self.selected().is_some_and(|row| row.expanded) => return,
             Command::Expand | Command::Collapse => Step::Toggle,
+            Command::Menu => return self.open_menu_by_key(cx),
             _ => return,
         };
         self.step(step, cx);
@@ -112,6 +128,68 @@ impl Processes {
         self.step(Step::Toggle, cx);
     }
 
+    /// Open or close a branch, or it and every branch under it.
+    pub(super) fn expand(
+        &mut self,
+        key: &RowKey,
+        expanded: bool,
+        all: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let monitor = self.monitor.read(cx);
+        let Some(snap) = &monitor.snapshot else {
+            return;
+        };
+        let below = match all {
+            true => branches_below(snap, &monitor.forests.get(snap), key),
+            false => Vec::new(),
+        };
+        self.tree.set_expanded(key, below, expanded);
+        self.rebuild(cx);
+    }
+
+    /// Select a row and open its menu.
+    fn open_menu(&mut self, row: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.select(row, cx);
+        let number = self.menu.as_ref().map_or(0, |menu| menu.number) + 1;
+        self.menu = self.table.subject.clone().map(|subject| RowMenu {
+            subject,
+            number,
+            at,
+        });
+        cx.notify();
+    }
+
+    /// Open the selected row's menu under its label.
+    fn open_menu_by_key(&mut self, cx: &mut Context<Self>) {
+        let Some(selected) = self.table.selected else {
+            return;
+        };
+        self.scroll
+            .scroll_to_item(selected, ScrollStrategy::Nearest);
+        let at = {
+            let list = &self.scroll.0.borrow().base_handle;
+            let (bounds, offset) = (list.bounds(), list.offset());
+            let below = ROW * (selected + 1) as f32 + offset.y;
+            let y = below.clamp(ROW, bounds.size.height.max(ROW));
+            bounds.origin + point(ICON + ICON_GAP, y)
+        };
+        self.open_menu(selected, at, cx);
+    }
+
+    fn menu(&self, cx: &mut Context<Self>) -> Menu {
+        let Some(menu) = &self.menu else {
+            return Menu::new();
+        };
+        let monitor = self.monitor.read(cx);
+        let place = match (monitor.status(), monitor.is_live()) {
+            (None, _) => Place::Here,
+            (Some(_), true) => Place::Elsewhere,
+            (Some(_), false) => Place::Unreachable,
+        };
+        row_menu::menu(&menu.subject, place, &cx.entity())
+    }
+
     fn visible_rows(&self) -> usize {
         let height = self.scroll.0.borrow().base_handle.bounds().size.height;
         (height / ROW).floor() as usize
@@ -129,7 +207,7 @@ impl Processes {
         let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
         let small = cx.theme().text_size(TextSize::Xs);
         let (labels, cells) = (painter.clone(), painter);
-        let (select, toggle) = (cx.entity(), cx.entity());
+        let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
         ColumnTree::new("processes", rows)
             .title("Name", move |title| {
                 // Over the labels, past the chevrons.
@@ -147,6 +225,9 @@ impl Processes {
             .track_scroll(&self.scroll)
             .on_select(move |row, _, cx| select.update(cx, |this, cx| this.select(row, cx)))
             .on_toggle(move |row, _, _, cx| toggle.update(cx, |this, cx| this.toggle(row, cx)))
+            .on_secondary(move |row, at, _, cx| {
+                menu.update(cx, |this, cx| this.open_menu(row, at, cx));
+            })
             .size_full()
             // Clear of the scrollbar.
             .pr(px(14.))
@@ -312,6 +393,11 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<Column> {
 impl Render for Processes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tree = self.tree(window.viewport_size().width, cx);
+        let request = self.menu.as_ref().map(|menu| (menu.number, menu.at));
+        let tree = ContextMenu::new("row-menu", self.menu(cx))
+            .manual(request)
+            .size_full()
+            .child(tree);
         let bar = {
             let state = self.scroll.0.borrow();
             Scrollbar::new("processes-bar", &state.base_handle, Axis::Vertical)

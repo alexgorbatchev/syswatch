@@ -9,6 +9,8 @@ setup:
 
 # Launch the desktop app
 run: setup
+    # Beside the app, it can be installed on hosts of this platform.
+    cargo build --release --locked -p syswatch
     cargo run --release --locked -p syswatch-gui
 
 # Run the tests; a name filters them
@@ -42,7 +44,8 @@ build: setup
     mkdir -p ../../bin
     cp ../../target/release/syswatch-gui ../../bin/
 
-# Build and package the app for a target into dist/
-package target=`rustc -vV | sed -n "s/^host: //p"`: setup
+# Build and package the app for a target into dist/, with the commands in a
+# directory of hosts, named like syswatch-linux-x86_64, to install on hosts
+package target=`rustc -vV | sed -n "s/^host: //p"` hosts="": setup
     cargo build --release --locked -p syswatch-gui --target {{ target }}
-    bash ../../scripts/package-app.sh {{ target }}
+    bash ../../scripts/package-app.sh {{ target }} {{ hosts }}

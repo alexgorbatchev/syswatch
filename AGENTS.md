@@ -11,7 +11,8 @@ shaped around his workflow. Prioritize his explicit product decisions over
 preserving upstream presentation or feature parity. The overview is the primary
 design target: understand which projects and tools consume resources, including helpers.
 
-SysWatch is a GPUI desktop app with a companion CLI.
+SysWatch is a GPUI desktop app with a companion CLI. The CLI is also what the app
+runs on other machines, over SSH.
 
 ## Commands
 
@@ -30,7 +31,8 @@ SysWatch is a GPUI desktop app with a companion CLI.
 
 ## Layout
 
-- `crates/core`: sampling, grouping and presentation models. No UI dependency.
+- `crates/core`: sampling, grouping and presentation models, `remote/` for other
+  machines and `signal.rs` for ending processes. No UI dependency.
 - `crates/gui`: the app. `components/` holds reusable drawing pieces, `window/`
   the views, `theme.rs` every colour, `layout.rs` shared sizes, `command.rs` every
   key and menu.
@@ -108,6 +110,15 @@ SysWatch is a GPUI desktop app with a companion CLI.
 - Set text in the bundled Maple Mono Normal NF, as t3code-rust does, and take
   colours from Ely's palettes.
 - Pin `gpui-pre` and `gpui-pre-platform` to the exact version Ely requires.
+- Show another machine through the same `Snapshot`, so every view works on it.
+  Nothing in presentation may read this machine's files, users or environment:
+  carry it in the snapshot. Raise `remote::PROTOCOL` with any change that an
+  installed helper of the previous version would misread.
+- Change a host only when the person asked for that change: install the helper
+  after a press, and signal processes after a confirmation. Signal through
+  `signal::send`, which checks start times.
+- Reach hosts with the system's `ssh` alone, never save a secret, and pass a host's
+  details to it only after `Host::problems` accepts them.
 - Collect process/container metadata read-only. Keep actual OS PIDs and parent
   PIDs intact; display grouping must not fabricate process ancestry.
 - Scrub new externally sourced strings in `crates/core/src/collect/sanitize.rs` before

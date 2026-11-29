@@ -29,7 +29,7 @@ fn the_menu_bar_quits_and_shows_views(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let menus = cx.get_menus().unwrap();
         let names: Vec<_> = menus.iter().map(|menu| menu.name.as_ref()).collect();
-        assert_eq!(names, ["SysWatch", "View", "Window", "Help"]);
+        assert_eq!(names, ["SysWatch", "View", "Hosts", "Window", "Help"]);
         assert!(matches!(
             &menus[0].items[..],
             [gpui::OwnedMenuItem::Action { name, action, .. }]

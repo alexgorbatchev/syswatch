@@ -18,16 +18,19 @@ path = "src/main.rs"
 [dependencies]
 syswatch-core = { workspace = true }
 anyhow = { workspace = true }
+dirs = "5"
 # The component library of t3code-rust, and its extensions. Ely requires this
 # exact GPUI release.
 ely-core = { version = "=0.2.0", default-features = false }
-gpui-components = { git = "https://github.com/alexgorbatchev/gpui-components", rev = "1b5b928585f8c8715dd4c8a570fcd24cd4f6cd0e" }
+gpui-components = { git = "https://github.com/alexgorbatchev/gpui-components", rev = "ccf5b629c17e9f5637af5cc171277b1978869ece" }
 # The published snapshot of Zed's GPUI. The platform crate is pinned to the
 # same release because the two share unversioned internals.
 gpui = { package = "gpui-pre", version = "=0.3.10" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 
 [dev-dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }
 ely-core = { version = "=0.2.0", features = ["test-support"] }
 gpui = { package = "gpui-pre", version = "=0.3.10", features = ["test-support"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["test-support"] }

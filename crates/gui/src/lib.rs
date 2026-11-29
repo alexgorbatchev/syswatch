@@ -1,6 +1,7 @@
 //! The syswatch desktop app.
 //!
-//! - [`monitor`] owns the sampled data, independent of any window,
+//! - [`monitor`] owns a machine's sampled data, independent of any window, and
+//!   [`hosts`] the other machines,
 //! - [`window`] is the window's view tree over it,
 //! - [`components`] are the pieces views are built from: panels, charts, bars
 //!   and readings,
@@ -22,12 +23,14 @@ use gpui::{
 
 pub mod command;
 pub mod components;
+pub mod hosts;
 pub mod layout;
 pub mod monitor;
 pub mod theme;
 pub mod window;
 
 use command::Quit;
+use hosts::Hosts;
 use monitor::Monitor;
 use window::MainWindow;
 
@@ -35,7 +38,7 @@ use window::MainWindow;
 /// process rows use, so no font has to be installed.
 pub const FONT: &str = "Maple Mono Normal NF";
 
-const TICK_MS: u64 = 1000;
+pub(crate) const TICK_MS: u64 = 1000;
 const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(940.));
 const WINDOW_MIN_SIZE: Size<Pixels> = size(px(640.), px(400.));
 /// Room for the title bar a Linux window manager may add. On macOS the toolbar is
@@ -106,6 +109,7 @@ pub fn launch(cx: &mut App) -> anyhow::Result<()> {
     })
     .detach();
     let monitor = cx.new(|cx| Monitor::live(TICK_MS, cx));
+    let hosts = cx.new(|_| Hosts::of_user());
     let bounds = match cx.primary_display() {
         Some(display) => opening_bounds(display.visible_bounds()),
         None => Bounds::centered(None, WINDOW_SIZE, cx),
@@ -132,7 +136,7 @@ pub fn launch(cx: &mut App) -> anyhow::Result<()> {
             app_id: Some("syswatch".into()),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| MainWindow::new(monitor, window, cx)),
+        |window, cx| cx.new(|cx| MainWindow::new(monitor, hosts, window, cx)),
     )
     .context("open the window")?;
     cx.activate(true);

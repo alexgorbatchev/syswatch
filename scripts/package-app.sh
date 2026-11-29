@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Package a built desktop app: an application bundle on macOS, an archive that
 # unpacks into a prefix such as ~/.local on Linux. Writes dist/syswatch-app-*.
+#
+# The second argument is a directory of syswatch commands the app can install on
+# hosts, one for every platform. Without it the package carries none.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 target=${1:-$(rustc -vV | sed -n "s/^host: //p")}
+hosts=${2:-}
 version=$(cargo metadata --locked --no-deps --format-version 1 |
   jq -r ".packages[] | select(.name == \"syswatch-gui\") | .version")
 arch=${target%%-*}
@@ -15,6 +19,17 @@ font_license=crates/gui/assets/fonts/OFL.txt
 mkdir -p dist .tmp
 stage=$(mktemp -d .tmp/package-XXXXXX)
 trap 'rm -rf "$stage"' EXIT
+
+# Put every host's command into $1.
+add_hosts() {
+  [ -n "$hosts" ] || return 0
+  local platform
+  mkdir -p "$1"
+  for platform in linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64; do
+    cp "$hosts/syswatch-$platform" "$1/"
+    chmod 755 "$1/syswatch-$platform"
+  done
+}
 
 case "$target" in
   *-apple-darwin)
@@ -33,6 +48,7 @@ case "$target" in
       done
     done
     iconutil -c icns "$stage/syswatch.iconset" -o "$contents/Resources/syswatch.icns"
+    add_hosts "$contents/Resources/hosts"
     # Ad hoc: there is no Apple developer identity to sign with.
     codesign --force --sign - "$stage/SysWatch.app"
     codesign --verify --strict "$stage/SysWatch.app"
@@ -45,6 +61,7 @@ case "$target" in
     install -Dm755 "$binary" "$root/bin/syswatch-gui"
     install -Dm644 "$packaging/syswatch.desktop" "$root/share/applications/syswatch.desktop"
     install -Dm644 "$packaging/icon.svg" "$root/share/icons/hicolor/scalable/apps/syswatch.svg"
+    add_hosts "$root/lib/syswatch/hosts"
     install -Dm644 LICENSE "$root/share/doc/syswatch/LICENSE"
     install -Dm644 "$font_license" "$root/share/doc/syswatch/MapleMono-OFL.txt"
     tar czf "dist/$archive" -C "$stage" "$name"

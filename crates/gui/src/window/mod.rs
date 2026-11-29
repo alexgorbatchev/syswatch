@@ -1,67 +1,168 @@
 //! The app's window: a toolbar over the overview or one view.
 //!
-//! [`MainWindow`] owns the view shown, keys and layout. The charts and the
-//! processes render independently and are cached, so scrolling the process list
-//! does not repaint the charts.
+//! [`MainWindow`] owns the machine and view shown, keys, dialogs and layout. The
+//! charts and the processes render independently and are cached, so scrolling
+//! the process list does not repaint the charts.
 
 mod cards;
+mod connection;
 mod dashboard;
+mod desktop;
+mod host_form;
+mod host_list;
 mod pages;
 mod processes;
 mod readings;
+mod row_menu;
 mod shortcuts;
 mod toolbar;
 
+use ely_core::buttons::{Button, ButtonVariant};
+use ely_core::feedback::{Toast, ToastViewport, Toaster};
+use ely_core::forms::{InputEvent, TextInput};
+use ely_core::overlays::Dialog as Ely;
+use ely_core::primitives::{lent, Severity};
 use ely_core::shell::ResizeBorder;
 use ely_core::theme::{ActiveTheme as _, Radius, TextSize};
 use gpui::{
-    div, prelude::*, px, App, Context, Decorations, Entity, FocusHandle, Focusable, KeyDownEvent,
-    Render, ScrollHandle, StyleRefinement, Window,
+    div, prelude::*, px, AnyElement, App, Context, Decorations, Entity, FocusHandle, Focusable,
+    KeyDownEvent, Render, ScrollHandle, StyleRefinement, Window,
 };
 use syswatch_core::format;
+use syswatch_core::procs::Subject;
+use syswatch_core::remote::{Host, Status};
+use syswatch_core::signal::Signal;
 
 use crate::command::{
-    command, CloseWindow, Command, Minimize, Show, ShowShortcuts, TogglePause, View,
+    command, AddHost, CloseWindow, Command, ManageHosts, Minimize, Show, ShowShortcuts,
+    TogglePause, View,
 };
-use crate::components::scrolled;
+use crate::components::{message, scrolled};
+use crate::hosts::Hosts;
 use crate::layout::{cards_height, GAP, MIN_PROCESSES};
-use crate::monitor::Monitor;
+use crate::monitor::{Monitor, Signalled};
 use crate::{theme, FONT};
 use dashboard::Dashboard;
+use host_form::{HostForm, Saved};
 pub use processes::Processes;
+use row_menu::Asked;
+
+/// Refusals named in one message.
+const NAMED_REFUSALS: usize = 3;
 
 pub struct MainWindow {
-    monitor: Entity<Monitor>,
-    dashboard: Entity<Dashboard>,
-    processes: Entity<Processes>,
+    /// This machine, then every other one shown so far.
+    machines: Vec<Machine>,
+    shown: usize,
+    hosts: Entity<Hosts>,
     view: View,
     scroll: ScrollHandle,
-    shortcuts_shown: bool,
+    dialog: Option<Dialog>,
+    /// Where a password is typed, for the question with this number.
+    secret: Option<(usize, u64, Entity<TextInput>)>,
+    toaster: Entity<Toaster>,
+    /// Whether a dialog was over the window at the last frame.
+    covered: bool,
     focus: FocusHandle,
 }
 
+/// A machine and its views, which keep their state while another is shown.
+struct Machine {
+    /// `None` for this machine.
+    host: Option<Host>,
+    monitor: Entity<Monitor>,
+    dashboard: Entity<Dashboard>,
+    processes: Entity<Processes>,
+}
+
+impl Machine {
+    fn is(&self, name: &str) -> bool {
+        self.host.as_ref().is_some_and(|host| host.name == name)
+    }
+
+    /// The host's, empty for this machine.
+    fn name(&self) -> &str {
+        self.host.as_ref().map_or("", |host| &host.name)
+    }
+}
+
+/// What fills the window's foreground.
+enum Dialog {
+    Shortcuts,
+    Hosts,
+    Form(Entity<HostForm>),
+    End {
+        signal: Signal,
+        subject: Box<Subject>,
+        /// The machine's name and the machine.
+        on: (String, Entity<Monitor>),
+    },
+}
+
+/// What the toolbar says about the machines.
+struct Shown {
+    name: String,
+    uptime: Option<String>,
+    /// Whether it is another machine.
+    remote: bool,
+    connected: bool,
+    /// The saved hosts, and whether each is shown.
+    hosts: Vec<(String, bool)>,
+}
+
 impl MainWindow {
-    pub fn new(monitor: Entity<Monitor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let dashboard = cx.new(|cx| Dashboard::new(monitor.clone(), cx));
-        let processes = cx.new(|cx| Processes::new(monitor.clone(), cx));
-        cx.subscribe(&dashboard, |this, _, &Show(view), cx| this.show(view, cx))
-            .detach();
-        // The toolbar names the machine once it is known, and shows a pause.
-        cx.observe(&monitor, |_, _, cx| cx.notify()).detach();
+    pub fn new(
+        monitor: Entity<Monitor>,
+        hosts: Entity<Hosts>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe_window_appearance(window, |_, window, cx| {
             theme::follow(window.appearance(), cx);
         })
         .detach();
+        cx.observe(&hosts, |this, _, cx| this.forget_removed(cx))
+            .detach();
+        let toaster = cx.new(|_| Toaster::default());
+        cx.observe(&toaster, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let here = Self::machine(None, monitor, cx);
         Self {
+            machines: vec![here],
+            shown: 0,
+            hosts,
+            view: View::default(),
+            scroll: ScrollHandle::new(),
+            dialog: None,
+            secret: None,
+            toaster,
+            covered: false,
+            focus,
+        }
+    }
+
+    fn machine(host: Option<Host>, monitor: Entity<Monitor>, cx: &mut Context<Self>) -> Machine {
+        let dashboard = cx.new(|cx| Dashboard::new(monitor.clone(), cx));
+        let processes = cx.new(|cx| Processes::new(monitor.clone(), cx));
+        cx.subscribe(&dashboard, |this, _, &Show(view), cx| this.show(view, cx))
+            .detach();
+        let on = monitor.clone();
+        cx.subscribe(&processes, move |this, _, asked: &Asked, cx| {
+            this.asked(asked.clone(), &on, cx);
+        })
+        .detach();
+        cx.subscribe(&monitor, |this, _, signalled: &Signalled, cx| {
+            this.report(signalled, cx);
+        })
+        .detach();
+        // The toolbar names the machine once it is known, and shows a pause.
+        cx.observe(&monitor, |_, _, cx| cx.notify()).detach();
+        Machine {
+            host,
             monitor,
             dashboard,
             processes,
-            view: View::default(),
-            scroll: ScrollHandle::new(),
-            shortcuts_shown: false,
-            focus,
         }
     }
 
@@ -70,84 +171,443 @@ impl MainWindow {
     }
 
     pub fn shortcuts_shown(&self) -> bool {
-        self.shortcuts_shown
+        matches!(self.dialog, Some(Dialog::Shortcuts))
     }
 
     pub fn processes(&self) -> &Entity<Processes> {
-        &self.processes
+        &self.machines[self.shown].processes
+    }
+
+    /// The machine shown.
+    pub fn monitor(&self) -> &Entity<Monitor> {
+        &self.machines[self.shown].monitor
     }
 
     fn show(&mut self, view: View, cx: &mut Context<Self>) {
         self.view = view;
-        self.dashboard
-            .update(cx, |dashboard, cx| dashboard.show(view, cx));
+        for machine in &self.machines {
+            machine
+                .dashboard
+                .update(cx, |dashboard, cx| dashboard.show(view, cx));
+        }
         cx.notify();
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(command) = command(&event.keystroke) else {
             return;
         };
-        // The list answers only to what closes it.
-        if self.shortcuts_shown && !matches!(command, Command::Back | Command::Shortcuts) {
+        // A dialog or a menu has the keys, and what is typed there is not for the
+        // window.
+        let closes = self.shortcuts_shown() && command == Command::Shortcuts;
+        if (self.covered || lent(window, cx)) && !closes {
             return;
         }
         cx.stop_propagation();
-        self.run(command, cx);
+        self.run(command, window, cx);
     }
 
-    pub fn run(&mut self, command: Command, cx: &mut Context<Self>) {
+    pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::Show(view) => self.show(view, cx),
-            Command::Back if self.shortcuts_shown => {
-                self.shortcuts_shown = false;
-                cx.notify();
-            }
+            Command::Back if self.dialog.is_some() => self.close_dialog(cx),
             Command::Back => self.show(View::Overview, cx),
             Command::Pause => self
-                .monitor
+                .monitor()
+                .clone()
                 .update(cx, |monitor, cx| monitor.toggle_pause(cx)),
-            Command::Shortcuts => {
-                self.shortcuts_shown = !self.shortcuts_shown;
-                cx.notify();
+            Command::Shortcuts if self.shortcuts_shown() => self.close_dialog(cx),
+            Command::Shortcuts => self.open(Dialog::Shortcuts, cx),
+            Command::ManageHosts => self.open(Dialog::Hosts, cx),
+            Command::AddHost => {
+                let hosts = self.hosts.clone();
+                let form = cx.new(|cx| HostForm::add(&hosts, window, cx));
+                self.open_form(form, cx);
             }
             Command::Move(_)
             | Command::PageUp
             | Command::PageDown
             | Command::Expand
-            | Command::Collapse => self
-                .processes
+            | Command::Collapse
+            | Command::Menu => self
+                .processes()
+                .clone()
                 .update(cx, |processes, cx| processes.run(command, cx)),
         }
     }
 
-    /// The machine's name and how long it has run.
-    fn machine(&self, cx: &App) -> Option<String> {
-        let snap = self.monitor.read(cx).snapshot.clone()?;
-        Some(format!(
-            "{} · up {}",
-            snap.host.hostname,
-            format::uptime(snap.host.uptime_secs)
+    fn open(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+        self.dialog = Some(dialog);
+        cx.notify();
+    }
+
+    fn open_form(&mut self, form: Entity<HostForm>, cx: &mut Context<Self>) {
+        cx.subscribe(&form, |this, _, Saved(hosts), cx| {
+            this.close_dialog(cx);
+            // One new host is shown; several are there to choose from.
+            if let [host] = hosts.as_slice() {
+                this.show_host(&host.name, cx);
+            }
+        })
+        .detach();
+        self.open(Dialog::Form(form), cx);
+    }
+
+    pub(crate) fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
+        cx.notify();
+    }
+
+    pub fn show_this_computer(&mut self, cx: &mut Context<Self>) {
+        self.shown = 0;
+        cx.notify();
+    }
+
+    /// Show a saved host, connecting to it the first time.
+    pub fn show_host(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.dialog = None;
+        match self.machines.iter().position(|machine| machine.is(name)) {
+            Some(at) => self.shown = at,
+            None => {
+                let Some(host) = self.hosts.read(cx).get(name).cloned() else {
+                    return;
+                };
+                let monitor = cx.new(|_| Monitor::default());
+                let machine = Self::machine(Some(host), monitor, cx);
+                let view = self.view;
+                machine
+                    .dashboard
+                    .update(cx, |dashboard, cx| dashboard.show(view, cx));
+                self.machines.push(machine);
+                self.shown = self.machines.len() - 1;
+                self.reconnect(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Connect to the host shown.
+    pub(crate) fn reconnect(&mut self, cx: &mut Context<Self>) {
+        let machine = &self.machines[self.shown];
+        let Some(host) = &machine.host else {
+            return;
+        };
+        let connection = self.hosts.read(cx).connect(host);
+        machine
+            .monitor
+            .update(cx, |monitor, cx| monitor.connect(connection, cx));
+    }
+
+    pub(crate) fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.monitor()
+            .clone()
+            .update(cx, |monitor, cx| monitor.disconnect(cx));
+    }
+
+    pub(crate) fn install(&mut self, cx: &mut Context<Self>) {
+        self.monitor().read(cx).install();
+    }
+
+    pub(crate) fn change_host(&mut self, host: &Host, window: &mut Window, cx: &mut Context<Self>) {
+        let hosts = self.hosts.clone();
+        let form = cx.new(|cx| HostForm::change(&hosts, host, window, cx));
+        self.open_form(form, cx);
+    }
+
+    /// Change the host shown.
+    pub(crate) fn change_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(host) = self.machines[self.shown].host.clone() {
+            self.change_host(&host, window, cx);
+        }
+    }
+
+    /// Remove a saved host, with a way back.
+    pub(crate) fn remove_host(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(host) = self.hosts.read(cx).get(name).cloned() else {
+            return;
+        };
+        let removed = self.hosts.update(cx, |hosts, cx| hosts.remove(name, cx));
+        let main = cx.entity();
+        let toast = match removed {
+            Ok(()) => Toast::new(format!("Removed {name}")).undo(move |_, cx| {
+                main.update(cx, |main, cx| main.restore_host(host.clone(), cx));
+            }),
+            Err(error) => Toast::new(error).severity(Severity::Danger),
+        };
+        self.toast(toast, cx);
+    }
+
+    fn restore_host(&mut self, host: Host, cx: &mut Context<Self>) {
+        let restored = self.hosts.update(cx, |hosts, cx| hosts.add(vec![host], cx));
+        if let Err(error) = restored {
+            self.toast(Toast::new(error).severity(Severity::Danger), cx);
+        }
+    }
+
+    /// Leave machines that are no longer saved, and the ones whose details
+    /// changed, which connect anew when they are next shown.
+    fn forget_removed(&mut self, cx: &mut Context<Self>) {
+        let hosts = self.hosts.read(cx);
+        let shown = self.machines[self.shown].host.clone();
+        self.machines.retain(|machine| {
+            let host = machine.host.as_ref();
+            host.is_none_or(|host| hosts.get(&host.name) == Some(host))
+        });
+        self.shown = self
+            .machines
+            .iter()
+            .position(|machine| machine.host == shown)
+            .unwrap_or(0);
+        cx.notify();
+    }
+
+    fn asked(&mut self, asked: Asked, on: &Entity<Monitor>, cx: &mut Context<Self>) {
+        match asked {
+            Asked::End { signal, subject } => {
+                let on = (self.name(cx), on.clone());
+                let subject = Box::new(subject);
+                self.open(
+                    Dialog::End {
+                        signal,
+                        subject,
+                        on,
+                    },
+                    cx,
+                );
+            }
+            Asked::Open(path) => desktop::open(&path, cx),
+            Asked::Reveal(path) => desktop::reveal(&path, cx),
+        }
+    }
+
+    /// Say what became of processes that were to end.
+    fn report(&mut self, signalled: &Signalled, cx: &mut Context<Self>) {
+        let Signalled {
+            signal,
+            asked,
+            refusals,
+        } = signalled;
+        let count = |count: usize| match count {
+            1 => "1 process".to_owned(),
+            _ => format!("{count} processes"),
+        };
+        let toast = if refusals.is_empty() {
+            Toast::new(match signal {
+                Signal::Terminate => format!("Asked {} to exit", count(*asked)),
+                Signal::Kill => format!("Ended {}", count(*asked)),
+            })
+        } else {
+            let named: Vec<_> = refusals
+                .iter()
+                .take(NAMED_REFUSALS)
+                .map(|refusal| {
+                    let target = &refusal.target;
+                    format!("{} ({}): {}", target.name, target.pid, refusal.reason)
+                })
+                .collect();
+            let more = match refusals.len() - named.len() {
+                0 => String::new(),
+                more => format!(" · {more} more"),
+            };
+            Toast::new(match asked {
+                1 => "The process was not ended".to_owned(),
+                _ => format!("{} of {asked} were not ended", count(refusals.len())),
+            })
+            .body(named.join(" · ") + &more)
+            .severity(Severity::Danger)
+            .stay(None)
+        };
+        self.toast(toast, cx);
+    }
+
+    fn toast(&self, toast: Toast, cx: &mut Context<Self>) {
+        self.toaster.update(cx, |toaster, cx| {
+            toaster.push(toast, cx);
+        });
+    }
+
+    /// The machine `ssh` asks something about, shown or not.
+    fn asking(&self, cx: &App) -> Option<(usize, u64)> {
+        let order = std::iter::once(self.shown).chain(0..self.machines.len());
+        order.into_iter().find_map(|at| {
+            let (number, _) = self.machines[at].monitor.read(cx).question()?;
+            Some((at, number))
+        })
+    }
+
+    /// Answer what `ssh` asks, or decline to.
+    pub(crate) fn answer(&mut self, text: Option<String>, cx: &mut Context<Self>) {
+        if let Some((at, _)) = self.asking(cx) {
+            self.machines[at]
+                .monitor
+                .clone()
+                .update(cx, |monitor, cx| monitor.answer(text, cx));
+        }
+        self.secret = None;
+        cx.notify();
+    }
+
+    /// Answer with what was typed, or agree.
+    pub(crate) fn accept(&mut self, cx: &mut Context<Self>) {
+        let Some((at, _)) = self.asking(cx) else {
+            return;
+        };
+        let monitor = self.machines[at].monitor.read(cx);
+        let confirm = monitor
+            .question()
+            .is_some_and(|(_, question)| question.confirm);
+        let text = match (&self.secret, confirm) {
+            (_, true) => "yes".to_owned(),
+            (Some((.., field)), false) => field.read(cx).text().to_owned(),
+            (None, false) => return,
+        };
+        self.answer(Some(text), cx);
+    }
+
+    fn prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some((at, number)) = self.asking(cx) else {
+            self.secret = None;
+            return None;
+        };
+        let field = match &self.secret {
+            Some((asked, seen, field)) if (*asked, *seen) == (at, number) => field.clone(),
+            _ => {
+                let field = cx.new(|cx| TextInput::new(window, cx).masked().label("Answer"));
+                cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
+                    if *event == InputEvent::Submit {
+                        this.accept(cx);
+                    }
+                })
+                .detach();
+                self.secret = Some((at, number, field.clone()));
+                field
+            }
+        };
+        let machine = &self.machines[at];
+        let (_, question) = machine.monitor.read(cx).question()?;
+        Some(connection::prompt(
+            machine.name(),
+            question,
+            &field,
+            &cx.entity(),
+            cx,
         ))
     }
-}
 
-impl Focusable for MainWindow {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl Render for MainWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // A connection waits on its question.
+        if let Some(prompt) = self.prompt(window, cx) {
+            return Some(prompt);
+        }
         let main = cx.entity();
-        let (paused, machine) = (self.monitor.read(cx).paused(), self.machine(cx));
-        let toolbar =
-            toolbar::toolbar(self.view, paused, machine, &main, window, cx).into_any_element();
+        Some(match self.dialog.as_ref()? {
+            Dialog::Shortcuts => shortcuts::dialog(&main, cx).into_any_element(),
+            Dialog::Hosts => host_list::dialog(&main, self.hosts.read(cx), cx).into_any_element(),
+            Dialog::Form(form) => form.clone().into_any_element(),
+            Dialog::End {
+                signal,
+                subject,
+                on: (machine, monitor),
+            } => {
+                let (title, what) = row_menu::question(*signal, subject, machine);
+                let (monitor, targets) = (monitor.clone(), subject.targets.clone());
+                let signal = *signal;
+                let verb = match signal {
+                    Signal::Terminate => "Terminate",
+                    Signal::Kill => "Force Quit",
+                };
+                Ely::new("end", title, move |_, cx| {
+                    main.update(cx, |main, cx| main.close_dialog(cx));
+                })
+                .child(message(what, cx))
+                .action(|close| {
+                    Button::new("end-cancel", "Cancel")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(move |_, window, cx| close(window, cx))
+                })
+                .action(move |close| {
+                    Button::new("end-confirm", verb)
+                        .variant(ButtonVariant::Danger)
+                        .on_click(move |_, window, cx| {
+                            close(window, cx);
+                            monitor.update(cx, |monitor, cx| {
+                                monitor.signal(signal, targets.clone(), cx);
+                            });
+                        })
+                })
+                .into_any_element()
+            }
+        })
+    }
+
+    /// What the machine shown is called.
+    fn name(&self, cx: &App) -> String {
+        let machine = &self.machines[self.shown];
+        if machine.host.is_some() {
+            return machine.name().to_owned();
+        }
+        let snap = machine.monitor.read(cx).snapshot.as_ref();
+        snap.map_or_else(
+            || "This Computer".to_owned(),
+            |snap| snap.host.hostname.clone(),
+        )
+    }
+
+    fn shown(&self, cx: &App) -> Shown {
+        let machine = &self.machines[self.shown];
+        let monitor = machine.monitor.read(cx);
+        Shown {
+            name: self.name(cx),
+            uptime: monitor
+                .snapshot
+                .as_ref()
+                .map(|snap| format!("up {}", format::uptime(snap.host.uptime_secs))),
+            remote: machine.host.is_some(),
+            connected: !matches!(monitor.status(), Some(Status::Ended(_))),
+            hosts: self
+                .hosts
+                .read(cx)
+                .saved()
+                .iter()
+                .map(|host| (host.name.clone(), machine.is(&host.name)))
+                .collect(),
+        }
+    }
+
+    /// The views, or what stands in for them until samples arrive.
+    fn content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let machine = &self.machines[self.shown];
+        let monitor = machine.monitor.read(cx);
+        let content = div().flex_1().min_h_0();
+        let name = machine.name();
+        let status = monitor.status();
+        let waiting = match status {
+            None => false,
+            // Nothing new can be shown until this is settled.
+            Some(Status::NeedsHelper { .. } | Status::Installing) => true,
+            Some(_) => monitor.snapshot.is_none(),
+        };
+        if let (Some(status), Some(host), true) = (status, &machine.host, waiting) {
+            let page = connection::page(host, status, &cx.entity(), cx);
+            return content.child(page).into_any_element();
+        }
+        let banner = status.and_then(|status| connection::banner(name, status, &cx.entity()));
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .children(banner)
+            .child(self.views(machine, window))
+            .into_any_element()
+    }
+
+    fn views(&self, machine: &Machine, window: &Window) -> AnyElement {
+        let (dashboard, processes) = (machine.dashboard.clone(), machine.processes.clone());
         let cards = cards_height(window.viewport_size().width);
         let fill = || StyleRefinement::default().size_full();
         let content = div().flex_1().min_h_0();
-        let content = match self.view {
+        match self.view {
             View::Overview => content
                 .child(scrolled(
                     "overview",
@@ -160,12 +620,11 @@ impl Render for MainWindow {
                         .p(GAP)
                         .gap(GAP)
                         .child(
-                            self.dashboard
-                                .clone()
+                            dashboard
                                 .cached(StyleRefinement::default().flex_none().w_full().h(cards)),
                         )
                         .child(
-                            self.processes.clone().cached(
+                            processes.cached(
                                 StyleRefinement::default()
                                     .flex_1()
                                     .w_full()
@@ -176,30 +635,54 @@ impl Render for MainWindow {
                 .into_any_element(),
             View::Processes => content
                 .p(GAP)
-                .child(self.processes.clone().cached(fill()))
+                .child(processes.cached(fill()))
                 .into_any_element(),
-            _ => content
-                .child(self.dashboard.clone().cached(fill()))
-                .into_any_element(),
-        };
+            _ => content.child(dashboard.cached(fill())).into_any_element(),
+        }
+    }
+}
+
+impl Focusable for MainWindow {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for MainWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let main = cx.entity();
+        let paused = self.monitor().read(cx).paused();
+        let toolbar = toolbar::toolbar(self.view, paused, self.shown(cx), &main, window, cx)
+            .into_any_element();
+        let content = self.content(window, cx);
+        let dialog = self.dialog(window, cx);
+        // However a dialog went, the keys are the window's again.
+        if std::mem::replace(&mut self.covered, dialog.is_some()) && dialog.is_none() {
+            window.focus(&self.focus, cx);
+        }
         let floating = matches!(
             window.window_decorations(),
             Decorations::Client { tiling } if !tiling.is_tiled()
         );
         let theme = cx.theme();
-        let dialog = self
-            .shortcuts_shown
-            .then(|| shortcuts::dialog(&main, cx).into_any_element());
         ResizeBorder::new().child(
             div()
                 .id("main")
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::on_key))
                 .on_action(cx.listener(|this, &Show(view), _, cx| this.show(view, cx)))
-                .on_action(cx.listener(|this, _: &TogglePause, _, cx| this.run(Command::Pause, cx)))
-                .on_action(
-                    cx.listener(|this, _: &ShowShortcuts, _, cx| this.run(Command::Shortcuts, cx)),
-                )
+                .on_action(cx.listener(|this, _: &TogglePause, window, cx| {
+                    this.run(Command::Pause, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
+                    this.run(Command::Shortcuts, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &AddHost, window, cx| {
+                    this.run(Command::AddHost, window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ManageHosts, window, cx| {
+                    this.run(Command::ManageHosts, window, cx);
+                }))
                 .on_action(|_: &CloseWindow, window, _| window.remove_window())
                 .on_action(|_: &Minimize, window, _| window.minimize_window())
                 .flex()
@@ -214,7 +697,8 @@ impl Render for MainWindow {
                 .line_height(px(18.))
                 .child(toolbar)
                 .child(content)
-                .children(dialog),
+                .children(dialog)
+                .child(ToastViewport::new("toasts", &self.toaster)),
         )
     }
 }

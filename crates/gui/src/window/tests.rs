@@ -4,9 +4,13 @@ use syswatch_core::collect::{
     ProjectIdentity, Snapshot, ThermalZone,
 };
 use syswatch_core::process_tree::Step;
+use syswatch_core::remote::{HostFile, Ssh};
 
 use super::*;
 use crate::layout::ROW;
+
+mod hosts;
+mod menu;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -82,20 +86,41 @@ fn machine(repos: u32) -> Snapshot {
     snap
 }
 
+/// Reaches nothing and saves nowhere.
+fn no_hosts() -> Hosts {
+    let ssh = Ssh {
+        program: "/nonexistent".into(),
+        askpass: None,
+        helpers: Default::default(),
+        tick_ms: 1000,
+    };
+    Hosts::new(None, ssh, None)
+}
+
 fn open(
     cx: &mut TestAppContext,
     snapshot: Option<Snapshot>,
 ) -> (Entity<MainWindow>, Entity<Monitor>, &mut VisualTestContext) {
+    let hosts = cx.new(|_| no_hosts());
+    let (view, cx) = open_with(cx, snapshot, hosts);
+    let monitor = view.read_with(cx, |view, _| view.monitor().clone());
+    (view, monitor, cx)
+}
+
+fn open_with(
+    cx: &mut TestAppContext,
+    snapshot: Option<Snapshot>,
+    hosts: Entity<Hosts>,
+) -> (Entity<MainWindow>, &mut VisualTestContext) {
     cx.update(|cx| crate::init(cx).unwrap());
     let monitor = cx.new(|_| Monitor::default());
     if let Some(snapshot) = snapshot {
         monitor.update(cx, |monitor, cx| monitor.push(snapshot, cx));
     }
-    let root = monitor.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| MainWindow::new(root, window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| MainWindow::new(monitor, hosts, window, cx));
     cx.simulate_resize(size(px(1400.), px(940.)));
     cx.run_until_parked();
-    (view, monitor, cx)
+    (view, cx)
 }
 
 fn selected(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> String {
@@ -543,10 +568,10 @@ fn colours_follow_the_system(cx: &mut TestAppContext) {
 #[gpui::test]
 fn closing_takes_the_shortcut_and_leaves_the_tree_alone(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(3)));
-    view.update(cx, |view, cx| {
+    view.update_in(cx, |view, window, cx| {
         let processes = view.processes().clone();
         processes.update(cx, |processes, cx| processes.run(Command::Pause, cx));
-        view.run(Command::Move(Step::Last), cx);
+        view.run(Command::Move(Step::Last), window, cx);
     });
     assert_eq!(selected(&view, cx), "owner/repo02");
     cx.simulate_keystrokes("q");

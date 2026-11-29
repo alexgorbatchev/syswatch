@@ -9,6 +9,7 @@ on:
       - '.github/workflows/release.yml'
       - 'crates/gui/packaging/**'
       - 'scripts/package-app.sh'
+      - 'crates/core/src/remote/**'
 
 concurrency:
   group: release-${{ github.ref }}
@@ -145,7 +146,8 @@ jobs:
           retention-days: 7
 
   app:
-    needs: check
+    # Its packages carry the commands built for hosts.
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -184,8 +186,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev desktop-file-utils
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: syswatch-*
+          path: commands
+          merge-multiple: true
+
+      - name: Collect the commands for hosts
+        shell: bash
+        run: |
+          mkdir hosts
+          collect() {
+            tar xzf commands/"$1"-[0-9]*.tar.gz -C hosts syswatch
+            mv hosts/syswatch "hosts/syswatch-$2"
+          }
+          collect syswatch-linux-x86_64-static linux-x86_64
+          collect syswatch-linux-aarch64-static linux-aarch64
+          collect syswatch-macos-x86_64 macos-x86_64
+          collect syswatch-macos-aarch64 macos-aarch64
+
       - name: Package
-        run: just gui package ${{ matrix.target }}
+        run: just gui package ${{ matrix.target }} "$PWD/hosts"
 
       - name: Validate the desktop entry
         if: runner.os == 'Linux'

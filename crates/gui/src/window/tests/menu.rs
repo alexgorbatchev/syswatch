@@ -1,0 +1,298 @@
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, SystemTime};
+
+use gpui::MouseButton;
+use syswatch_core::signal::{Refusal, Target};
+
+use super::*;
+use crate::window::row_menu::Asked;
+
+/// Press a row with the secondary button.
+fn press(row: usize, view: &Entity<MainWindow>, cx: &mut VisualTestContext) {
+    let at = drawn("column-tree-chevron-", row, "", view, cx)
+        .expect("a drawn row")
+        .center()
+        + point(px(160.), px(0.));
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+}
+
+pub(super) fn item(label: &str, cx: &mut VisualTestContext) -> Option<gpui::Bounds<Pixels>> {
+    cx.debug_bounds(format!("menu-row-{label}").leak())
+}
+
+pub(super) fn choose(label: &str, cx: &mut VisualTestContext) {
+    let row = item(label, cx).unwrap_or_else(|| panic!("no {label}"));
+    cx.simulate_click(row.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Press and let go of keys. Menus and buttons wait for the release.
+pub(super) fn type_keys(keys: &'static str, cx: &mut VisualTestContext) {
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// What the process list asks of the window.
+fn asked(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Rc<RefCell<Vec<Asked>>> {
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let notes = heard.clone();
+    cx.update(|_, cx| {
+        let processes = view.read(cx).processes().clone();
+        cx.subscribe(&processes, move |_, asked: &Asked, _| {
+            notes.borrow_mut().push(asked.clone());
+        })
+        .detach();
+    });
+    heard
+}
+
+fn copied(cx: &mut VisualTestContext) -> Option<String> {
+    cx.read_from_clipboard()?.text()
+}
+
+#[gpui::test]
+fn a_right_press_selects_the_row_and_opens_its_menu_there(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(4)));
+    assert!(item("Expand", cx).is_none());
+    press(2, &view, cx);
+    assert_eq!(selected(&view, cx), "owner/repo02");
+    assert_eq!(row_count(&view, cx), 4, "it does not open the row");
+    let row = drawn("column-tree-row-", 2, "", &view, cx).expect("a drawn row");
+    let panel = cx.debug_bounds("menu-panel-0").expect("the menu");
+    assert!(row.top() <= panel.top() && panel.top() <= row.bottom() + px(1.));
+    // Another row's menu takes its place.
+    press(0, &view, cx);
+    assert_eq!(selected(&view, cx), "owner/repo00");
+    assert!(item("Expand", cx).is_some());
+    cx.simulate_keystrokes("escape");
+    assert!(item("Expand", cx).is_none());
+    assert_eq!(shown(&view, cx), View::Overview);
+}
+
+#[gpui::test]
+fn the_menu_has_the_keys_while_it_is_open(cx: &mut TestAppContext) {
+    let (view, monitor, cx) = open(cx, Some(machine(4)));
+    cx.simulate_keystrokes("down shift-f10");
+    cx.run_until_parked();
+    assert!(item("Expand", cx).is_some());
+    let row = drawn("column-tree-row-", 1, "", &view, cx).expect("a drawn row");
+    let panel = cx.debug_bounds("menu-panel-0").expect("the menu");
+    assert!(
+        (panel.top() - row.bottom()).abs() < px(6.),
+        "{panel:?} {row:?}"
+    );
+    cx.simulate_keystrokes("p 3");
+    assert!(!monitor.read_with(cx, |monitor, _| monitor.paused()));
+    assert_eq!(shown(&view, cx), View::Overview);
+    type_keys("down enter", cx);
+    assert_eq!(row_count(&view, cx), 5, "Expand comes first");
+    cx.simulate_keystrokes("3");
+    assert_eq!(shown(&view, cx), View::Memory, "keys come back");
+}
+
+#[gpui::test]
+fn the_menu_key_waits_for_processes(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx, None);
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    assert!(item("Copy", cx).is_none());
+}
+
+#[gpui::test]
+fn branches_open_and_close_from_the_menu(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(4)));
+    press(1, &view, cx);
+    choose("Expand All", cx);
+    assert_eq!(row_count(&view, cx), 8, "checkout, tool and two processes");
+    press(1, &view, cx);
+    choose("Collapse", cx);
+    assert_eq!(row_count(&view, cx), 4);
+    press(1, &view, cx);
+    choose("Expand", cx);
+    assert_eq!(row_count(&view, cx), 8, "what was open under it stays so");
+    press(1, &view, cx);
+    choose("Collapse All", cx);
+    press(1, &view, cx);
+    choose("Expand", cx);
+    assert_eq!(row_count(&view, cx), 5);
+}
+
+#[gpui::test]
+fn a_process_offers_everything_known_about_it(cx: &mut TestAppContext) {
+    let mut snap = machine(1);
+    snap.procs[1].cmd = "/usr/bin/helper --flag".into();
+    let (view, _, cx) = open(cx, Some(snap));
+    press(0, &view, cx);
+    choose("Expand All", cx);
+    let heard = asked(&view, cx);
+    let helper = (0..row_count(&view, cx))
+        .find(|row| {
+            view.read_with(cx, |view, cx| {
+                view.processes().read(cx).table().rows[*row].pid == Some(101)
+            })
+        })
+        .expect("the helper");
+    for (label, text) in [
+        ("Name", "helper"),
+        ("PID", "101"),
+        ("Command", "/usr/bin/helper --flag"),
+        ("Program Path", "/usr/bin/helper"),
+        ("Folder Path", "/work/repo00"),
+    ] {
+        press(helper, &view, cx);
+        assert!(item("Expand", cx).is_none(), "it does not open");
+        choose("Copy", cx);
+        choose(label, cx);
+        assert_eq!(copied(cx).as_deref(), Some(text));
+    }
+    press(helper, &view, cx);
+    choose("Open Folder", cx);
+    press(helper, &view, cx);
+    let reveal = if cfg!(target_os = "macos") {
+        "Show Program in Finder"
+    } else {
+        "Show Program in Files"
+    };
+    assert!(item(reveal, cx).is_some());
+    assert_eq!(heard.take(), [Asked::Open(PathBuf::from("/work/repo00"))]);
+    cx.simulate_keystrokes("escape");
+}
+
+#[gpui::test]
+fn a_group_offers_only_what_it_has(cx: &mut TestAppContext) {
+    let mut snap = machine(1);
+    for process in &mut snap.procs {
+        process.project = None;
+        process.cwd = None;
+    }
+    let (view, _, cx) = open(cx, Some(snap));
+    press(0, &view, cx);
+    assert!(item("Open Folder", cx).is_none());
+    choose("Copy", cx);
+    assert!(item("Name", cx).is_some());
+    for label in ["PID", "Command", "Program Path", "Folder Path"] {
+        assert!(item(label, cx).is_none(), "{label}");
+    }
+}
+
+/// A child to end, reaped with the test.
+struct Sleeper(std::process::Child);
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Wait on real work without the test clock moving.
+pub(super) fn wait(
+    what: &str,
+    cx: &mut VisualTestContext,
+    mut done: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    cx.executor().allow_parking();
+    let started = std::time::Instant::now();
+    loop {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "no {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[gpui::test]
+fn ending_a_process_asks_first(cx: &mut TestAppContext) {
+    let mut sleeper = Sleeper(
+        std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap(),
+    );
+    let mut snap = machine(1);
+    snap.procs.truncate(1);
+    snap.procs[0].pid = sleeper.0.id();
+    snap.procs[0].start_time = Some(SystemTime::now());
+    let (view, _, cx) = open(cx, Some(snap));
+
+    press(0, &view, cx);
+    choose("Terminate zed…", cx);
+    assert!(view.read_with(cx, |view, _| view.covered));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |view, _| view.covered));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(sleeper.0.try_wait().unwrap().is_none(), "Escape ended it");
+
+    press(0, &view, cx);
+    choose("Terminate zed…", cx);
+    // Cancel, then the confirming button.
+    type_keys("tab tab enter", cx);
+    assert!(!view.read_with(cx, |view, _| view.covered));
+    wait("end", cx, |_| sleeper.0.try_wait().unwrap().is_some());
+    wait("message", cx, |cx| !toasts(&view, cx).is_empty());
+    assert_eq!(toasts(&view, cx), ["Asked 1 process to exit"]);
+}
+
+pub(super) fn toasts(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, cx| {
+        let shown = view.toaster.read(cx).shown();
+        shown.into_iter().map(|(title, _)| title.into()).collect()
+    })
+}
+
+#[gpui::test]
+fn a_group_is_ended_whole(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(2)));
+    let heard = asked(&view, cx);
+    press(1, &view, cx);
+    assert!(item("Terminate 2 Processes…", cx).is_some());
+    choose("Force Quit 2 Processes…", cx);
+    let heard = heard.take();
+    let [Asked::End { signal, subject }] = heard.as_slice() else {
+        panic!("{heard:?}");
+    };
+    assert_eq!(*signal, Signal::Kill);
+    let mut pids: Vec<_> = subject.targets.iter().map(|target| target.pid).collect();
+    pids.sort_unstable();
+    assert_eq!(pids, [102, 103]);
+    cx.simulate_keystrokes("escape");
+}
+
+#[gpui::test]
+fn what_became_of_them_is_said(cx: &mut TestAppContext) {
+    let (view, monitor, cx) = open(cx, Some(machine(1)));
+    let refusal = |pid| Refusal {
+        target: Target {
+            pid,
+            start: None,
+            name: "postgres".into(),
+        },
+        reason: "permission denied".into(),
+    };
+    for (signal, asked, refused, said) in [
+        (Signal::Kill, 2, 0, "Ended 2 processes"),
+        (Signal::Kill, 1, 1, "The process was not ended"),
+        (Signal::Terminate, 5, 4, "4 processes of 5 were not ended"),
+    ] {
+        let signalled = Signalled {
+            signal,
+            asked,
+            refusals: (0..refused).map(refusal).collect(),
+        };
+        monitor.update(cx, |_, cx| cx.emit(signalled));
+        cx.run_until_parked();
+        assert_eq!(toasts(&view, cx).last().map(String::as_str), Some(said));
+    }
+}
