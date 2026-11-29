@@ -5,10 +5,11 @@ mod tile;
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, Context, Entity, EventEmitter, Pixels, Point, Render, ScrollHandle,
-    ScrollStrategy, Subscription, UniformListScrollHandle, Window,
+    div, prelude::*, App, Context, Entity, EventEmitter, Pixels, Point, Render, ScrollHandle,
+    ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window,
 };
 use syswatch_core::fleet::{Key, Machine, State, Subject, Table};
 use syswatch_core::process_tree::{ForestCache, Step};
@@ -17,10 +18,14 @@ use syswatch_core::signal::Signal;
 use crate::command::Command;
 use crate::components::scrolled;
 use crate::layout::{processes_height, tiles_across, tiles_height, CARD_SAMPLES, GAP, ROW, TILE};
-use crate::monitor::Monitor;
+use crate::monitor::{Monitor, Standing};
 use crate::preferences::Preferences;
 use crate::window::details;
 use crate::window::processes::Press;
+use crate::TICK_MS;
+
+/// How long readings wait for those of other machines, however many there are.
+const TOGETHER: Duration = Duration::from_millis(TICK_MS);
 
 /// A machine shown.
 #[derive(Clone)]
@@ -47,6 +52,11 @@ pub struct Fleet {
     /// Whether it is on screen. Nothing is put together while it is not.
     active: bool,
     watching: Vec<Subscription>,
+    /// How members stood when last told.
+    standings: Vec<Standing>,
+    rebuilt: Option<Instant>,
+    /// Takes in what came since.
+    due: Option<Task<()>>,
     forests: HashMap<String, ForestCache>,
     state: State,
     table: Rc<Table>,
@@ -78,6 +88,9 @@ impl Fleet {
             preferences,
             active: false,
             watching: Vec::new(),
+            standings: Vec::new(),
+            rebuilt: None,
+            due: None,
             forests: HashMap::new(),
             state: State::default(),
             table: Rc::default(),
@@ -101,15 +114,50 @@ impl Fleet {
         self.watching = self
             .members
             .iter()
-            .map(|member| cx.observe(&member.monitor, |this, _, cx| this.rebuild(cx)))
+            .map(|member| cx.observe(&member.monitor, |this, _, cx| this.changed(cx)))
             .collect();
+        self.standings = self.standings_now(cx);
         self.rebuild(cx);
     }
 
+    fn standings_now(&self, cx: &App) -> Vec<Standing> {
+        let monitors = self.members.iter().map(|member| member.monitor.read(cx));
+        monitors.map(Monitor::standing).collect()
+    }
+
+    /// Take in what machines tell. Each tells its readings when it has them, and
+    /// those that come soon after others are drawn together.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        let standings = self.standings_now(cx);
+        if standings != self.standings {
+            self.standings = standings;
+            return self.rebuild(cx);
+        }
+        if self.due.is_some() {
+            return;
+        }
+        let executor = cx.background_executor();
+        let wait = match self.rebuilt {
+            Some(rebuilt) => TOGETHER.saturating_sub(executor.now() - rebuilt),
+            None => Duration::ZERO,
+        };
+        if wait.is_zero() {
+            return self.rebuild(cx);
+        }
+        let timer = executor.timer(wait);
+        self.due = Some(cx.spawn(async move |this, cx| {
+            timer.await;
+            // Nobody is left to show it to once the window is gone.
+            let _ = this.update(cx, |this, cx| this.rebuild(cx));
+        }));
+    }
+
     fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.due = None;
         if !self.active {
             return;
         }
+        self.rebuilt = Some(cx.background_executor().now());
         let mut columns = Vec::new();
         let mut snaps = Vec::new();
         for member in &self.members {

@@ -1,7 +1,7 @@
 # Security Policy
 
 syswatch observes the machines it shows and changes nothing on them until the
-person using it says so: ending processes after a confirmation, and installing
+person using it says so: signalling processes after a confirmation, and installing
 its own command on an SSH host after a press, and keeping that copy current. That keeps the attack surface
 small, but "small" isn't "zero", and reports are very welcome.
 

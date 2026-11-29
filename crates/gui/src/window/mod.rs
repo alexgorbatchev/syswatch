@@ -45,7 +45,7 @@ use crate::command::{
 use crate::components::scrolled;
 use crate::hosts::Hosts;
 use crate::layout::{cards_height, processes_height, GAP};
-use crate::monitor::{Monitor, NotInstalled, Signalled};
+use crate::monitor::{Monitor, NotInstalled, Signalled, Standing};
 use crate::preferences::Preferences;
 use crate::{theme, FONT};
 use dashboard::Dashboard;
@@ -85,6 +85,9 @@ struct Machine {
     processes: Entity<Processes>,
     /// Whether it was last connected to without asking anything.
     quiet: bool,
+    /// As it was when last told. Reading the monitor instead while drawing would
+    /// draw the window again with each of its samples, seen or not.
+    standing: Standing,
 }
 
 impl Machine {
@@ -228,14 +231,28 @@ impl MainWindow {
             this.toast(toast, cx);
         })
         .detach();
-        // The toolbar names the machine once it is known, and shows a pause.
-        cx.observe(&monitor, |_, _, cx| cx.notify()).detach();
+        cx.observe(&monitor, |this, monitor, cx| this.changed(&monitor, cx))
+            .detach();
         Machine {
+            standing: monitor.read(cx).standing(),
             host,
             monitor,
             dashboard,
             processes,
             quiet: false,
+        }
+    }
+
+    /// The toolbar names the machine once it is known, and shows a pause. Readings
+    /// of one that is not shown change nothing.
+    fn changed(&mut self, monitor: &Entity<Monitor>, cx: &mut Context<Self>) {
+        let Some(at) = self.machines.iter().position(|m| m.monitor == *monitor) else {
+            return;
+        };
+        let standing = monitor.read(cx).standing();
+        if at == self.shown || standing != self.machines[at].standing {
+            self.machines[at].standing = standing;
+            cx.notify();
         }
     }
 
@@ -571,7 +588,7 @@ impl MainWindow {
         }
     }
 
-    /// Ask whether to end processes of several machines.
+    /// Ask whether to signal processes of several machines.
     fn end_on(&mut self, signal: Signal, subject: &AcrossHosts, cx: &mut Context<Self>) {
         let on = subject.on.iter().filter_map(|on| {
             let machine = self
@@ -593,22 +610,15 @@ impl MainWindow {
         self.open(Dialog::End(ending), cx);
     }
 
-    /// Say what became of processes that were to end.
+    /// Say what became of processes that were signalled.
     fn report(&mut self, signalled: &Signalled, cx: &mut Context<Self>) {
         let Signalled {
             signal,
             asked,
             refusals,
         } = signalled;
-        let count = |count: usize| match count {
-            1 => "1 process".to_owned(),
-            _ => format!("{count} processes"),
-        };
         let toast = if refusals.is_empty() {
-            Toast::new(match signal {
-                Signal::Terminate => format!("Asked {} to exit", count(*asked)),
-                Signal::Kill => format!("Ended {}", count(*asked)),
-            })
+            Toast::new(ending::sent(*signal, *asked))
         } else {
             let named: Vec<_> = refusals
                 .iter()
@@ -622,13 +632,10 @@ impl MainWindow {
                 0 => String::new(),
                 more => format!(" · {more} more"),
             };
-            Toast::new(match asked {
-                1 => "The process was not ended".to_owned(),
-                _ => format!("{} of {asked} were not ended", count(refusals.len())),
-            })
-            .body(named.join(" · ") + &more)
-            .severity(Severity::Danger)
-            .stay(None)
+            Toast::new(ending::not_sent(refusals.len(), *asked))
+                .body(named.join(" · ") + &more)
+                .severity(Severity::Danger)
+                .stay(None)
         };
         self.toast(toast, cx);
     }
@@ -640,17 +647,14 @@ impl MainWindow {
     }
 
     /// The machine `ssh` asks something about, shown or not.
-    fn asking(&self, cx: &App) -> Option<(usize, u64)> {
-        let order = std::iter::once(self.shown).chain(0..self.machines.len());
-        order.into_iter().find_map(|at| {
-            let (number, _) = self.machines[at].monitor.read(cx).question()?;
-            Some((at, number))
-        })
+    fn asking(&self) -> Option<(usize, u64)> {
+        let mut order = std::iter::once(self.shown).chain(0..self.machines.len());
+        order.find_map(|at| Some((at, self.machines[at].standing.question?)))
     }
 
     /// Answer what `ssh` asks, or decline to.
     pub(crate) fn answer(&mut self, text: Option<String>, cx: &mut Context<Self>) {
-        if let Some((at, _)) = self.asking(cx) {
+        if let Some((at, _)) = self.asking() {
             self.machines[at]
                 .monitor
                 .clone()
@@ -662,7 +666,7 @@ impl MainWindow {
 
     /// Answer with what was typed, or agree.
     pub(crate) fn accept(&mut self, cx: &mut Context<Self>) {
-        let Some((at, _)) = self.asking(cx) else {
+        let Some((at, _)) = self.asking() else {
             return;
         };
         let monitor = self.machines[at].monitor.read(cx);
@@ -678,7 +682,7 @@ impl MainWindow {
     }
 
     fn prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some((at, number)) = self.asking(cx) else {
+        let Some((at, number)) = self.asking() else {
             self.secret = None;
             return None;
         };

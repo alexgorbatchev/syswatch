@@ -43,6 +43,8 @@ pub struct Processes {
     monitor: Entity<Monitor>,
     tree: TreeState,
     table: Rc<ProcessTable>,
+    /// Something changed since the table was made.
+    stale: bool,
     scroll: UniformListScrollHandle,
     menu: Option<RowMenu>,
     details: ScrollHandle,
@@ -68,17 +70,21 @@ impl EventEmitter<Asked> for Processes {}
 
 impl Processes {
     pub fn new(monitor: Entity<Monitor>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&monitor, |this, _, cx| this.rebuild(cx))
-            .detach();
+        cx.observe(&monitor, |this, _, cx| {
+            this.stale = true;
+            cx.notify();
+        })
+        .detach();
         let mut this = Self {
             monitor,
             tree: TreeState::default(),
             table: Rc::default(),
+            stale: true,
             scroll: UniformListScrollHandle::new(),
             menu: None,
             details: ScrollHandle::new(),
         };
-        this.rebuild(cx);
+        this.refresh(cx);
         this
     }
 
@@ -87,16 +93,26 @@ impl Processes {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.stale = true;
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    /// Take in what changed since, which only a list that is shown needs.
+    fn refresh(&mut self, cx: &App) {
+        if !std::mem::take(&mut self.stale) {
+            return;
+        }
         let monitor = self.monitor.read(cx);
         if let Some(snap) = monitor.shown() {
             let forest = monitor.forests.get(snap);
             self.table = Rc::new(ProcessTable::navigable(snap, &forest, &mut self.tree));
         }
-        cx.notify();
     }
 
     /// Apply a selection command and keep the selection in view.
     pub fn run(&mut self, command: Command, cx: &mut Context<Self>) {
+        self.refresh(cx);
         let page = self.visible_rows().max(1);
         let step = match command {
             Command::Move(step) => step,
@@ -429,6 +445,7 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<Column> {
 
 impl Render for Processes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh(cx);
         let width = window.viewport_size().width;
         let tree = self.tree(details::list_width(width), cx);
         let request = self.menu.as_mut().and_then(RowMenu::request);

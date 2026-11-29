@@ -70,14 +70,16 @@ fn refresh_processes(procs: &mut System) {
     procs.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::new()
+        ProcessRefreshKind::nothing()
             .with_cpu()
             .with_memory()
             .with_disk_usage()
             .with_user(UpdateKind::OnlyIfNotSet)
             .with_cmd(UpdateKind::OnlyIfNotSet)
             .with_exe(UpdateKind::Always)
-            .with_cwd(UpdateKind::Always),
+            .with_cwd(UpdateKind::Always)
+            // Threads share what is shown of their process.
+            .without_tasks(),
     );
 }
 
@@ -204,7 +206,7 @@ impl Collector {
 
     /// Sample as of `now`, which every refresh budget and rate interval in
     /// this pass is measured from.
-    fn sample_at(&mut self, now: Instant) -> Snapshot {
+    pub fn sample_at(&mut self, now: Instant) -> Snapshot {
         let dt_secs = self
             .last_tick
             .map(|t| (now - t).as_secs_f64().max(0.001))
@@ -231,8 +233,8 @@ impl Collector {
             refresh_processes(&mut self.procs);
             self.last_procs_refresh = Some(now);
         }
-        self.disks.refresh();
-        self.nets.refresh();
+        self.disks.refresh(true);
+        self.nets.refresh(true);
 
         let cpu = self.collect_cpu();
         let mem = self.collect_mem();
@@ -575,10 +577,7 @@ impl Collector {
         let mut out: Vec<ProcTick> = Vec::with_capacity(self.procs.processes().len());
 
         for (pid, p) in self.procs.processes() {
-            // sysinfo lists Linux tasks (threads) as separate processes.
-            // A thread shares its group's memory map, so keeping them
-            // repeats the same RSS/PSS once per thread — the main row
-            // already carries whole-process CPU and memory.
+            // The kernel's own threads are processes to Linux, but no program's.
             if p.thread_kind().is_some() {
                 continue;
             }
@@ -971,6 +970,30 @@ fn interface_up_flags() -> HashMap<String, bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A busy machine has several times as many threads as processes.
+    #[test]
+    fn threads_are_not_read() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || rx.recv());
+        let collector = Collector::new(1000, Probes::PROCESSES);
+        let processes = collector.procs.processes();
+        let own = sysinfo::get_current_pid().unwrap();
+        assert!(processes.contains_key(&own));
+        let threads = processes.values().filter(|p| p.thread_kind().is_some());
+        // Kernel threads are processes of their own there.
+        let of_this = threads.filter(|thread| thread.parent() == Some(own));
+        assert_eq!(of_this.count(), 0);
+        // Those are left out later.
+        let mut collector = collector;
+        let sample = collector.sample();
+        for process in &sample.procs {
+            let known = &collector.procs.processes()[&Pid::from_u32(process.pid)];
+            assert!(known.thread_kind().is_none(), "{}", process.name);
+        }
+        drop(tx);
+        assert!(thread.join().unwrap().is_err());
+    }
 
     /// Two `sample()` calls well inside `PROCS_REFRESH` must reuse the
     /// cached process list rather than re-walking `self.procs.processes()`

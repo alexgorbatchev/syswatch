@@ -62,7 +62,7 @@ or under it in windows less than 960 pixels wide. The first row is selected at f
 ## Row menu
 
 Right-click a row to select it and open its menu. Right-click one of several selected
-rows for a menu of them all, which ends their processes.
+rows for a menu of them all, which signals their processes.
 
 | Item | Does |
 | :--- | :--- |
@@ -71,17 +71,28 @@ rows for a menu of them all, which ends their processes.
 | Copy | Copies the name, or the PID, command, program path or folder path where the row has one |
 | Open Folder | Opens the process's working directory, or the folder, checkout or only checkout the row stands for |
 | Show Program in Files (Finder on macOS) | Shows the one program the row's processes run, while it is still on disk |
-| Terminate | Asks every process in the row, or in all selected rows, to exit (`SIGTERM`) |
-| Force Quit | Ends every one of them at once (`SIGKILL`) |
+| Kill | Sends a signal to every process in the row, or in all selected rows |
 
-Terminate and Force Quit ask first, and name how many processes end and where. They
-act on the processes the row had when its menu opened. A process that exited since
+| Signal | Does |
+| :--- | :--- |
+| Terminate (`SIGTERM`) | Asks the process to exit |
+| Force Quit (`SIGKILL`) | Ends it at once |
+| Interrupt (`SIGINT`) | Interrupts it, as Ctrl-C does |
+| Hang Up (`SIGHUP`) | Tells it that its terminal closed; many services reload their configuration |
+| Quit with Core Dump (`SIGQUIT`) | Ends it, and may leave a core dump |
+| Abort (`SIGABRT`) | Ends it as if it had crashed |
+| Pause (`SIGSTOP`) | Halts it until it is resumed |
+| Resume (`SIGCONT`) | Lets it go on |
+| User Signal 1, User Signal 2 (`SIGUSR1`, `SIGUSR2`) | Does what the program has them for, or ends it |
+
+Each asks first, says what it does, and names how many processes it goes to and where.
+Signals go to the processes the row had when its menu opened. A process that exited since
 is skipped, even if another one has its PID by then: the start time must match. PID 1
-is always refused. A message lists the processes that could not be ended and why;
+is always refused. A message lists the processes that could not be signalled and why;
 SysWatch has only your own permissions.
 
-On another computer folders and programs cannot be opened, and nothing can be ended
-while it is not connected.
+On another computer folders and programs cannot be opened, and nothing can be
+signalled while it is not connected.
 
 ## Other computers
 

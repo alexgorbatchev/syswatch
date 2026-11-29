@@ -1,9 +1,11 @@
+use std::time::Duration;
+
 use syswatch_core::fleet::Table;
 use syswatch_core::remote::{Event, Measure, Status};
 use syswatch_core::signal::Signal;
 
 use super::hosts::{helper, Lab, CONFIG};
-use super::menu::{choose, item, wait};
+use super::menu::{choose, item, kill, wait};
 use super::*;
 
 const LIVE: Status = Status::Live(Measure::Helper);
@@ -78,6 +80,78 @@ fn every_host_has_a_tile_and_shares_the_list(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tile-connect-web").is_some());
     cx.simulate_keystrokes("escape");
     assert_eq!(shown(&view, cx), View::Overview);
+}
+
+/// Each machine tells its readings when it has them, and a list of them all is much
+/// work to put together.
+#[gpui::test]
+fn readings_that_come_together_are_drawn_together(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    let cpu = |view: &Entity<MainWindow>, cx: &mut VisualTestContext| {
+        let cpu = &table(view, cx).rows[0].cpu;
+        cpu[1].as_ref().expect("web's").text.to_string()
+    };
+    let measure = |share: f32, cx: &mut VisualTestContext| {
+        let mut far = machine(1);
+        far.procs[0].cpu_pct = share * 32.;
+        monitor("web", &view, cx).update(cx, |monitor, cx| monitor.push(far, cx));
+        cx.run_until_parked();
+    };
+    assert_eq!(cpu(&view, cx), "20%");
+    measure(30., cx);
+    measure(40., cx);
+    assert_eq!(cpu(&view, cx), "20%", "the list was just drawn");
+    cx.executor().advance_clock(Duration::from_millis(999));
+    cx.run_until_parked();
+    assert_eq!(cpu(&view, cx), "20%");
+    cx.executor().advance_clock(Duration::from_millis(2));
+    cx.run_until_parked();
+    assert_eq!(cpu(&view, cx), "40%", "both at once");
+    // Nothing waits where nothing came before.
+    cx.executor().advance_clock(Duration::from_secs(1));
+    measure(50., cx);
+    assert_eq!(cpu(&view, cx), "50%");
+}
+
+/// Only its standing is of interest, such as a question it asks.
+#[gpui::test]
+fn a_machine_that_is_not_shown_draws_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = open_hosts(cx);
+    view.update(cx, |view, cx| view.show_host("web", cx));
+    cx.run_until_parked();
+    let hidden = monitor("web", &view, cx);
+    let far = || machine(3);
+    hidden.update(cx, |monitor, cx| {
+        monitor.take(Event::Status(LIVE), cx);
+        monitor.push(far(), cx);
+    });
+    view.update(cx, |view, cx| view.show_this_computer(cx));
+    cx.run_until_parked();
+    let told = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = told.clone();
+    cx.update(|_, cx| {
+        cx.observe(&view, move |_, _| count.set(count.get() + 1))
+            .detach()
+    });
+    let rows = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let machine = view.machines.iter().find(|machine| machine.is("web"));
+            let processes = machine.expect("web").processes.read(cx);
+            processes.table().rows.len()
+        })
+    };
+    assert_eq!(rows(cx), 3);
+    hidden.update(cx, |monitor, cx| monitor.push(machine(5), cx));
+    cx.run_until_parked();
+    assert_eq!((told.get(), rows(cx)), (0, 3));
+    let lost = Status::Ended("lost".into());
+    hidden.update(cx, |monitor, cx| monitor.take(Event::Status(lost), cx));
+    cx.run_until_parked();
+    assert_eq!(told.get(), 1);
+    // It has caught up once it is shown.
+    view.update(cx, |view, cx| view.show_host("web", cx));
+    cx.run_until_parked();
+    assert_eq!(rows(cx), 5);
 }
 
 #[gpui::test]
@@ -295,7 +369,7 @@ fn processes_of_several_hosts_are_ended_together(cx: &mut TestAppContext) {
     let (view, cx) = open_all(cx);
     cx.simulate_keystrokes("home shift-f10");
     cx.run_until_parked();
-    choose("Force Quit 4 Processes…", cx);
+    kill("4 Processes", "Force Quit (SIGKILL)…", cx);
     view.read_with(cx, |view, cx| {
         let Some(Dialog::End(ending)) = &view.dialog else {
             panic!("no question");

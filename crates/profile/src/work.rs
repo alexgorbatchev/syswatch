@@ -1,0 +1,334 @@
+//! What the app does again and again.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::Context as _;
+use gpui::{px, size, AppContext as _, Entity, HeadlessAppContext, WindowHandle};
+use syswatch_core::collect::{Collector, Probes};
+use syswatch_core::remote::{Event, Host, Measure, Ssh, Status};
+use syswatch_gui::command::{Command, View};
+use syswatch_gui::hosts::Hosts;
+use syswatch_gui::monitor::Monitor;
+use syswatch_gui::preferences::Preferences;
+use syswatch_gui::window::MainWindow;
+
+use crate::machine;
+use crate::meter::{cost, Cost, Reference};
+use crate::report::{Budget, Row};
+
+/// How much of it there is.
+#[derive(Debug, Clone, Copy)]
+pub struct Size {
+    /// On each machine shown.
+    pub processes: u32,
+    /// Seconds each machine was measured before.
+    pub past: u64,
+    /// Other machines.
+    pub hosts: usize,
+    /// Threads that only wait, as a machine has many of.
+    pub threads: usize,
+    /// How often it is done; the least disturbed time counts.
+    pub runs: usize,
+}
+
+impl Size {
+    /// What budgets are for.
+    pub const FULL: Self = Self {
+        processes: 800,
+        past: 900,
+        hosts: 4,
+        threads: 1000,
+        runs: 12,
+    };
+}
+
+const SECOND: Duration = Duration::from_secs(1);
+/// Seconds drawn in one run. What happens more rarely is among them.
+const SECONDS: u64 = 5;
+/// Samples from one look at the processes to the next.
+const CYCLE: u32 = 3;
+
+/// All of it.
+pub fn all(size: Size) -> anyhow::Result<Vec<Row>> {
+    let mut rows = vec![sampling(size)?];
+    rows.extend(drawing(size)?);
+    Ok(rows)
+}
+
+/// Looking at this computer, which the app does beside everything else.
+fn sampling(size: Size) -> anyhow::Result<Row> {
+    // They end when nobody is left to wait for.
+    let waited_for = Arc::new(std::sync::Barrier::new(size.threads + 1));
+    let waiting: Vec<_> = (0..size.threads)
+        .map(|_| {
+            let waited_for = waited_for.clone();
+            std::thread::Builder::new()
+                .stack_size(64 << 10)
+                .spawn(move || {
+                    waited_for.wait();
+                })
+        })
+        .collect::<Result<_, _>>()
+        .context("start waiting threads")?;
+    let mut collector = Collector::new(1000, Probes::APP);
+    let mut now = Instant::now();
+    let processes = processes();
+    let cycle = least(size.runs, || {
+        cost(|| {
+            for _ in 0..CYCLE {
+                now += SECOND;
+                collector.sample_at(now);
+            }
+        })
+    });
+    waited_for.wait();
+    for thread in waiting {
+        let _ = thread.join();
+    }
+    Ok(Row {
+        name: format!("Sampling this computer ({processes} processes)"),
+        every: SECOND * CYCLE,
+        like: Reference::System,
+        cost: cycle,
+        budget: Budget {
+            time: SAMPLING + SAMPLING_PROCESS * processes,
+            allocations: None,
+        },
+    })
+}
+
+/// What sampling may take, and for each process.
+const SAMPLING: Duration = Duration::from_millis(20);
+const SAMPLING_PROCESS: Duration = Duration::from_micros(75);
+
+/// Processes there are to look at, the kernel's own among them.
+fn processes() -> u32 {
+    let listed = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    let listed = listed.filter(|entry| {
+        let name = entry.file_name();
+        name.to_string_lossy()
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+    });
+    match listed.count() {
+        0 => Collector::new(1000, Probes::PROCESSES).sample().procs.len() as u32,
+        listed => listed as u32,
+    }
+}
+
+fn least(runs: usize, mut run: impl FnMut() -> Cost) -> Cost {
+    let mut least = run();
+    for _ in 1..runs {
+        let one = run();
+        least.time = least.time.min(one.time);
+        least.allocations = least.allocations.min(one.allocations);
+    }
+    least
+}
+
+/// Taking samples in and drawing them.
+fn drawing(size: Size) -> anyhow::Result<Vec<Row>> {
+    let mut app = App::open(size)?;
+    let mut rows = Vec::new();
+    for (name, view, budget) in [
+        (
+            "Overview",
+            View::Overview,
+            Budget {
+                time: Duration::from_millis(35),
+                allocations: Some(115_000),
+            },
+        ),
+        (
+            "All Hosts",
+            View::AllHosts,
+            Budget {
+                time: Duration::from_millis(50),
+                allocations: Some(152_000),
+            },
+        ),
+    ] {
+        app.show(view)?;
+        // What is drawn for the first time is not drawn again.
+        app.seconds(SECONDS);
+        let cost = least(size.runs, || app.seconds(SECONDS));
+        rows.push(Row {
+            name: format!("{name} ({} processes a machine)", size.processes),
+            every: SECOND,
+            like: Reference::Memory,
+            cost: Cost {
+                time: cost.time / SECONDS as u32,
+                allocations: cost.allocations / SECONDS,
+            },
+            budget,
+        });
+    }
+    Ok(rows)
+}
+
+/// The app with its window, drawn to nowhere but with real text.
+struct App {
+    /// Every machine, by name. They go before the app they are of.
+    machines: Vec<(String, Entity<Monitor>)>,
+    cx: HeadlessAppContext,
+    window: WindowHandle<MainWindow>,
+    processes: u32,
+    second: u64,
+}
+
+impl App {
+    fn open(size_: Size) -> anyhow::Result<Self> {
+        let platform = gpui_platform::current_platform(true);
+        let mut cx = HeadlessAppContext::with_asset_source(
+            platform.text_system(),
+            Arc::new(ely_core::Assets),
+        );
+        cx.update(syswatch_gui::init)?;
+        let own = cx.update(|cx| cx.new(|_| Monitor::default()));
+        // Reaches nothing and saves nowhere.
+        let ssh = Ssh {
+            program: "/nonexistent/ssh".into(),
+            askpass: None,
+            helpers: Default::default(),
+            tick_ms: 1000,
+        };
+        let hosts = cx.update(|cx| cx.new(|_| Hosts::new(None, ssh, None)));
+        let names: Vec<_> = (0..size_.hosts).map(|at| format!("host{at}")).collect();
+        let saved = names.iter().map(Host::alias).collect();
+        cx.update(|cx| hosts.update(cx, |hosts, cx| hosts.add(saved, cx)))
+            .map_err(anyhow::Error::msg)?;
+        let preferences = cx.update(|cx| cx.new(|_| Preferences::new(None)));
+        let (monitor, saved) = (own.clone(), hosts);
+        let window = cx.open_window(size(px(1400.), px(940.)), |window, cx| {
+            cx.new(|cx| MainWindow::new(monitor, saved, preferences, window, cx))
+        })?;
+        cx.run_until_parked();
+        let mut machines = vec![("box".to_owned(), own)];
+        for name in names {
+            let monitor = cx.update(|cx| {
+                window.update(cx, |view, _, cx| {
+                    view.show_host(&name, cx);
+                    view.monitor().clone()
+                })
+            })?;
+            // Its own connection has failed by then.
+            cx.run_until_parked();
+            let live = Status::Live(Measure::Shell { installable: false });
+            cx.update(|cx| {
+                monitor.update(cx, |monitor, cx| monitor.take(Event::Status(live), cx));
+            });
+            machines.push((name, monitor));
+        }
+        cx.update(|cx| window.update(cx, |view, _, cx| view.show_this_computer(cx)))?;
+        let mut app = Self {
+            cx,
+            window,
+            machines,
+            processes: size_.processes,
+            second: 0,
+        };
+        app.past(size_.past);
+        Ok(app)
+    }
+
+    fn show(&mut self, view: View) -> anyhow::Result<()> {
+        let window = self.window;
+        self.cx.update(|cx| {
+            window.update(cx, |main, window, cx| {
+                main.run(Command::Show(view), window, cx);
+            })
+        })?;
+        self.cx.run_until_parked();
+        Ok(())
+    }
+
+    /// Let this many seconds have passed before anything was drawn.
+    fn past(&mut self, seconds: u64) {
+        for (name, monitor) in &self.machines {
+            self.cx.update(|cx| {
+                monitor.update(cx, |monitor, cx| {
+                    for second in 1..=seconds {
+                        monitor.push(machine::at(second, self.processes, name), cx);
+                    }
+                })
+            });
+        }
+        self.second = seconds;
+    }
+
+    /// Let this many seconds pass, each with a sample of every machine, and tell
+    /// what taking them in and drawing them took.
+    fn seconds(&mut self, seconds: u64) -> Cost {
+        let mut samples = Vec::new();
+        for _ in 0..seconds {
+            self.second += 1;
+            for (name, monitor) in &self.machines {
+                let sample = machine::at(self.second, self.processes, name);
+                samples.push((monitor.clone(), sample));
+            }
+        }
+        // They measure themselves one after the other.
+        let apart = SECOND / self.machines.len() as u32;
+        cost(|| {
+            for (monitor, sample) in samples {
+                self.cx.update(|cx| {
+                    monitor.update(cx, |monitor, cx| monitor.push(sample, cx));
+                });
+                self.cx.run_until_parked();
+                self.cx.advance_clock(apart);
+                self.cx.run_until_parked();
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SMALL: Size = Size {
+        processes: 60,
+        past: 3,
+        hosts: 2,
+        threads: 4,
+        runs: 2,
+    };
+
+    #[test]
+    fn all_of_it_is_measured() {
+        let rows = all(SMALL).unwrap();
+        let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert!(
+            names[0].starts_with("Sampling this computer ("),
+            "{names:?}"
+        );
+        assert_eq!(
+            names[1..],
+            [
+                "Overview (60 processes a machine)",
+                "All Hosts (60 processes a machine)"
+            ]
+        );
+        for row in &rows {
+            assert!(row.cost.time > Duration::ZERO && row.cost.allocations > 0);
+        }
+    }
+
+    #[test]
+    fn each_second_is_drawn() {
+        let mut app = App::open(SMALL).unwrap();
+        for view in [View::Overview, View::AllHosts] {
+            app.show(view).unwrap();
+            app.seconds(2);
+            let drawn = app.seconds(1).allocations;
+            let hidden = app.cx.update(|cx| cx.new(|_| Monitor::default()));
+            let shown = std::mem::replace(&mut app.machines, vec![("box".into(), hidden)]);
+            // What was told before may still wait to be drawn.
+            app.seconds(2);
+            let taken = app.seconds(1).allocations;
+            app.machines = shown;
+            assert!(drawn > taken * 4, "{view:?}: {drawn} and {taken}");
+        }
+    }
+}

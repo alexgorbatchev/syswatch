@@ -29,7 +29,7 @@ pub enum Asked {
 pub(super) struct Allowed {
     /// Its files are this machine's.
     pub files: bool,
-    /// Its processes run, on a machine that can be told to end them.
+    /// Its processes run, on a machine that can be told to signal them.
     pub end: bool,
 }
 
@@ -51,7 +51,7 @@ pub(super) fn menu(subject: &Subject, allowed: Allowed, view: &Entity<Processes>
     };
     let targets = subject.targets.iter();
     if subject.rows > 1 {
-        return ending::items(menu, targets, allowed.end, ask);
+        return menu.item(ending::item(targets, allowed.end, ask));
     }
     if let Some(open) = subject.open {
         let item = |label: &'static str, expanded: bool, all: bool| {
@@ -92,7 +92,8 @@ pub(super) fn menu(subject: &Subject, allowed: Allowed, view: &Entity<Processes>
             ));
         }
     }
-    ending::items(menu.separator(), targets, allowed.end, ask)
+    menu.separator()
+        .item(ending::item(targets, allowed.end, ask))
 }
 
 fn copies(subject: &Subject) -> Menu {

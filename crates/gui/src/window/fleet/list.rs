@@ -227,7 +227,11 @@ impl Fleet {
             this.update(cx, |_, cx| cx.emit(Asked::End { signal, subject }));
         };
         let targets = subject.on.iter().flat_map(|on| &on.targets);
-        ending::items(menu.separator(), targets, true, ask)
+        // Several rows of several machines have nothing else in common.
+        if subject.rows == 1 || subject.on.len() == 1 {
+            menu = menu.separator();
+        }
+        menu.item(ending::item(targets, true, ask))
     }
 
     pub(super) fn list(&mut self, width: Pixels, window: &Window, cx: &mut Context<Self>) -> Panel {

@@ -30,6 +30,12 @@ pub(super) fn choose(label: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Choose a signal for `whom` in a row's menu.
+pub(super) fn kill(whom: &str, signal: &str, cx: &mut VisualTestContext) {
+    choose(&format!("Kill {whom}"), cx);
+    choose(signal, cx);
+}
+
 /// Press and let go of keys. Menus and buttons wait for the release.
 pub(super) fn type_keys(keys: &'static str, cx: &mut VisualTestContext) {
     for key in keys.split(' ') {
@@ -241,7 +247,7 @@ fn ending_a_process_asks_first(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(snap));
 
     press(0, &view, cx);
-    choose("Terminate zed…", cx);
+    kill("zed", "Terminate (SIGTERM)…", cx);
     assert!(view.read_with(cx, |view, _| view.covered));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -250,13 +256,70 @@ fn ending_a_process_asks_first(cx: &mut TestAppContext) {
     assert!(sleeper.0.try_wait().unwrap().is_none(), "Escape ended it");
 
     press(0, &view, cx);
-    choose("Terminate zed…", cx);
+    kill("zed", "Terminate (SIGTERM)…", cx);
     // Cancel, then the confirming button.
     type_keys("tab tab enter", cx);
     assert!(!view.read_with(cx, |view, _| view.covered));
     wait("end", cx, |_| sleeper.0.try_wait().unwrap().is_some());
     wait("message", cx, |cx| !toasts(&view, cx).is_empty());
     assert_eq!(toasts(&view, cx), ["Asked 1 process to exit"]);
+}
+
+#[gpui::test]
+fn a_process_is_paused_and_resumed(cx: &mut TestAppContext) {
+    let mut sleep = std::process::Command::new("sleep");
+    let sleeper = Sleeper(sleep.arg("60").spawn().unwrap());
+    let mut snap = machine(1);
+    snap.procs.truncate(1);
+    snap.procs[0].pid = sleeper.0.id();
+    snap.procs[0].start_time = Some(SystemTime::now());
+    let (view, _, cx) = open(cx, Some(snap));
+    let halted = || {
+        let mut ps = std::process::Command::new("ps");
+        let ps = ps.args(["-o", "state=", "-p", &sleeper.0.id().to_string()]);
+        ps.output().unwrap().stdout.starts_with(b"T")
+    };
+    for (signal, halts, said) in [
+        ("Pause (SIGSTOP)…", true, "Paused 1 process"),
+        ("Resume (SIGCONT)…", false, "Resumed 1 process"),
+    ] {
+        press(0, &view, cx);
+        kill("zed", signal, cx);
+        type_keys("tab tab enter", cx);
+        wait("change", cx, |_| halted() == halts);
+        wait("message", cx, |cx| {
+            toasts(&view, cx).last().is_some_and(|last| last == said)
+        });
+    }
+}
+
+#[gpui::test]
+fn every_signal_is_offered(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(2)));
+    let heard = asked(&view, cx);
+    for (label, signal) in [
+        ("Terminate (SIGTERM)…", Signal::Terminate),
+        ("Force Quit (SIGKILL)…", Signal::Kill),
+        ("Interrupt (SIGINT)…", Signal::Interrupt),
+        ("Hang Up (SIGHUP)…", Signal::HangUp),
+        ("Quit with Core Dump (SIGQUIT)…", Signal::Quit),
+        ("Abort (SIGABRT)…", Signal::Abort),
+        ("Pause (SIGSTOP)…", Signal::Pause),
+        ("Resume (SIGCONT)…", Signal::Resume),
+        ("User Signal 1 (SIGUSR1)…", Signal::User1),
+        ("User Signal 2 (SIGUSR2)…", Signal::User2),
+    ] {
+        press(1, &view, cx);
+        kill("2 Processes", label, cx);
+        let heard = heard.take();
+        let [Asked::End { signal: asked, .. }] = heard.as_slice() else {
+            panic!("{label}: {heard:?}");
+        };
+        assert_eq!(*asked, signal);
+        assert!(view.read_with(cx, |view, _| view.covered), "{label} asks");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
 }
 
 pub(super) fn toasts(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -271,8 +334,8 @@ fn a_group_is_ended_whole(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(2)));
     let heard = asked(&view, cx);
     press(1, &view, cx);
-    assert!(item("Terminate 2 Processes…", cx).is_some());
-    choose("Force Quit 2 Processes…", cx);
+    assert!(item("Kill 2 Processes", cx).is_some());
+    kill("2 Processes", "Force Quit (SIGKILL)…", cx);
     let heard = heard.take();
     let [Asked::End { signal, subject }] = heard.as_slice() else {
         panic!("{heard:?}");
@@ -297,8 +360,13 @@ fn what_became_of_them_is_said(cx: &mut TestAppContext) {
     };
     for (signal, asked, refused, said) in [
         (Signal::Kill, 2, 0, "Ended 2 processes"),
-        (Signal::Kill, 1, 1, "The process was not ended"),
-        (Signal::Terminate, 5, 4, "4 processes of 5 were not ended"),
+        (Signal::Kill, 1, 1, "The process was not signalled"),
+        (
+            Signal::Terminate,
+            5,
+            4,
+            "4 processes of 5 were not signalled",
+        ),
     ] {
         let signalled = Signalled {
             signal,

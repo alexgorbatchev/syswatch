@@ -1,4 +1,4 @@
-//! Ending processes.
+//! Ending processes, and sending them other signals.
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
@@ -17,6 +17,48 @@ pub enum Signal {
     Terminate,
     /// End it without asking.
     Kill,
+    /// Ask it to stop what it is doing, as Ctrl-C does.
+    Interrupt,
+    /// Tell it that its terminal closed.
+    HangUp,
+    /// End it and have it leave a core dump.
+    Quit,
+    /// End it as if it had failed.
+    Abort,
+    /// Halt it until it is resumed.
+    Pause,
+    /// Let it go on after a halt.
+    Resume,
+    /// What it means is up to the program.
+    User1,
+    /// What it means is up to the program.
+    User2,
+}
+
+impl Signal {
+    /// The name `kill -s` knows it by.
+    pub fn name(self) -> &'static str {
+        self.known_as().0
+    }
+
+    fn number(self) -> libc::c_int {
+        self.known_as().1
+    }
+
+    fn known_as(self) -> (&'static str, libc::c_int) {
+        match self {
+            Signal::Terminate => ("TERM", libc::SIGTERM),
+            Signal::Kill => ("KILL", libc::SIGKILL),
+            Signal::Interrupt => ("INT", libc::SIGINT),
+            Signal::HangUp => ("HUP", libc::SIGHUP),
+            Signal::Quit => ("QUIT", libc::SIGQUIT),
+            Signal::Abort => ("ABRT", libc::SIGABRT),
+            Signal::Pause => ("STOP", libc::SIGSTOP),
+            Signal::Resume => ("CONT", libc::SIGCONT),
+            Signal::User1 => ("USR1", libc::SIGUSR1),
+            Signal::User2 => ("USR2", libc::SIGUSR2),
+        }
+    }
 }
 
 /// A process as it was shown. The start time tells it from a later process that
@@ -65,7 +107,7 @@ fn starts(targets: &[Target]) -> HashMap<u32, SystemTime> {
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&pids),
         true,
-        ProcessRefreshKind::new(),
+        ProcessRefreshKind::nothing().without_tasks(),
     );
     pids.iter()
         .filter_map(|pid| {
@@ -88,14 +130,10 @@ fn same(shown: Option<SystemTime>, now: SystemTime) -> bool {
 }
 
 fn deliver(signal: Signal, pid: u32) -> std::io::Result<()> {
-    let number = match signal {
-        Signal::Terminate => libc::SIGTERM,
-        Signal::Kill => libc::SIGKILL,
-    };
     let pid = libc::pid_t::try_from(pid).map_err(std::io::Error::other)?;
     // SAFETY: kill takes no pointers. A positive PID names one process, never a
     // process group, and `send` refuses PIDs below 2.
-    if unsafe { libc::kill(pid, number) } == 0 {
+    if unsafe { libc::kill(pid, signal.number()) } == 0 {
         return Ok(());
     }
     let error = std::io::Error::last_os_error();
@@ -154,6 +192,12 @@ mod tests {
         for (signal, number) in [
             (Signal::Terminate, libc::SIGTERM),
             (Signal::Kill, libc::SIGKILL),
+            (Signal::Interrupt, libc::SIGINT),
+            (Signal::HangUp, libc::SIGHUP),
+            (Signal::Quit, libc::SIGQUIT),
+            (Signal::Abort, libc::SIGABRT),
+            (Signal::User1, libc::SIGUSR1),
+            (Signal::User2, libc::SIGUSR2),
         ] {
             let mut sleepers = [Sleeper::new(), Sleeper::new()];
             let targets: Vec<_> = sleepers.iter().map(Sleeper::target).collect();
@@ -162,6 +206,45 @@ mod tests {
                 assert_eq!(sleeper.0.wait().unwrap().signal(), Some(number));
             }
         }
+    }
+
+    #[test]
+    fn names_are_those_kill_knows() {
+        for signal in [
+            Signal::Terminate,
+            Signal::Kill,
+            Signal::Interrupt,
+            Signal::HangUp,
+            Signal::Quit,
+            Signal::Abort,
+            Signal::Pause,
+            Signal::Resume,
+            Signal::User1,
+            Signal::User2,
+        ] {
+            let mut sh = Command::new("sh");
+            let sh = sh.arg("-c").arg(format!("kill -l {}", signal.number()));
+            let known = String::from_utf8(sh.output().unwrap().stdout).unwrap();
+            assert_eq!(known.trim(), signal.name());
+        }
+    }
+
+    #[test]
+    fn a_process_halts_until_it_is_resumed() {
+        let sleeper = Sleeper::new();
+        let target = [sleeper.target()];
+        let pid = libc::pid_t::try_from(sleeper.0.id()).unwrap();
+        let changed = |to: libc::c_int| {
+            let mut status = 0;
+            // SAFETY: `status` outlives the call, and the child is this test's.
+            let waited = unsafe { libc::waitpid(pid, &mut status, to) };
+            assert_eq!(waited, pid);
+            status
+        };
+        assert_eq!(send(Signal::Pause, &target), []);
+        assert!(libc::WIFSTOPPED(changed(libc::WUNTRACED)));
+        assert_eq!(send(Signal::Resume, &target), []);
+        assert!(libc::WIFCONTINUED(changed(libc::WCONTINUED)));
     }
 
     #[test]

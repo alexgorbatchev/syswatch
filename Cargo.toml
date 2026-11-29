@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli", "crates/gui"]
+members = ["crates/core", "crates/cli", "crates/gui", "crates/profile"]
 # `cargo run` and plain builds stay free of the GUI toolchain.
 default-members = ["crates/core", "crates/cli"]
 
@@ -30,3 +30,11 @@ opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# What profiling runs: optimized like a release, and quicker to build.
+[profile.profiling]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false
+debug = "line-tables-only"

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use syswatch_core::remote::askpass;
 use syswatch_core::remote::{Event, Helpers, Measure, Platform, Reply, Status};
 
-use super::menu::{choose, item, toasts, type_keys, wait};
+use super::menu::{choose, item, kill, toasts, type_keys, wait};
 use super::*;
 use ely_core::theme::TextSize;
 
@@ -290,7 +290,7 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(item("Copy", cx).is_some());
     assert!(item("Open Folder", cx).is_none());
-    choose("Force Quit 2 Processes…", cx);
+    kill("2 Processes", "Force Quit (SIGKILL)…", cx);
     type_keys("tab tab enter", cx);
     cx.simulate_keystrokes("p");
     wait("requests", cx, |_| {
@@ -314,8 +314,9 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     assert_eq!(row_count(&view, cx), 2, "what was measured is still shown");
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    choose("Force Quit 2 Processes…", cx);
-    assert!(!covered(&view, cx), "it cannot be told anything");
+    choose("Kill 2 Processes", cx);
+    let signal = item("Force Quit (SIGKILL)…", cx);
+    assert!(signal.is_none(), "it cannot be told anything");
     cx.simulate_keystrokes("escape");
     machines(cx);
     choose("Connect", cx);
@@ -384,7 +385,10 @@ fn failures_are_shown_and_tried_again(cx: &mut TestAppContext) {
     lab.write("bin/syswatch", &helper());
     fs::remove_file(lab.path("login")).unwrap();
     press("host-connect", cx);
+    cx.simulate_keystrokes("1");
     wait("sample", cx, |cx| row_count(&view, cx) == 2);
+    cx.simulate_keystrokes("2");
+    cx.run_until_parked();
     // A connection that is lost keeps what it showed.
     let monitor = view.read_with(cx, |view, _| view.monitor().clone());
     monitor.update(cx, |monitor, cx| {

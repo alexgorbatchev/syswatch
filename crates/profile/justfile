@@ -1,0 +1,33 @@
+set positional-arguments
+
+# Where setup links libraries whose -dev packages are not installed.
+export LIBRARY_PATH := source_directory() / "../../.cache/linkdeps"
+
+# Make the linked system libraries available
+setup:
+    bash ../../scripts/link-linux-libs.sh
+
+# Measure what the app costs while idle, and fail over a budget
+run: setup
+    cargo run --profile profiling --locked -p syswatch-profile
+
+# Run the tests; a name filters them
+test *filter: setup
+    cargo test --locked -p syswatch-profile --lib "$@"
+
+# Run only the tests that differ from a base revision
+test-affected base="":
+    bash ../../scripts/test-affected.sh {{ base }}
+
+lint: setup
+    cargo clippy --locked -p syswatch-profile --all-targets -- -D warnings
+
+fmt-check:
+    cargo fmt -p syswatch-profile -- --check
+
+# Validate without modifying files
+check: fmt-check lint test run
+
+# main.rs only prints what the tested library measures
+coverage: setup
+    cargo llvm-cov --locked -p syswatch-profile --lib --ignore-filename-regex 'crates/(core|cli|gui)/|/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90

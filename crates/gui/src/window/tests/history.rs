@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 use syswatch_core::config::{HistorySettings, Settings, SettingsFile};
 use syswatch_core::history::Lens;
 
-use super::menu::{choose, item, type_keys};
+use super::menu::{choose, item, kill, type_keys};
 use super::*;
 use crate::preferences::Range;
 use crate::window::cursor::Cursor;
@@ -109,9 +109,10 @@ fn pressing_a_chart_shows_the_machine_as_it_was(cx: &mut TestAppContext) {
     assert_eq!(looked_at(&monitor, cx), None);
     assert_eq!(shown(&view, cx), View::Memory, "one thing at a time");
     cx.run_until_parked();
-    assert_eq!(row_count(&view, cx), 6);
     cx.simulate_keystrokes("escape");
     assert_eq!(shown(&view, cx), View::Overview);
+    cx.run_until_parked();
+    assert_eq!(row_count(&view, cx), 6);
 }
 
 #[gpui::test]
@@ -151,14 +152,14 @@ fn processes_of_the_past_cannot_be_ended(cx: &mut TestAppContext) {
     let (view, monitor, cx) = open_past(cx);
     cx.simulate_keystrokes("[ home shift-f10");
     cx.run_until_parked();
-    choose("Terminate 2 Processes…", cx);
-    assert!(view.read_with(cx, |view, _| view.dialog.is_none()));
+    choose("Kill 2 Processes", cx);
+    assert!(item("Terminate (SIGTERM)…", cx).is_none());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     monitor.update(cx, |monitor, cx| monitor.look_at_now(cx));
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    choose("Terminate 2 Processes…", cx);
+    kill("2 Processes", "Terminate (SIGTERM)…", cx);
     assert!(view.read_with(cx, |view, _| view.dialog.is_some()));
 }
 

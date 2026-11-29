@@ -57,6 +57,16 @@ pub struct Look {
     most: usize,
 }
 
+/// What changes about a machine more rarely than its readings.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Standing {
+    status: Option<Status>,
+    paused: bool,
+    measured: bool,
+    /// The number of what `ssh` asks now.
+    pub question: Option<u64>,
+}
+
 #[derive(Default)]
 enum Source {
     #[default]
@@ -281,6 +291,15 @@ impl Monitor {
             }),
         }
         cx.notify();
+    }
+
+    pub fn standing(&self) -> Standing {
+        Standing {
+            status: self.status.clone(),
+            paused: self.paused,
+            measured: self.latest.is_some(),
+            question: self.question().map(|(number, _)| number),
+        }
     }
 
     /// Where the connection stands; `None` for this machine.

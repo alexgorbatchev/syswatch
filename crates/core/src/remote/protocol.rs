@@ -7,7 +7,7 @@ use crate::signal::{Refusal, Signal, Target};
 
 /// Raised by any change that makes an older helper unreadable, so the app
 /// replaces it instead of misreading it.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// Asked of a helper.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -71,6 +71,19 @@ mod tests {
             "{\"signal\":{\"signal\":\"kill\",\"targets\":[{\"pid\":7,\"start\":\
              {\"secs_since_epoch\":5,\"nanos_since_epoch\":0},\"name\":\"zed\"}]}}\n"
         );
+        for (signal, written) in [
+            (Signal::Terminate, "terminate"),
+            (Signal::Interrupt, "interrupt"),
+            (Signal::HangUp, "hang_up"),
+            (Signal::Quit, "quit"),
+            (Signal::Abort, "abort"),
+            (Signal::Pause, "pause"),
+            (Signal::Resume, "resume"),
+            (Signal::User1, "user1"),
+            (Signal::User2, "user2"),
+        ] {
+            assert_eq!(serde_json::to_value(signal).unwrap(), written);
+        }
         assert_eq!(
             written(&|| line(&Reply::Hello {
                 version: "1".into()

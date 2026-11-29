@@ -21,7 +21,8 @@ over SSH, with their own commands or with a copy of the CLI.
 - Run the CLI: `just cli procs tree`; in agent mode: `just cli-ai procs tree`.
 - Test one crate: `just core test [name]`, `just terminal test [name]` (the CLI),
   `just gui test [name]`. Affected crates: `just test-affected [base]`.
-- Full validation: `just check`. Coverage gate: `just coverage`.
+- Full validation: `just check`, which includes the profiling gate, `just profile`.
+  Coverage gate: `just coverage`.
 - Render the app's states to PNG without a display:
   `just gui screenshots [directory] [samples]`.
 - Build into `bin/`: `just build`. Package the app into `dist/`:
@@ -33,10 +34,11 @@ over SSH, with their own commands or with a copy of the CLI.
 
 - `crates/core`: sampling, grouping and presentation models, `remote/` for other
   machines, `recording.rs` for the past, `config.rs` for configuration files and
-  `signal.rs` for ending processes. No UI dependency.
+  `signal.rs` for signalling processes. No UI dependency.
 - `crates/gui`: the app. `components/` holds reusable drawing pieces, `window/`
   the views, `theme.rs` every colour, `layout.rs` shared sizes, `command.rs` every
   key and menu.
+- `crates/profile`: what the app costs while idle, and the budgets it is held to.
 - `crates/cli`: the `syswatch` command, on `cli-command-kit`.
 - `skills/syswatch/SKILL.md`: the CLI's agent skill.
 
@@ -91,8 +93,9 @@ over SSH, with their own commands or with a copy of the CLI.
 - Keep details of the selected rows always open beside the list, or under it in
   narrow windows, with the first row selected at first. Never cut a host's name in
   a column header.
-- End processes from a row's menu, for one row or several, on every host a row is
-  on, always after a confirmation that names how many and where.
+- Signal processes from the Kill submenu of a row's menu, for one row or several, on
+  every host a row is on, always after a confirmation that names how many and where
+  and says what the signal does.
 - Keep process count and PID in separate columns, with count before PID. Leave
   a count of one blank, reserve space for full PIDs, and show PIDs only on leaves.
 - Use the same repository icon, Nerd Font `e725`, for every repository.
@@ -121,6 +124,10 @@ over SSH, with their own commands or with a copy of the CLI.
   the `ColumnTree` that draws the process hierarchy, not in this repository.
 - Set text in the bundled Maple Mono Normal NF, as t3code-rust does, and take
   colours from Ely's palettes.
+- Keep what the app does while nobody touches it within the budgets in
+  `crates/profile/src/work.rs`, and add work it repeats on its own there. When a
+  budget is passed, find what it is spent on before anything else; raise one only
+  for something people see, and say so. Read a Linux process without its threads.
 - Pin `gpui-pre` and `gpui-pre-platform` to the exact version Ely requires.
 - Never require anything on a host. `remote/shell/` measures it with commands any
   POSIX system has, and its tests compare the result with the local collector's;

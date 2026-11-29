@@ -10,8 +10,8 @@ use crate::signal::Target;
 /// A helper that greets, then does `then`.
 fn helper(then: &str) -> String {
     format!(
-        "#!/bin/sh\ncase \"$*\" in\n\"serve --protocol 1 --check\") exit 0 ;;\n\
-         \"serve --protocol 1 --interval 500\") ;;\n*) exit 2 ;;\nesac\n\
+        "#!/bin/sh\ncase \"$*\" in\n\"serve --protocol 2 --check\") exit 0 ;;\n\
+         \"serve --protocol 2 --interval 500\") ;;\n*) exit 2 ;;\nesac\n\
          echo '{{\"hello\":{{\"version\":\"1\"}}}}'\n{then}\n"
     )
 }

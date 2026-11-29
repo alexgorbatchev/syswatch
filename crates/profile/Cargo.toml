@@ -1,0 +1,20 @@
+[package]
+name = "syswatch-profile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Holds what SysWatch costs while nobody touches it to a budget"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+syswatch-core = { workspace = true }
+syswatch-gui = { path = "../gui" }
+anyhow = { workspace = true }
+libc = "0.2"
+ely-core = { version = "=0.2.0", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.10", features = ["test-support"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["test-support"] }

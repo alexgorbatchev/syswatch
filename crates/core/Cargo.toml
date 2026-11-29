@@ -17,7 +17,7 @@ serde_json = { workspace = true }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 # default-features off drops `multithread`: sysinfo otherwise spins up a
 # rayon pool of one thread per core to refresh the process list.
-sysinfo = { version = "0.32", default-features = false, features = ["system", "disk", "network", "user"] }
+sysinfo = { version = "0.39", default-features = false, features = ["system", "disk", "network", "user"] }
 netwatch-sdk = "0.1"
 dirs = "5"
 # Latest-snapshot handoff the GUI can await; already in the tree through GPUI.

@@ -220,11 +220,7 @@ impl Measured {
             // One that was not there when last asked is gone, or another.
             (process.start_time == target.start).then(|| self.began.get(&target.pid))?
         };
-        let name = match signal {
-            Signal::Terminate => "TERM",
-            Signal::Kill => "KILL",
-        };
-        let mut request = format!("signal {name}");
+        let mut request = format!("signal {}", signal.name());
         let mut refusals = Vec::new();
         for target in targets {
             if target.pid <= 1 {

@@ -4,7 +4,7 @@ use gpui::MouseButton;
 use syswatch_core::format;
 use syswatch_core::remote::{Event, Measure, Status};
 
-use super::menu::{choose, item, toasts, type_keys, wait};
+use super::menu::{item, kill, toasts, type_keys, wait};
 use super::*;
 
 /// What a window's command key is.
@@ -87,7 +87,7 @@ fn several_rows_are_ended_together(cx: &mut TestAppContext) {
     press_secondary(2, &view, cx);
     assert_eq!(chosen(&view, cx), [1, 2], "the menu is of them all");
     assert!(item("Expand", cx).is_none() && item("Copy", cx).is_none());
-    choose("Terminate 4 Processes…", cx);
+    kill("4 Processes", "Terminate (SIGTERM)…", cx);
     view.read_with(cx, |view, _| {
         let Some(Dialog::End(ending)) = &view.dialog else {
             panic!("no question");
@@ -102,7 +102,7 @@ fn several_rows_are_ended_together(cx: &mut TestAppContext) {
     // Another row's menu is its own.
     press_secondary(0, &view, cx);
     assert_eq!(chosen(&view, cx), [0]);
-    assert!(item("Terminate 2 Processes…", cx).is_some());
+    assert!(item("Kill 2 Processes", cx).is_some());
 }
 
 #[gpui::test]
@@ -122,7 +122,7 @@ fn every_chosen_process_is_signalled(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(snap));
     cx.simulate_keystrokes("home shift-end shift-f10");
     cx.run_until_parked();
-    choose("Force Quit 2 Processes…", cx);
+    kill("2 Processes", "Force Quit (SIGKILL)…", cx);
     type_keys("tab tab enter", cx);
     wait("ends", cx, |_| {
         sleepers

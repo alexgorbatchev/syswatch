@@ -6,14 +6,16 @@ cd "$(dirname "$0")/.."
 base=${1:-$(git merge-base HEAD origin/main)}
 files=$({ git diff --name-only "$base" --; git ls-files --others --exclude-standard; } | sort -u)
 
-core=0 terminal=0 gui=0
-all() { core=1 terminal=1 gui=1; }
+core=0 terminal=0 gui=0 profiling=0
+all() { core=1 terminal=1 gui=1 profiling=1; }
 while IFS= read -r file; do
   case "$file" in
     # The GUI and CLI both build on core.
     crates/core/* | Cargo.toml | Cargo.lock | .cargo/* | rust-toolchain*) all ;;
     crates/cli/* | skills/*) terminal=1 ;;
-    crates/gui/*) gui=1 ;;
+    # Profiling opens the app.
+    crates/gui/*) gui=1 profiling=1 ;;
+    crates/profile/*) profiling=1 ;;
   esac
 done <<<"$files"
 
@@ -21,6 +23,7 @@ selected=()
 [ "$core" = 1 ] && selected+=(core)
 [ "$terminal" = 1 ] && selected+=(terminal)
 [ "$gui" = 1 ] && selected+=(gui)
+[ "$profiling" = 1 ] && selected+=(profiling)
 if [ ${#selected[@]} -eq 0 ]; then
   echo "test-affected: no crate inputs differ from $base"
   exit 0
