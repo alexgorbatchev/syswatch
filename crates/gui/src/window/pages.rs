@@ -10,7 +10,7 @@ use syswatch_core::tone::Tone;
 
 use super::cards::capacity;
 use super::readings::{
-    core_color, duplex, each_way, framed, level, percent, rate, Frame, FULL_MEMORY,
+    core_color, degrees, duplex, each_way, framed, level, percent, rate, Frame, FULL_MEMORY,
 };
 use crate::command::View;
 use crate::components::{chart, headline, meter, quiet, stat, Panel, Trace};
@@ -107,7 +107,7 @@ fn vitals(data: &CpuPanel, cx: &App) -> Vec<Div> {
         };
         stat(
             "Temperature",
-            format!("{:.0}°C", temperature.celsius),
+            degrees(temperature.celsius),
             tone(on, colors),
             cx,
         )

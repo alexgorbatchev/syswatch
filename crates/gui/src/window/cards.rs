@@ -10,7 +10,8 @@ use syswatch_core::tone::Tone;
 
 use super::dashboard::OnShow;
 use super::readings::{
-    core_color, duplex, each_way, framed, level, percent, rate, Frame, FULL_MEMORY, FULL_VOLUME,
+    core_color, degrees, duplex, each_way, framed, level, percent, rate, Frame, FULL_MEMORY,
+    FULL_VOLUME,
 };
 use crate::command::View;
 use crate::components::{bars, headline, meter, pair, quiet, Panel, Trace};
@@ -70,12 +71,7 @@ pub(super) fn cpu(data: &CpuPanel, cores: &CoresPanel, on_show: OnShow, cx: &App
         } else {
             Tone::Primary
         };
-        pair(
-            "Temp",
-            format!("{:.0}°C", temperature.celsius),
-            tone(on, colors),
-            cx,
-        )
+        pair("Temp", degrees(temperature.celsius), tone(on, colors), cx)
     });
     let power = vitals
         .power_w

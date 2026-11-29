@@ -1,59 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-<rect x="106" y="106" width="812" height="812" rx="178" fill="#0c1418" stroke="#445660" stroke-width="12"/>
-<circle cx="225" cy="758" r="30" fill="#5cd989"/>
-<circle cx="225" cy="676" r="30" fill="#5cd989"/>
-<circle cx="225" cy="594" r="30" fill="#1a2a31"/>
-<circle cx="225" cy="512" r="30" fill="#1a2a31"/>
-<circle cx="225" cy="430" r="30" fill="#1a2a31"/>
-<circle cx="225" cy="348" r="30" fill="#1a2a31"/>
-<circle cx="225" cy="266" r="30" fill="#1a2a31"/>
-<circle cx="307" cy="758" r="30" fill="#5cd989"/>
-<circle cx="307" cy="676" r="30" fill="#5cd989"/>
-<circle cx="307" cy="594" r="30" fill="#a6cd75"/>
-<circle cx="307" cy="512" r="30" fill="#1a2a31"/>
-<circle cx="307" cy="430" r="30" fill="#1a2a31"/>
-<circle cx="307" cy="348" r="30" fill="#1a2a31"/>
-<circle cx="307" cy="266" r="30" fill="#1a2a31"/>
-<circle cx="389" cy="758" r="30" fill="#5cd989"/>
-<circle cx="389" cy="676" r="30" fill="#5cd989"/>
-<circle cx="389" cy="594" r="30" fill="#a6cd75"/>
-<circle cx="389" cy="512" r="30" fill="#f0c060"/>
-<circle cx="389" cy="430" r="30" fill="#f49c6c"/>
-<circle cx="389" cy="348" r="30" fill="#1a2a31"/>
-<circle cx="389" cy="266" r="30" fill="#1a2a31"/>
-<circle cx="471" cy="758" r="30" fill="#5cd989"/>
-<circle cx="471" cy="676" r="30" fill="#5cd989"/>
-<circle cx="471" cy="594" r="30" fill="#a6cd75"/>
-<circle cx="471" cy="512" r="30" fill="#f0c060"/>
-<circle cx="471" cy="430" r="30" fill="#f49c6c"/>
-<circle cx="471" cy="348" r="30" fill="#ff7878"/>
-<circle cx="471" cy="266" r="30" fill="#ff7878"/>
-<circle cx="553" cy="758" r="30" fill="#5cd989"/>
-<circle cx="553" cy="676" r="30" fill="#5cd989"/>
-<circle cx="553" cy="594" r="30" fill="#a6cd75"/>
-<circle cx="553" cy="512" r="30" fill="#f0c060"/>
-<circle cx="553" cy="430" r="30" fill="#f49c6c"/>
-<circle cx="553" cy="348" r="30" fill="#ff7878"/>
-<circle cx="553" cy="266" r="30" fill="#1a2a31"/>
-<circle cx="635" cy="758" r="30" fill="#5cd989"/>
-<circle cx="635" cy="676" r="30" fill="#5cd989"/>
-<circle cx="635" cy="594" r="30" fill="#a6cd75"/>
-<circle cx="635" cy="512" r="30" fill="#f0c060"/>
-<circle cx="635" cy="430" r="30" fill="#1a2a31"/>
-<circle cx="635" cy="348" r="30" fill="#1a2a31"/>
-<circle cx="635" cy="266" r="30" fill="#1a2a31"/>
-<circle cx="717" cy="758" r="30" fill="#5cd989"/>
-<circle cx="717" cy="676" r="30" fill="#5cd989"/>
-<circle cx="717" cy="594" r="30" fill="#a6cd75"/>
-<circle cx="717" cy="512" r="30" fill="#f0c060"/>
-<circle cx="717" cy="430" r="30" fill="#f49c6c"/>
-<circle cx="717" cy="348" r="30" fill="#1a2a31"/>
-<circle cx="717" cy="266" r="30" fill="#1a2a31"/>
-<circle cx="799" cy="758" r="30" fill="#5cd989"/>
-<circle cx="799" cy="676" r="30" fill="#5cd989"/>
-<circle cx="799" cy="594" r="30" fill="#a6cd75"/>
-<circle cx="799" cy="512" r="30" fill="#1a2a31"/>
-<circle cx="799" cy="430" r="30" fill="#1a2a31"/>
-<circle cx="799" cy="348" r="30" fill="#1a2a31"/>
-<circle cx="799" cy="266" r="30" fill="#1a2a31"/>
+<defs>
+<linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#3a3f47"/>
+<stop offset="1" stop-color="#23262b"/>
+</linearGradient>
+<linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#79a7e2" stop-opacity="0.7"/>
+<stop offset="1" stop-color="#79a7e2" stop-opacity="0.06"/>
+</linearGradient>
+<clipPath id="plate">
+<rect x="106" y="106" width="812" height="812" rx="184"/>
+</clipPath>
+</defs>
+<rect x="106" y="106" width="812" height="812" rx="184" fill="url(#ground)"/>
+<g clip-path="url(#plate)">
+<rect x="106" y="350" width="812" height="8" fill="#ffffff" fill-opacity="0.08"/>
+<rect x="106" y="548" width="812" height="8" fill="#ffffff" fill-opacity="0.08"/>
+<rect x="106" y="746" width="812" height="8" fill="#ffffff" fill-opacity="0.08"/>
+<path d="M106 690 C170 690 190 600 250 600 C320 600 330 690 390 690 C460 690 460 300 530 300 C600 300 600 590 670 590 C730 590 740 470 800 470 C850 470 870 530 918 530 L918 918 L106 918 Z" fill="url(#area)"/>
+<path d="M106 690 C170 690 190 600 250 600 C320 600 330 690 390 690 C460 690 460 300 530 300 C600 300 600 590 670 590 C730 590 740 470 800 470 C850 470 870 530 918 530" fill="none" stroke="#8fb9f0" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<rect x="110" y="110" width="804" height="804" rx="180" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="8"/>
 </svg>

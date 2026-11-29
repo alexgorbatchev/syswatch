@@ -30,6 +30,11 @@ pub(super) fn rate(bytes_per_second: f64) -> String {
     format!("{}/s", format::bytes(bytes_per_second.max(0.) as u64))
 }
 
+pub(super) fn degrees(celsius: f32) -> String {
+    // Adding zero drops the sign a small negative rounds to.
+    format!("{:.0}°C", celsius.round() + 0.)
+}
+
 /// The scale of a mirrored chart.
 pub(super) fn each_way(ceiling: f64) -> String {
     format!("{} each way", rate(ceiling))
@@ -141,6 +146,12 @@ mod tests {
         assert_eq!(rate(2048.0), "2.0 KB/s");
         assert_eq!(rate(-1.0), rate(0.0));
         assert_eq!(each_way(100.0), "100 B/s each way");
+    }
+
+    #[test]
+    fn temperatures_never_read_minus_zero() {
+        assert_eq!(degrees(-0.2), "0°C");
+        assert_eq!(degrees(90.6), "91°C");
     }
 
     #[test]

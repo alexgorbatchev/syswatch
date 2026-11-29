@@ -5,7 +5,7 @@ use ely_core::data_display::{Badge, Tone as BadgeTone};
 use ely_core::primitives::IconName;
 use ely_core::shell::{drag_region, WindowControls};
 use ely_core::theme::ActiveTheme as _;
-use gpui::{div, prelude::*, App, Decorations, Entity, IntoElement, Window};
+use gpui::{div, prelude::*, px, App, Decorations, Entity, IntoElement, Window};
 
 use super::MainWindow;
 use crate::command::{Command, View};
@@ -29,6 +29,7 @@ pub(super) fn toolbar(
     let controls = draws_controls(window).then(|| WindowControls::new("window-controls"));
     let under_lights = cfg!(target_os = "macos") && !window.is_fullscreen();
     let bar = drag_region("toolbar", window, cx);
+    let rem = window.rem_size();
     let theme = cx.theme();
     let run = |command: Command| {
         let main = main.clone();
@@ -59,7 +60,8 @@ pub(super) fn toolbar(
         .w_full()
         .h(TOOLBAR)
         .map(|bar| match under_lights {
-            true => bar.pl(theme.traffic_light_inset()),
+            // Clear of the lights, as far as the toolbar is from its other edge.
+            true => bar.pl(theme.traffic_light_inset().to_pixels(rem) + px(8.)),
             false => bar.pl_3(),
         })
         .pr_2()
