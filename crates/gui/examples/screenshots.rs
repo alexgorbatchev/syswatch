@@ -27,7 +27,7 @@ fn main() -> anyhow::Result<()> {
     let platform = gpui_platform::current_platform(true);
     let mut cx = HeadlessAppContext::with_platform(
         platform.text_system(),
-        Arc::new(()),
+        Arc::new(ely_core::Assets),
         gpui_platform::current_headless_renderer,
     );
     cx.update(syswatch_gui::init)?;
@@ -79,8 +79,14 @@ fn main() -> anyhow::Result<()> {
             cx.update(|cx| window.update(cx, |view, _, cx| view.run(command, cx)))?;
             cx.run_until_parked();
         }
-        // Scrolling to a selected row settles on the frame after it is measured.
-        cx.update(|cx| window.update(cx, |_, _, cx| cx.notify()))?;
+        // Chevrons turn in real time, and end on the frame after.
+        std::thread::sleep(Duration::from_millis(300));
+        cx.update(|cx| {
+            window.update(cx, |view, _, cx| {
+                cx.notify();
+                view.processes().update(cx, |_, cx| cx.notify());
+            })
+        })?;
         cx.run_until_parked();
         let path = directory.join(format!("{name}.png"));
         cx.capture_screenshot(window.into())?

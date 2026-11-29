@@ -33,8 +33,6 @@ pub struct ProcessRow {
     pub key: RowKey,
     pub group: GroupKey,
     pub depth: usize,
-    /// Branch lines drawn before the icon.
-    pub guide: String,
     pub icon: char,
     /// The label, then quieter annotations.
     pub label: Vec<Span>,
@@ -110,21 +108,14 @@ impl ProcessTable {
 }
 
 fn present(rows: &[TreeRow<'_>], expanded: impl Fn(&RowKey) -> bool) -> Vec<ProcessRow> {
-    let depths: Vec<usize> = rows.iter().map(|row| row.depth).collect();
     rows.iter()
-        .zip(guides(&depths))
-        .map(|(row, guide)| {
+        .map(|row| {
             let expandable = row.process.is_none();
             let expanded = expandable && expanded(&row.key);
             ProcessRow {
                 key: row.key.clone(),
                 group: row.group.clone(),
                 depth: row.depth,
-                guide: if expandable {
-                    guide
-                } else {
-                    guide.replace('─', "")
-                },
                 icon: match row.icon {
                     FOLDER if expanded => FOLDER_OPEN,
                     icon => icon,
@@ -171,38 +162,6 @@ fn label(row: &TreeRow<'_>) -> Vec<Span> {
         spans.push(quiet(" [system]"));
     }
     spans
-}
-
-/// Branch lines for rows at these depths, in display order.
-fn guides(depths: &[usize]) -> Vec<String> {
-    // The next row at the same or a shallower depth decides whether a branch
-    // has another sibling. Descendants do not affect that.
-    let mut pending: Vec<usize> = Vec::new();
-    let mut last = vec![true; depths.len()];
-    for (index, &depth) in depths.iter().enumerate().rev() {
-        while pending.last().is_some_and(|&next| next > depth) {
-            pending.pop();
-        }
-        last[index] = pending.last() != Some(&depth);
-        pending.push(depth);
-    }
-    let mut ancestors: Vec<bool> = Vec::new();
-    depths
-        .iter()
-        .zip(last)
-        .map(|(&depth, last)| {
-            ancestors.truncate(depth);
-            let mut guide = String::new();
-            if depth > 0 {
-                for &ended in ancestors.iter().skip(1) {
-                    guide.push_str(if ended { "   " } else { "│  " });
-                }
-                guide.push_str(if last { "╰─ " } else { "├─ " });
-            }
-            ancestors.push(last);
-            guide
-        })
-        .collect()
 }
 
 fn details(row: &TreeRow<'_>) -> Details {

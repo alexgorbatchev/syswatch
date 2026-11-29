@@ -28,9 +28,9 @@ use dense::DenseView;
 use monitor::Monitor;
 use theme::Theme;
 
-/// The bundled font: JetBrains Mono patched with the Nerd Font icons process
-/// rows use, so no font has to be installed.
-pub const FONT: &str = "JetBrainsMono Nerd Font Mono";
+/// The bundled font: Maple Mono, as in t3code-rust, with the Nerd Font icons
+/// process rows use, so no font has to be installed.
+pub const FONT: &str = "Maple Mono Normal NF";
 
 const TICK_MS: u64 = 1000;
 
@@ -39,14 +39,29 @@ pub fn init(cx: &mut App) -> anyhow::Result<()> {
     cx.text_system()
         .add_fonts(vec![
             Cow::Borrowed(include_bytes!(
-                "../assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf"
+                "../assets/fonts/MapleMonoNormal-NF-Regular.ttf"
             )),
             Cow::Borrowed(include_bytes!(
-                "../assets/fonts/JetBrainsMonoNerdFontMono-Bold.ttf"
+                "../assets/fonts/MapleMonoNormal-NF-Bold.ttf"
             )),
         ])
         .context("load the bundled font")?;
-    cx.set_global(Theme::dark());
+    let theme = Theme::dark();
+    init_ely(cx)?;
+    theme.apply_to_ely(cx);
+    cx.set_global(theme);
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn init_ely(cx: &mut App) -> anyhow::Result<()> {
+    ely_core::init(cx)
+}
+
+/// Test platforms have no assets to load Ely's fonts from.
+#[cfg(test)]
+fn init_ely(cx: &mut App) -> anyhow::Result<()> {
+    ely_core::init_for_tests(cx);
     Ok(())
 }
 

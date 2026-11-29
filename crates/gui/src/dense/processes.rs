@@ -1,38 +1,48 @@
 //! The process list.
 
-use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, uniform_list, AnyElement, App, ClickEvent, Context, Entity, EventEmitter,
-    FontWeight, Hsla, Pixels, Render, ScrollStrategy, SharedString, StyledText, TextRun,
-    UniformListScrollHandle, Window,
+    div, prelude::*, px, AnyElement, App, Context, Entity, EventEmitter, FontWeight, Hsla, Pixels,
+    Render, ScrollStrategy, SharedString, StyledText, TextRun, UniformListScrollHandle, Window,
 };
+use gpui_components::{Align, Column, ColumnTree, TreeRow};
 use syswatch_core::dense::recent;
 use syswatch_core::process_tree::{RowKey, Step, TreeState};
-use syswatch_core::procs::{ProcessRow, ProcessTable, Span};
+use syswatch_core::procs::{ProcessRow, ProcessTable};
 use syswatch_core::tone::Tone;
 
 use super::{zoom_handler, ZoomRequested};
 use crate::command::Command;
-use crate::components::{dot_graph, line, readout, text, Growth, Panel};
+use crate::components::{dot_graph, line, text, Growth, Panel};
 use crate::metrics::{Frame, Layout, Metrics, PanelId};
 use crate::monitor::Monitor;
 use crate::theme::Theme;
 use crate::FONT;
 
+/// Columns after the tree.
+const COUNT: usize = 0;
+const PID: usize = 1;
+const CPU: usize = 2;
+const MEMORY: usize = 3;
+const RECENT: usize = 5;
+
 /// Details, then the column headers.
 const FIXED_LINES: usize = 3;
 const MARKER_CELLS: usize = 2;
+/// An icon up to two cells wide, and a space.
+const ICON_CELLS: usize = 3;
 const COUNT_CELLS: usize = 7;
 const PID_CELLS: usize = 9;
 const CPU_CELLS: usize = 7;
 const MEMORY_CELLS: usize = 12;
+const RECENT_GAP_CELLS: usize = 2;
 const MAX_RECENT_CELLS: usize = 28;
 
 pub struct Processes {
     monitor: Entity<Monitor>,
     tree: TreeState,
-    table: ProcessTable,
+    table: Rc<ProcessTable>,
     scroll: UniformListScrollHandle,
     zoom: Option<PanelId>,
 }
@@ -46,7 +56,7 @@ impl Processes {
         let mut this = Self {
             monitor,
             tree: TreeState::default(),
-            table: ProcessTable::default(),
+            table: Rc::default(),
             scroll: UniformListScrollHandle::new(),
             zoom: None,
         };
@@ -67,7 +77,7 @@ impl Processes {
         let monitor = self.monitor.read(cx);
         if let Some(snap) = &monitor.snapshot {
             let forest = monitor.forests.get(snap);
-            self.table = ProcessTable::navigable(snap, &forest, &mut self.tree);
+            self.table = Rc::new(ProcessTable::navigable(snap, &forest, &mut self.tree));
         }
         cx.notify();
     }
@@ -101,13 +111,14 @@ impl Processes {
         self.table.rows.get(self.table.selected?)
     }
 
-    /// Select a clicked row. A second click opens or closes it.
-    fn click(&mut self, key: RowKey, event: &ClickEvent, cx: &mut Context<Self>) {
-        self.tree.selected = Some(key);
+    fn select(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.tree.selected = self.table.rows.get(row).map(|row| row.key.clone());
         self.rebuild(cx);
-        if event.click_count() == 2 {
-            self.step(Step::Toggle, cx);
-        }
+    }
+
+    fn toggle(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.select(row, cx);
+        self.step(Step::Toggle, cx);
     }
 
     /// How tall the list was last drawn.
@@ -143,58 +154,134 @@ impl Processes {
         )
     }
 
-    fn rows(
-        &mut self,
-        range: Range<usize>,
-        frame: Frame,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let metrics = Metrics::measure(window);
-        let theme = cx.global::<Theme>().clone();
-        range
-            .filter_map(|index| {
-                let row = self.table.rows.get(index)?.clone();
-                let selected = self.table.selected == Some(index);
-                let history = self.recent(&row, frame, &theme, &metrics, cx);
-                let key = row.key.clone();
-                Some(
-                    draw(row, selected, history, frame, &theme, &metrics)
-                        .id(index)
-                        .when(!selected, |row| row.hover(|style| style.bg(theme.hover)))
-                        .on_click(
-                            cx.listener(move |this, event, _, cx| {
-                                this.click(key.clone(), event, cx)
-                            }),
-                        )
-                        .into_any_element(),
-                )
+    /// The process hierarchy and its columns.
+    fn tree(&self, frame: Frame, metrics: Metrics, cx: &mut Context<Self>) -> ColumnTree {
+        let theme = cx.global::<Theme>();
+        let selected = self.table.selected;
+        let painter = Rc::new(Painter {
+            table: self.table.clone(),
+            monitor: self.monitor.clone(),
+            theme: theme.clone(),
+            frame,
+            metrics,
+        });
+        let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
+        let (accent, quiet) = (theme.accent, theme.border);
+        let (labels, cells) = (painter.clone(), painter);
+        let (select, toggle) = (cx.entity(), cx.entity());
+        ColumnTree::new("processes", rows)
+            .title("APPLICATION / PROJECT", move |title| {
+                title.text_color(quiet)
             })
-            .collect()
+            .columns(columns(frame, &metrics, theme))
+            .leading(metrics.cells(MARKER_CELLS), move |row, _, _| {
+                let marker = if selected == Some(row) { "▶" } else { "" };
+                text(marker, accent).into_any_element()
+            })
+            .label(move |row, _, _| labels.label(row))
+            .cell(move |row, column, _, cx| cells.cell(row, column, cx))
+            .selected(selected)
+            .row_height(metrics.line)
+            .track_scroll(&self.scroll)
+            .on_select(move |row, _, cx| select.update(cx, |this, cx| this.select(row, cx)))
+            .on_toggle(move |row, _, _, cx| toggle.update(cx, |this, cx| this.toggle(row, cx)))
+            .text_size(metrics.font_size)
+            .w_full()
+            // Whole lines only, with the header: the frame rarely ends on one.
+            .h(metrics.lines(list_lines(frame) + 1))
+    }
+}
+
+/// Draws the tree's labels and cells.
+struct Painter {
+    table: Rc<ProcessTable>,
+    monitor: Entity<Monitor>,
+    theme: Theme,
+    frame: Frame,
+    metrics: Metrics,
+}
+
+impl Painter {
+    fn color(&self, row: usize, tone: Tone) -> Hsla {
+        if self.table.selected == Some(row) {
+            self.theme.selected_tone(tone)
+        } else {
+            self.theme.tone(tone)
+        }
+    }
+
+    /// The icon in its own slot, since icons differ in width, and the label as
+    /// one run of text, so a long name is shortened as a whole.
+    fn label(&self, at: usize) -> AnyElement {
+        let row = &self.table.rows[at];
+        let runs = row
+            .label
+            .iter()
+            .map(|span| TextRun {
+                len: span.text.len(),
+                font: gpui::font(FONT),
+                color: self.color(at, span.tone),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            })
+            .collect();
+        div()
+            .flex()
+            .child(
+                text(row.icon.to_string(), self.color(at, row.tone()))
+                    .w(self.metrics.cells(ICON_CELLS)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(StyledText::new(SharedString::from(row.text())).with_runs(runs)),
+            )
+            .into_any_element()
+    }
+
+    fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
+        let row = &self.table.rows[at];
+        let (content, tone) = match column {
+            COUNT if row.count == 1 => return div().into_any_element(),
+            COUNT => (row.count.to_string(), Tone::Muted),
+            PID => (
+                row.pid.map_or_else(String::new, |pid| pid.to_string()),
+                Tone::Muted,
+            ),
+            CPU => (row.cpu.text.clone(), row.cpu.tone),
+            MEMORY => (row.memory.text.clone(), row.memory.tone),
+            RECENT => return self.recent(row, cx),
+            _ => return div().into_any_element(),
+        };
+        text(content, self.color(at, tone)).into_any_element()
     }
 
     /// A top-level group's CPU history. Deeper rows have none of their own.
-    fn recent(
-        &self,
-        row: &ProcessRow,
-        frame: Frame,
-        theme: &Theme,
-        metrics: &Metrics,
-        cx: &App,
-    ) -> AnyElement {
+    fn recent(&self, row: &ProcessRow, cx: &App) -> AnyElement {
         if row.depth > 0 {
             return div().into_any_element();
         }
-        let columns = recent_cells(frame);
         let history = &self.monitor.read(cx).history;
+        let samples = recent(history, &row.group, recent_cells(self.frame));
         dot_graph(
-            recent(history, &row.group, columns),
-            theme.inbound.clone(),
+            samples,
+            self.theme.inbound.clone(),
             Growth::Up,
             1,
-            *metrics,
+            self.metrics,
         )
         .into_any_element()
+    }
+}
+
+fn tree_row(row: &ProcessRow) -> TreeRow {
+    let key = format!("{:?}", row.key);
+    if row.expandable {
+        TreeRow::branch(key, row.text(), row.depth, row.expanded)
+    } else {
+        TreeRow::leaf(key, row.text(), row.depth)
     }
 }
 
@@ -207,130 +294,24 @@ fn recent_cells(frame: Frame) -> usize {
     (frame.columns / 4).min(MAX_RECENT_CELLS)
 }
 
-/// A line of the table: the name takes what the fixed columns leave.
-fn columns(
-    name: AnyElement,
-    readouts: [(usize, AnyElement); 4],
-    recent: AnyElement,
-    frame: Frame,
-    metrics: &Metrics,
-) -> gpui::Div {
-    line(metrics)
-        .child(div().flex_1().min_w_0().overflow_hidden().child(name))
-        .children(
-            readouts
-                .into_iter()
-                .map(|(cells, readout)| div().flex_none().w(metrics.cells(cells)).child(readout)),
-        )
-        .child(
-            div()
-                .flex_none()
-                .ml(metrics.cells(2))
-                .w(metrics.cells(recent_cells(frame)))
-                .child(recent),
-        )
-}
-
-fn header(frame: Frame, theme: &Theme, metrics: &Metrics) -> impl IntoElement {
-    let title = |title: &'static str, cells: usize| {
-        (
-            cells,
-            readout(title, cells, theme.border, metrics).into_any_element(),
-        )
+/// The columns after the tree, in cell order.
+fn columns(frame: Frame, metrics: &Metrics, theme: &Theme) -> [Column; 6] {
+    let readout = |title: &'static str, cells: usize| {
+        Column::new(title, metrics.cells(cells))
+            .align(Align::End)
+            .text_color(theme.border)
     };
-    columns(
-        text("APPLICATION / PROJECT", theme.border)
-            .ml(metrics.cells(MARKER_CELLS))
-            .into_any_element(),
-        [
-            title("PROCS", COUNT_CELLS),
-            title("PID", PID_CELLS),
-            (
-                CPU_CELLS,
-                // Rows rank by CPU.
-                readout("CPU", CPU_CELLS, theme.accent, metrics)
-                    .font_weight(FontWeight::BOLD)
-                    .into_any_element(),
-            ),
-            title("MEM", MEMORY_CELLS),
-        ],
-        text("RECENT", theme.border).into_any_element(),
-        frame,
-        metrics,
-    )
-}
-
-fn draw(
-    row: ProcessRow,
-    selected: bool,
-    recent: AnyElement,
-    frame: Frame,
-    theme: &Theme,
-    metrics: &Metrics,
-) -> gpui::Div {
-    let color = |tone: Tone| {
-        if selected {
-            theme.selected_tone(tone)
-        } else {
-            theme.tone(tone)
-        }
-    };
-    let cell = |content: String, tone: Tone, cells: usize| {
-        (
-            cells,
-            readout(content, cells, color(tone), metrics).into_any_element(),
-        )
-    };
-    let count = match row.count {
-        1 => String::new(),
-        count => count.to_string(),
-    };
-    let pid = row.pid.map_or_else(String::new, |pid| pid.to_string());
-    let name = div()
-        .flex()
-        .child(text(if selected { "▶" } else { "" }, theme.accent).w(metrics.cells(MARKER_CELLS)))
-        .child(
-            div()
-                .min_w_0()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(label(&row, color)),
-        );
-    columns(
-        name.into_any_element(),
-        [
-            cell(count, Tone::Muted, COUNT_CELLS),
-            cell(pid, Tone::Muted, PID_CELLS),
-            cell(row.cpu.text, row.cpu.tone, CPU_CELLS),
-            cell(row.memory.text, row.memory.tone, MEMORY_CELLS),
-        ],
-        recent,
-        frame,
-        metrics,
-    )
-    .when(selected, |row| row.bg(theme.selection))
-}
-
-/// Branch lines, icon and label as one run of text, so a long name is
-/// shortened as a whole.
-fn label(row: &ProcessRow, color: impl Fn(Tone) -> Hsla) -> StyledText {
-    let lead = Span {
-        text: format!("{}{} ", row.guide, row.icon),
-        tone: row.tone(),
-    };
-    let spans = || std::iter::once(&lead).chain(&row.label);
-    let runs = spans()
-        .map(|span| TextRun {
-            len: span.text.len(),
-            font: gpui::font(FONT),
-            color: color(span.tone),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        })
-        .collect();
-    let text: String = spans().map(|span| span.text.as_str()).collect();
-    StyledText::new(SharedString::from(text)).with_runs(runs)
+    [
+        readout("PROCS", COUNT_CELLS),
+        readout("PID", PID_CELLS),
+        // Rows rank by CPU.
+        readout("CPU", CPU_CELLS)
+            .text_color(theme.accent)
+            .font_weight(FontWeight::BOLD),
+        readout("MEM", MEMORY_CELLS),
+        readout("", RECENT_GAP_CELLS),
+        Column::new("RECENT", metrics.cells(recent_cells(frame))).text_color(theme.border),
+    ]
 }
 
 impl Render for Processes {
@@ -340,6 +321,7 @@ impl Render for Processes {
         let frame = layout.frame(PanelId::Procs);
         let on_zoom = zoom_handler(cx);
         let range = self.range(frame, &metrics);
+        let tree = self.tree(frame, metrics, cx);
         let theme = cx.global::<Theme>();
         let details = &self.table.details;
         let detail = |content: &str, color| {
@@ -379,19 +361,6 @@ impl Render for Processes {
                     .child(div().flex_none().w(metrics.cells(MARKER_CELLS)))
                     .child(detail(&details.context, theme.muted)),
             )
-            .child(header(frame, theme, &metrics))
-            .child(
-                uniform_list(
-                    "processes",
-                    self.table.rows.len(),
-                    cx.processor(move |this, range, window, cx| {
-                        this.rows(range, frame, window, cx)
-                    }),
-                )
-                .track_scroll(&self.scroll)
-                .flex_none()
-                // Whole lines only: the frame rarely ends on one.
-                .h(metrics.lines(list_lines(frame))),
-            )
+            .child(tree)
     }
 }

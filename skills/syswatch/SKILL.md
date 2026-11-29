@@ -4,7 +4,7 @@ description: Use when finding which projects, tools, containers or processes are
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-28 13:40
-  last_modified: 2026-11-28 13:40
+  last_modified: 2026-11-28 16:40
   status: current
 ---
 
@@ -52,7 +52,7 @@ host:box groups:66 pids:339 cpu:43.7% mem:34.9GB/124.9GB
 - `[system]` marks rows made only of operating system helpers. `(deleted)` marks a program whose executable was replaced or removed while it runs.
 - Top-level rows list tools before system rows, then by descending 5% CPU band, repositories first within a band, then by name.
 
-Human output shows the same rows as aligned columns with Nerd Font icons. It is coloured on a terminal unless `NO_COLOR` is set.
+Human output shows the same rows as aligned columns with Nerd Font icons and gray branch lines. It is coloured on a terminal unless `NO_COLOR` is set.
 
 ## syswatch skill
 

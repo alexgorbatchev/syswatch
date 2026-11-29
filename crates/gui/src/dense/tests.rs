@@ -198,6 +198,23 @@ fn clicking_a_panel_number_zooms_it(cx: &mut TestAppContext) {
     assert_eq!(zoom(&view, cx), Some(PanelId::Procs));
 }
 
+fn double_click(position: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position,
+            button: gpui::MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position,
+            button: gpui::MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+    }
+}
+
 #[gpui::test]
 fn clicking_selects_a_row_and_double_clicking_opens_it(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(4)));
@@ -209,21 +226,143 @@ fn clicking_selects_a_row_and_double_clicking_opens_it(cx: &mut TestAppContext) 
     cx.simulate_click(third, Modifiers::none());
     assert_eq!(selected(&view, cx), "owner/repo02");
     assert_eq!(row_count(&view, cx), 4);
-    for click_count in [1, 2] {
-        cx.simulate_event(gpui::MouseDownEvent {
-            position: third,
-            button: gpui::MouseButton::Left,
-            click_count,
-            ..Default::default()
-        });
-        cx.simulate_event(gpui::MouseUpEvent {
-            position: third,
-            button: gpui::MouseButton::Left,
-            click_count,
-            ..Default::default()
-        });
-    }
+    double_click(third, cx);
     assert_eq!(row_count(&view, cx), 5);
+    assert!(
+        drawn("column-tree-guide-", 3, "-0", &view, cx).is_some(),
+        "the tree opened it too"
+    );
+}
+
+/// Where Ely drew something for a row, by its debug selector.
+fn drawn(
+    prefix: &str,
+    row: usize,
+    suffix: &str,
+    view: &Entity<DenseView>,
+    cx: &mut VisualTestContext,
+) -> Option<gpui::Bounds<Pixels>> {
+    let key = view.read_with(cx, |view, cx| {
+        format!("{:?}", view.processes().read(cx).table().rows[row].key)
+    });
+    cx.debug_bounds(format!("{prefix}{key}{suffix}").leak())
+}
+
+/// The top of the first process row.
+fn list_top(metrics: &Metrics) -> Pixels {
+    metrics.cell.round() + metrics.lines(32 + 1 + 3)
+}
+
+#[gpui::test]
+fn the_tree_and_the_columns_share_rows(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(4)));
+    let metrics = cx.update(|window, _| Metrics::measure(window));
+    cx.simulate_keystrokes("down enter down enter");
+    for row in 0..6 {
+        let chevron = drawn("column-tree-chevron-", row, "", &view, cx).expect("a drawn row");
+        let middle = list_top(&metrics) + metrics.lines(row) + metrics.line / 2.;
+        assert!(
+            (chevron.center().y - middle).abs() < px(1.5),
+            "row {row}: {chevron:?}, not {middle:?}"
+        );
+    }
+    // Every ancestor draws a guide through the rows under it.
+    assert!(drawn("column-tree-guide-", 3, "-1", &view, cx).is_some());
+    assert!(drawn("column-tree-guide-", 4, "-0", &view, cx).is_none());
+}
+
+#[gpui::test]
+fn clicking_a_chevron_opens_and_closes_its_row(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(4)));
+    let click = |row: usize, cx: &mut VisualTestContext| {
+        let chevron = drawn("column-tree-chevron-", row, "", &view, cx).expect("a drawn row");
+        cx.simulate_click(chevron.center(), Modifiers::none());
+    };
+    click(2, cx);
+    assert_eq!(row_count(&view, cx), 5);
+    assert_eq!(selected(&view, cx), "owner/repo02");
+    assert!(drawn("column-tree-guide-", 3, "-0", &view, cx).is_some());
+    click(3, cx);
+    assert_eq!(row_count(&view, cx), 6, "deeper chevrons follow the indent");
+    click(2, cx);
+    assert_eq!(row_count(&view, cx), 4);
+    let chevron = drawn("column-tree-chevron-", 2, "", &view, cx).expect("a drawn row");
+    double_click(chevron.center(), cx);
+    assert_eq!(row_count(&view, cx), 4, "opened, then closed");
+    assert!(drawn("column-tree-guide-", 3, "-0", &view, cx).is_none());
+}
+
+#[gpui::test]
+fn losing_rows_while_scrolled_to_the_end_keeps_the_list_full(cx: &mut TestAppContext) {
+    let (view, monitor, cx) = open(cx, Some(machine(60)));
+    cx.simulate_keystrokes("end");
+    let before = drawn("column-tree-chevron-", 59, "", &view, cx).expect("a drawn row");
+    monitor.update(cx, |monitor, cx| monitor.push(machine(40), cx));
+    cx.run_until_parked();
+    let after = drawn("column-tree-chevron-", 39, "", &view, cx).expect("a drawn row");
+    assert!((before.center().y - after.center().y).abs() < px(0.5));
+    let metrics = cx.update(|window, _| Metrics::measure(window));
+    let above = after.center() - point(px(0.), metrics.line);
+    cx.simulate_click(above + point(metrics.cells(30), px(0.)), Modifiers::none());
+    assert_eq!(
+        selected(&view, cx),
+        "owner/repo38",
+        "columns follow the tree"
+    );
+}
+
+#[gpui::test]
+fn paging_moves_the_view_only_when_the_selection_leaves_it(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(60)));
+    let top = |view: &Entity<DenseView>, cx: &mut VisualTestContext| {
+        drawn("column-tree-chevron-", 0, "", view, cx).map(|row| row.top())
+    };
+    let start = top(&view, cx);
+    cx.simulate_keystrokes("down down");
+    assert_eq!(top(&view, cx), start);
+    cx.simulate_keystrokes("end home");
+    assert_eq!(top(&view, cx), start);
+}
+
+#[gpui::test]
+fn the_tree_never_closes_a_row_by_itself(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(4)));
+    cx.simulate_keystrokes("enter");
+    let before = drawn("column-tree-chevron-", 3, "", &view, cx).expect("a drawn row");
+    let chevron = drawn("column-tree-chevron-", 0, "", &view, cx).expect("a drawn row");
+    // Pressed and dragged away is not a click.
+    cx.simulate_mouse_down(chevron.center(), gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(
+        point(px(700.), px(20.)),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(row_count(&view, cx), 5);
+    assert_eq!(
+        drawn("column-tree-chevron-", 3, "", &view, cx),
+        Some(before)
+    );
+}
+
+#[gpui::test]
+fn the_wheel_scrolls_the_tree_and_its_columns_together(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(60)));
+    let metrics = cx.update(|window, _| Metrics::measure(window));
+    let position = point(
+        metrics.cells(30),
+        list_top(&metrics) + metrics.lines(2) + metrics.line / 2.,
+    );
+    cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), -metrics.lines(10))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let chevron = drawn("column-tree-chevron-", 12, "", &view, cx).expect("a drawn row");
+    assert!((chevron.center().y - position.y).abs() < px(1.5));
+    cx.simulate_click(position, Modifiers::none());
+    assert_eq!(selected(&view, cx), "owner/repo12");
 }
 
 #[gpui::test]

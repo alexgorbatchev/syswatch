@@ -33,16 +33,12 @@ fn a_live_monitor_pauses_its_collector(cx: &mut TestAppContext) {
 #[test]
 fn bundled_fonts_carry_the_family_the_views_ask_for() {
     let fonts = [
-        &include_bytes!("../assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf")[..],
-        include_bytes!("../assets/fonts/JetBrainsMonoNerdFontMono-Bold.ttf"),
+        &include_bytes!("../assets/fonts/MapleMonoNormal-NF-Regular.ttf")[..],
+        include_bytes!("../assets/fonts/MapleMonoNormal-NF-Bold.ttf"),
     ];
     for font in fonts {
         // Name records store the family as UTF-16BE.
-        let family: Vec<u8> = "JetBrainsMono"
-            .encode_utf16()
-            .flat_map(u16::to_be_bytes)
-            .collect();
+        let family: Vec<u8> = FONT.encode_utf16().flat_map(u16::to_be_bytes).collect();
         assert!(font.windows(family.len()).any(|bytes| bytes == family));
     }
-    assert!(FONT.starts_with("JetBrainsMono"));
 }

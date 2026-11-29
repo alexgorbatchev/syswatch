@@ -1,6 +1,7 @@
 //! The character grid and how panels divide a window.
 
-use gpui::{font, px, Pixels, Size, Window};
+use ely_core::theme::{ActiveTheme as _, ControlSize, TextSize, Theme as Ely};
+use gpui::{font, px, App, Pixels, Size, Window};
 
 use crate::FONT;
 
@@ -42,6 +43,16 @@ impl Metrics {
                 .unwrap_or(FONT_SIZE * FALLBACK_ADVANCE),
             line: LINE,
         }
+    }
+
+    /// Scale Ely's components in `window` so a control is a line of the grid.
+    pub fn apply_to_ely(window: &mut Window, cx: &mut App) {
+        let rem = LINE / cx.theme().control_height(ControlSize::Md).0;
+        window.set_rem_size(rem);
+        Ely::update(cx, |ely| {
+            ely.font_scale = 1.;
+            ely.font_scale = FONT_SIZE / ely.text_size(TextSize::Sm).to_pixels(rem);
+        });
     }
 
     pub fn cells(&self, count: usize) -> Pixels {

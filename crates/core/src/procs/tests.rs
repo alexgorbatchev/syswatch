@@ -53,7 +53,7 @@ fn machine() -> Snapshot {
 
 fn outline(rows: &[ProcessRow]) -> Vec<String> {
     rows.iter()
-        .map(|row| format!("{}{}", row.guide, row.text()))
+        .map(|row| format!("{}{}", "  ".repeat(row.depth), row.text()))
         .collect()
 }
 
@@ -64,15 +64,15 @@ fn the_expanded_table_shows_every_branch_of_the_dense_tree() {
         outline(&table.rows),
         [
             "owner/repo",
-            "╰─ /work/repo",
-            "   ╰─ zed",
-            "      ├ zed",
-            "      ╰─ rust-analyzer",
-            "         ├ rust-analyzer",
-            "         ╰ rust-analyzer",
+            "  /work/repo",
+            "    zed",
+            "      zed",
+            "      rust-analyzer",
+            "        rust-analyzer",
+            "        rust-analyzer",
             "Docker",
-            "╰─ container abcdef123456",
-            "   ╰ postgres",
+            "  container abcdef123456",
+            "    postgres",
             "sshd [system]",
         ]
     );

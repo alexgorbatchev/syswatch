@@ -1,7 +1,10 @@
 //! Colours.
 
-use gpui::{rgb, Global, Hsla, Rgba};
+use ely_core::theme::{Density, Mode, Palette, Theme as Ely};
+use gpui::{rgb, App, Global, Hsla, Rgba};
 use syswatch_core::tone::Tone;
+
+use crate::FONT;
 
 /// A colour ramp sampled over 0..=1.
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +119,32 @@ impl Theme {
             Tone::Critical => self.critical,
             Tone::Memory => self.outbound.mid(),
         }
+    }
+
+    /// Give Ely's components these colours and the app's font and density.
+    pub fn apply_to_ely(&self, cx: &mut App) {
+        Ely::set_mode_now(Mode::Dark, cx);
+        let palette = Palette {
+            bg: self.background,
+            hover: self.hover,
+            active: self.selection,
+            border: self.border,
+            fg: self.primary,
+            fg_muted: self.muted,
+            fg_subtle: self.muted,
+            accent: self.accent,
+            ..cx.global::<Ely>().colors.clone()
+        };
+        Ely::set_palette(Mode::Dark, Some(palette), cx);
+        // At once: the window opens in these colours.
+        Ely::set_mode_now(Mode::Dark, cx);
+        Ely::update(cx, |ely| {
+            ely.font_family = FONT.into();
+            ely.mono_family = FONT.into();
+            ely.density = Density::Compact;
+            ely.radius_scale = 0.;
+            ely.reduced_motion = true;
+        });
     }
 
     /// A tone on the selected row, where muted text would lose contrast.

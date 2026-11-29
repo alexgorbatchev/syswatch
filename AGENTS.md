@@ -96,7 +96,11 @@ SysWatch is a GPUI desktop app with a companion CLI.
 - Sample only what a frontend shows: request it through `Probes`.
 - Keep process refreshes on their own sysinfo `System`. Sharing the aggregate
   CPU instance divides process time by the wrong interval.
-- Pin `gpui-pre` and `gpui-pre-platform` to the same exact version.
+- Use Ely (`ely-core`, the component library of t3code-rust) for standard
+  components. Put reusable components Ely lacks in `gpui-components`, such as
+  the `ColumnTree` that draws the process hierarchy, not in this repository.
+- Set text in the bundled Maple Mono Normal NF, as t3code-rust does.
+- Pin `gpui-pre` and `gpui-pre-platform` to the exact version Ely requires.
 - Collect process/container metadata read-only. Keep actual OS PIDs and parent
   PIDs intact; display grouping must not fabricate process ancestry.
 - Scrub new externally sourced strings in `crates/core/src/collect/sanitize.rs` before

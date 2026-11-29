@@ -40,6 +40,7 @@ pub struct DenseView {
 
 impl DenseView {
     pub fn new(monitor: Entity<Monitor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Metrics::apply_to_ely(window, cx);
         let overview = cx.new(|cx| Overview::new(monitor.clone(), cx));
         let processes = cx.new(|cx| Processes::new(monitor.clone(), cx));
         cx.subscribe(&overview, |this, _, event: &ZoomRequested, cx| {

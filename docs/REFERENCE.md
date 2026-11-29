@@ -62,9 +62,10 @@ directory outside Git gets its own row; processes without one group by
 application. The filesystem root is not a location. The app and
 `syswatch procs tree` show the same tree; the command expands all of it.
 
-Rows branch with `├─` and `╰─`. PID leaves omit the horizontal stroke, which puts
-them one column shallower. Project, directory and container rows stay expandable
-with a single PID; application and helper rows with one PID become that process.
+In the app, click a chevron or double-click a row to open or close it. The
+command branches every row with gray `├─` and `╰─`. Project, directory and
+container rows stay expandable with a single PID; application and helper rows
+with one PID become that process.
 
 ### Columns
 

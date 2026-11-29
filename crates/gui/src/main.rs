@@ -7,12 +7,14 @@ fn main() -> ExitCode {
     // of it to become the exit status.
     let failure = Rc::new(RefCell::new(None));
     let launch_failure = Rc::clone(&failure);
-    gpui_platform::application().run(move |cx| {
-        if let Err(error) = syswatch_gui::launch(cx) {
-            *launch_failure.borrow_mut() = Some(error);
-            cx.quit();
-        }
-    });
+    gpui_platform::application()
+        .with_assets(ely_core::Assets)
+        .run(move |cx| {
+            if let Err(error) = syswatch_gui::launch(cx) {
+                *launch_failure.borrow_mut() = Some(error);
+                cx.quit();
+            }
+        });
     let failure = failure.borrow_mut().take();
     match failure {
         Some(error) => {

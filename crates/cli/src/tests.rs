@@ -76,7 +76,7 @@ fn people_get_the_dense_columns_with_branch_lines() {
     assert!(lines[3].contains("owner/repo"), "{text}");
     assert!(lines[4].starts_with("╰─ \u{f07c} /work/repo"), "{text}");
     assert!(
-        lines[6].contains("├ ")
+        lines[6].starts_with("      ├─ ")
             && lines[6]
                 .split_whitespace()
                 .collect::<Vec<_>>()
@@ -93,6 +93,12 @@ fn people_get_the_dense_columns_with_branch_lines() {
 
 #[test]
 fn colour_marks_tones_without_changing_the_text() {
+    let busy = output(&["procs", "tree"], environment(Mode::Human, true)).unwrap();
+    let guided = busy.lines().nth(4).unwrap();
+    assert!(
+        guided.starts_with("\x1b[90m╰─ \x1b[0m\x1b[31m"),
+        "{guided:?}"
+    );
     let plain = output(&["procs", "tree"], environment(Mode::Human, false)).unwrap();
     let coloured = output(&["procs", "tree"], environment(Mode::Human, true)).unwrap();
     for code in ["90", "31", "32", "33", "36", "1"] {

@@ -82,9 +82,10 @@ fn human(
         ["APPLICATION / PROJECT", "PROCS", "PID", "CPU", "MEM"]
             .map(|title| paint.tone(title, Tone::Muted)),
     );
-    for row in &table.rows {
+    let depths: Vec<usize> = table.rows.iter().map(|row| row.depth).collect();
+    for (row, guide) in table.rows.iter().zip(guides(&depths)) {
         text.add_row([
-            name(row, &paint),
+            name(row, &guide, &paint),
             paint.tone(
                 &match row.count {
                     1 => String::new(),
@@ -112,8 +113,43 @@ fn human(
     Ok(())
 }
 
-fn name(row: &ProcessRow, paint: &Paint) -> String {
-    let mut name = paint.tone(&format!("{}{} ", row.guide, row.icon), row.tone());
+/// Branch lines for rows at these depths, in display order.
+fn guides(depths: &[usize]) -> Vec<String> {
+    // The next row at the same or a shallower depth decides whether a branch
+    // has another sibling. Descendants do not affect that.
+    let mut pending: Vec<usize> = Vec::new();
+    let mut last = vec![true; depths.len()];
+    for (index, &depth) in depths.iter().enumerate().rev() {
+        while pending.last().is_some_and(|&next| next > depth) {
+            pending.pop();
+        }
+        last[index] = pending.last() != Some(&depth);
+        pending.push(depth);
+    }
+    let mut ancestors: Vec<bool> = Vec::new();
+    depths
+        .iter()
+        .zip(last)
+        .map(|(&depth, last)| {
+            ancestors.truncate(depth);
+            let mut guide = String::new();
+            if depth > 0 {
+                for &ended in ancestors.iter().skip(1) {
+                    guide.push_str(if ended { "   " } else { "│  " });
+                }
+                guide.push_str(if last { "╰─ " } else { "├─ " });
+            }
+            ancestors.push(last);
+            guide
+        })
+        .collect()
+}
+
+/// Branch lines stay one quiet colour, so a line reads as one from top to
+/// bottom whatever the load of the rows it passes.
+fn name(row: &ProcessRow, guide: &str, paint: &Paint) -> String {
+    let mut name = paint.tone(guide, Tone::Muted);
+    name.push_str(&paint.tone(&format!("{} ", row.icon), row.tone()));
     for span in &row.label {
         name.push_str(&paint.span(span));
     }
@@ -152,5 +188,29 @@ impl Paint {
         } else {
             text.into()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_branch_line_ends_at_its_last_child() {
+        assert_eq!(
+            guides(&[0, 1, 2, 2, 1, 2, 3, 0, 1]),
+            [
+                "",
+                "├─ ",
+                "│  ├─ ",
+                "│  ╰─ ",
+                "╰─ ",
+                "   ╰─ ",
+                "      ╰─ ",
+                "",
+                "╰─ ",
+            ]
+        );
+        assert!(guides(&[]).is_empty());
     }
 }
