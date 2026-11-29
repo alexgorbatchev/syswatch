@@ -137,7 +137,7 @@ fn guides(depths: &[usize]) -> Vec<String> {
                 for &ended in ancestors.iter().skip(1) {
                     guide.push_str(if ended { "   " } else { "│  " });
                 }
-                guide.push_str(if last { "╰─ " } else { "├─ " });
+                guide.push_str(if last { "└─ " } else { "├─ " });
             }
             ancestors.push(last);
             guide
@@ -204,12 +204,12 @@ mod tests {
                 "",
                 "├─ ",
                 "│  ├─ ",
-                "│  ╰─ ",
-                "╰─ ",
-                "   ╰─ ",
-                "      ╰─ ",
+                "│  └─ ",
+                "└─ ",
+                "   └─ ",
+                "      └─ ",
                 "",
-                "╰─ ",
+                "└─ ",
             ]
         );
         assert!(guides(&[]).is_empty());

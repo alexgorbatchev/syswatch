@@ -51,10 +51,10 @@ box  3 groups · 5 PIDs · cpu 43.7% · mem 34.0 GB / 124.0 GB
 
 APPLICATION / PROJECT  PROCS  PID  CPU       MEM
  owner/repo               3       37%    1.5 GB
-╰─  ~/work/repo           3       37%    1.5 GB
-   ╰─  zed                3       37%    1.5 GB
+└─  ~/work/repo           3       37%    1.5 GB
+   └─  zed                3       37%    1.5 GB
       ├─  zed                  10  20%  512.0 MB
-      ╰─  rust-analyzer   2       17%    1.0 GB
+      └─  rust-analyzer   2       17%    1.0 GB
 ```
 
 Show projects only, for an agent:

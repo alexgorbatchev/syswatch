@@ -74,7 +74,7 @@ fn people_get_the_dense_columns_with_branch_lines() {
         ["APPLICATION", "/", "PROJECT", "PROCS", "PID", "CPU", "MEM"]
     );
     assert!(lines[3].contains("owner/repo"), "{text}");
-    assert!(lines[4].starts_with("╰─ \u{f07c}  /work/repo"), "{text}");
+    assert!(lines[4].starts_with("└─ \u{f07c}  /work/repo"), "{text}");
     assert!(
         lines[6].starts_with("      ├─ ")
             && lines[6]
@@ -96,7 +96,7 @@ fn colour_marks_tones_without_changing_the_text() {
     let busy = output(&["procs", "tree"], environment(Mode::Human, true)).unwrap();
     let guided = busy.lines().nth(4).unwrap();
     assert!(
-        guided.starts_with("\x1b[90m╰─ \x1b[0m\x1b[31m"),
+        guided.starts_with("\x1b[90m└─ \x1b[0m\x1b[31m"),
         "{guided:?}"
     );
     let plain = output(&["procs", "tree"], environment(Mode::Human, false)).unwrap();

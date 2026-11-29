@@ -63,7 +63,7 @@ application. The filesystem root is not a location. The app and
 `syswatch procs tree` show the same tree; the command expands all of it.
 
 In the app, click a chevron or double-click a row to open or close it. The
-command branches every row with gray `├─` and `╰─`. Project, directory and
+command branches every row with gray `├─` and `└─`. Project, directory and
 container rows stay expandable with a single PID; application and helper rows
 with one PID become that process.
 
