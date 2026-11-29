@@ -178,12 +178,11 @@ jobs:
         with:
           tool: just
 
-      - name: Install the libraries the app links and the smoke test needs
+      - name: Install the libraries the app links
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev \
-            desktop-file-utils imagemagick mesa-vulkan-drivers x11-utils xauth xvfb
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev desktop-file-utils
 
       - name: Package
         run: just gui package ${{ matrix.target }}
@@ -191,20 +190,6 @@ jobs:
       - name: Validate the desktop entry
         if: runner.os == 'Linux'
         run: desktop-file-validate crates/gui/packaging/syswatch.desktop
-
-      # The x86_64 macOS build would need Rosetta on this runner.
-      - name: Launch the packaged app
-        if: matrix.target != 'x86_64-apple-darwin'
-        run: bash scripts/smoke-app.sh dist/${{ matrix.name }}-*.tar.gz smoke.png
-
-      - name: Upload the launch screenshot
-        if: always() && matrix.target != 'x86_64-apple-darwin'
-        uses: actions/upload-artifact@v4
-        with:
-          name: launch-${{ matrix.target }}
-          path: smoke.png
-          if-no-files-found: warn
-          retention-days: 7
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -214,8 +199,46 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  launch:
+    needs: app
+    strategy:
+      fail-fast: false
+      matrix:
+        # The x86_64 macOS build would need Rosetta on the hosted runner.
+        # Ubuntu 22.04's software Vulkan presents blank frames.
+        include:
+          - os: ubuntu-24.04
+            name: syswatch-app-linux-x86_64
+          - os: ubuntu-24.04-arm
+            name: syswatch-app-linux-aarch64
+          - os: macos-latest
+            name: syswatch-app-macos-aarch64
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist
+      - name: Install a display and a software renderer
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 imagemagick \
+            mesa-vulkan-drivers x11-utils xauth xvfb
+      - run: bash scripts/smoke-app.sh dist/*.tar.gz smoke.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launch-${{ matrix.name }}
+          path: smoke.png
+          if-no-files-found: warn
+          retention-days: 7
+
   release:
-    needs: [build, app]
+    needs: [build, launch]
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
     permissions:
       contents: write
