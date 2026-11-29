@@ -142,7 +142,7 @@ as host processes.
 
 ### Details
 
-The two lines above the tree describe the selection: owners and executables for a
+The two lines under the tree describe the selection: owners and executables for a
 group; parent, user, threads, state, virtual size, working directory, owning tool
 and command for a process.
 

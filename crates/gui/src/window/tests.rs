@@ -282,7 +282,7 @@ fn clicking_selects_a_row_and_double_clicking_opens_it(cx: &mut TestAppContext) 
     double_click(third, cx);
     assert_eq!(row_count(&view, cx), 5);
     assert!(
-        drawn("column-tree-guide-", 3, "-0", &view, cx).is_some(),
+        drawn("column-tree-last-", 3, "-0", &view, cx).is_some(),
         "the tree opened it too"
     );
 }
@@ -314,9 +314,21 @@ fn the_tree_and_the_columns_share_rows(cx: &mut TestAppContext) {
             "row {row}: {chevron:?}, not {middle:?}"
         );
     }
-    // Every ancestor draws a guide through the rows under it.
-    assert!(drawn("column-tree-guide-", 3, "-1", &view, cx).is_some());
-    assert!(drawn("column-tree-guide-", 4, "-0", &view, cx).is_none());
+    // Each row joins its parent's line, which ends at the last row under it.
+    for (line, row, level) in [
+        ("stem", 1, 0),
+        ("last", 2, 0),
+        ("stem", 2, 1),
+        ("last", 3, 1),
+    ] {
+        let prefix = format!("column-tree-{line}-");
+        assert!(
+            drawn(&prefix, row, &format!("-{level}"), &view, cx).is_some(),
+            "{line} in row {row}"
+        );
+    }
+    assert!(drawn("column-tree-through-", 3, "-0", &view, cx).is_none());
+    assert!(drawn("column-tree-last-", 4, "-0", &view, cx).is_none());
 }
 
 #[gpui::test]
@@ -329,7 +341,7 @@ fn clicking_a_chevron_opens_and_closes_its_row(cx: &mut TestAppContext) {
     click(2, cx);
     assert_eq!(row_count(&view, cx), 5);
     assert_eq!(selected(&view, cx), "owner/repo02");
-    assert!(drawn("column-tree-guide-", 3, "-0", &view, cx).is_some());
+    assert!(drawn("column-tree-last-", 3, "-0", &view, cx).is_some());
     click(3, cx);
     assert_eq!(row_count(&view, cx), 6, "deeper chevrons follow the indent");
     click(2, cx);
@@ -337,7 +349,7 @@ fn clicking_a_chevron_opens_and_closes_its_row(cx: &mut TestAppContext) {
     let chevron = drawn("column-tree-chevron-", 2, "", &view, cx).expect("a drawn row");
     double_click(chevron.center(), cx);
     assert_eq!(row_count(&view, cx), 4, "opened, then closed");
-    assert!(drawn("column-tree-guide-", 3, "-0", &view, cx).is_none());
+    assert!(drawn("column-tree-last-", 3, "-0", &view, cx).is_none());
 }
 
 #[gpui::test]
