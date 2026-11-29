@@ -36,7 +36,7 @@ pub(super) fn append<'a>(
         children.push(TreeRow {
             key: RowKey::Container(id.into()),
             label: format!("container {}", id.chars().take(12).collect::<String>()),
-            icon: '\u{e7b0}',
+            icon: '\u{f0868}',
             depth: 1,
             totals: Totals::of(build.snap, members.iter().copied()),
             count: members.len(),

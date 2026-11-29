@@ -410,7 +410,7 @@ fn partition<'s, M>(
             || docker::infrastructure(process)
             || docker::infrastructure(owner)
         {
-            (GroupKey::Docker, "Docker".into(), '\u{e7b0}')
+            (GroupKey::Docker, "Docker".into(), '\u{f0868}')
         } else if let Some(location) = location::of(process).filter(|_| mode == GroupMode::Project)
         {
             location.group()

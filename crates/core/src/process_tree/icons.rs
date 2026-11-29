@@ -34,7 +34,7 @@ pub(super) fn for_name(name: &str) -> char {
         "ruby" | "irb" => '\u{e739}',
         "php" | "php-fpm" => '\u{e73d}',
         "git" => '\u{e702}',
-        "docker" | "dockerd" | "docker desktop" | "com.docker.backend" => '\u{e7b0}',
+        "docker" | "dockerd" | "docker desktop" | "com.docker.backend" => '\u{f0868}',
         "kubectl" | "kubelet" | "kube-apiserver" => '\u{e81d}',
         "postgres" | "postmaster" => '\u{e76e}',
         "mysqld" | "mariadbd" => '\u{e704}',
