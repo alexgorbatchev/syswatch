@@ -16,6 +16,19 @@ fn helper(then: &str) -> String {
     )
 }
 
+/// Write a program. Another process does, as one that is started meanwhile would
+/// inherit the open file, and what is open for writing cannot be run.
+fn write_program(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let (source, whole) = (path.with_extension("text"), path.with_extension("whole"));
+    fs::write(&source, text).unwrap();
+    let mut copy = std::process::Command::new("cp");
+    assert!(copy.arg(&source).arg(&whole).status().unwrap().success());
+    fs::remove_file(&source).unwrap();
+    fs::set_permissions(&whole, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&whole, path).unwrap();
+}
+
 /// The far end: a directory with its own home and programs.
 struct Remote(tempfile::TempDir);
 
@@ -29,10 +42,7 @@ impl Remote {
     }
 
     fn program(self, path: &str, text: &str) -> Self {
-        let path = self.0.path().join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, text).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&self.0.path().join(path), text);
         self
     }
 
