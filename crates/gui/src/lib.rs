@@ -95,10 +95,12 @@ pub fn launch(cx: &mut App) -> anyhow::Result<()> {
     // The title bar and borders match the window, whatever the system theme.
     cx.set_window_appearance(Some(WindowAppearance::Dark));
     let bounds = match cx.primary_display() {
-        Some(display) => {
-            let visible = display.visible_bounds();
-            Bounds::centered_at(visible.center(), opening_size(visible.size))
-        }
+        // Only the size of the visible area is used: its position is wrong on
+        // macOS when the Dock and the menu bar differ in height.
+        Some(display) => Bounds::centered_at(
+            display.bounds().center(),
+            opening_size(display.visible_bounds().size),
+        ),
         None => Bounds::centered(None, WINDOW_SIZE, cx),
     };
     cx.open_window(
