@@ -55,7 +55,8 @@ over SSH, with their own commands or with a copy of the CLI.
   project/folder hierarchy merely because it contains one PID.
 - Group each PID by its own working directory. Within Git, group directories by
   checkout/worktree root beneath the repository; outside Git, use the known
-  working directory. The filesystem root is not a location: processes there
+  working directory, nested by folder under the one at the top of the home
+  directory or root. The filesystem root is not a location: processes there
   group by application. A helper in another project belongs to its own project.
 - Combine local repositories without a network origin by repository directory
   name, preserving each checkout path as a separate child row. Keep remote
@@ -87,6 +88,11 @@ over SSH, with their own commands or with a copy of the CLI.
   and red from 30%. Group labels use aggregate CPU; PID labels use their own.
   Render container IDs and `[system]` badges in gray at every CPU level.
   Preserve contrast on selected rows.
+- Keep details of the selected rows always open beside the list, or under it in
+  narrow windows, with the first row selected at first. Never cut a host's name in
+  a column header.
+- End processes from a row's menu, for one row or several, on every host a row is
+  on, always after a confirmation that names how many and where.
 - Keep process count and PID in separate columns, with count before PID. Leave
   a count of one blank, reserve space for full PIDs, and show PIDs only on leaves.
 - Use the same repository icon, Nerd Font `e725`, for every repository.

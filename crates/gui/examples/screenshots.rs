@@ -94,7 +94,7 @@ fn main() -> anyhow::Result<()> {
             "build-mac",
             "ci-runner-long-name",
             "gpu",
-            "nas",
+            "a-longer-host-name",
         ];
         let saved = names.map(Host::alias).to_vec();
         fleet.update(cx, |fleet, cx| fleet.add(saved, cx))
@@ -240,6 +240,7 @@ fn states() -> Vec<State> {
     let toggle = || Run(Command::Move(Step::Toggle));
     let next = || Run(Command::Move(Step::Next(1)));
     let first = || Run(Command::Move(Step::First));
+    let extend = || Run(Command::Extend(Step::Next(1)));
     let show = |view| vec![Run(Command::Show(view))];
     let expand = || vec![first(), toggle(), next(), toggle(), next(), toggle()];
     let custom = || vec![Run(Command::AddHost), Press("shift-tab enter")];
@@ -253,7 +254,7 @@ fn states() -> Vec<State> {
             Measured("build-mac", 3),
             Host("ci-runner-long-name", Status::Ended(refused.into()), false),
             Host("gpu", Status::Connecting, false),
-            Measured("nas", 5),
+            Measured("a-longer-host-name", 5),
             Run(Command::Show(View::AllHosts)),
             Run(Command::Move(Step::First)),
         ];
@@ -300,6 +301,62 @@ fn states() -> Vec<State> {
             dark,
             LARGE,
             all_hosts(vec![Pick(1300., 22.)]),
+        ),
+        (
+            "several",
+            dark,
+            LARGE,
+            vec![first(), next(), extend(), extend(), Run(Command::Menu)],
+        ),
+        (
+            "several-end",
+            light,
+            LARGE,
+            vec![
+                first(),
+                next(),
+                extend(),
+                extend(),
+                Run(Command::Menu),
+                Press("up enter"),
+            ],
+        ),
+        (
+            "process-details",
+            light,
+            LARGE,
+            vec![
+                first(),
+                toggle(),
+                next(),
+                toggle(),
+                next(),
+                toggle(),
+                next(),
+                toggle(),
+                next(),
+            ],
+        ),
+        (
+            "details-below",
+            dark,
+            (820., 1100.),
+            vec![first(), toggle(), next()],
+        ),
+        (
+            "host-past",
+            dark,
+            LARGE,
+            vec![
+                Measured("web", 2),
+                Pick(220., 220.),
+            ],
+        ),
+        (
+            "all-hosts-end",
+            dark,
+            LARGE,
+            all_hosts(vec![extend(), Run(Command::Menu), Press("up enter")]),
         ),
         ("shortcuts", dark, LARGE, vec![Run(Command::Shortcuts)]),
         ("settings", dark, LARGE, vec![Run(Command::Settings)]),

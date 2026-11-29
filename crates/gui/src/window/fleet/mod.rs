@@ -10,14 +10,17 @@ use gpui::{
     div, prelude::*, Context, Entity, EventEmitter, Pixels, Point, Render, ScrollHandle,
     ScrollStrategy, Subscription, UniformListScrollHandle, Window,
 };
-use syswatch_core::fleet::{Key, Machine, State, Table};
+use syswatch_core::fleet::{Key, Machine, State, Subject, Table};
 use syswatch_core::process_tree::{ForestCache, Step};
+use syswatch_core::signal::Signal;
 
 use crate::command::Command;
 use crate::components::scrolled;
-use crate::layout::{tiles_across, tiles_height, CARD_SAMPLES, GAP, MIN_PROCESSES, ROW, TILE};
+use crate::layout::{processes_height, tiles_across, tiles_height, CARD_SAMPLES, GAP, ROW, TILE};
 use crate::monitor::Monitor;
 use crate::preferences::Preferences;
+use crate::window::details;
+use crate::window::processes::Press;
 
 /// A machine shown.
 #[derive(Clone)]
@@ -27,11 +30,15 @@ pub(super) struct Member {
     pub monitor: Entity<Monitor>,
 }
 
-/// What people ask of a machine here.
+/// What people ask of machines here.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Asked {
     Show(String),
     Connect(String),
+    End {
+        signal: Signal,
+        subject: Box<Subject>,
+    },
 }
 
 pub struct Fleet {
@@ -48,6 +55,7 @@ pub struct Fleet {
     page: ScrollHandle,
     scroll: UniformListScrollHandle,
     menu: Option<list::RowMenu>,
+    details: ScrollHandle,
 }
 
 impl EventEmitter<Asked> for Fleet {}
@@ -77,6 +85,7 @@ impl Fleet {
             page: ScrollHandle::new(),
             scroll: UniformListScrollHandle::new(),
             menu: None,
+            details: ScrollHandle::new(),
         }
     }
 
@@ -139,6 +148,11 @@ impl Fleet {
         let expanded = row.is_some_and(|row| row.expanded);
         let step = match command {
             Command::Move(step) => step,
+            Command::Extend(step) => {
+                self.state.step(&self.table, step, true);
+                self.rebuild(cx);
+                return self.reveal();
+            }
             Command::PageUp => Step::Previous(page),
             Command::PageDown => Step::Next(page),
             Command::Expand if !expanded => Step::Toggle,
@@ -147,6 +161,11 @@ impl Fleet {
             _ => return,
         };
         self.step(step, cx);
+        self.reveal();
+    }
+
+    /// Scroll to the selected row.
+    fn reveal(&self) {
         if let Some(selected) = self.table.selected {
             self.scroll
                 .scroll_to_item(selected, ScrollStrategy::Nearest);
@@ -154,17 +173,25 @@ impl Fleet {
     }
 
     fn step(&mut self, step: Step, cx: &mut Context<Self>) {
-        self.state.step(&self.table, step);
+        self.state.step(&self.table, step, false);
         self.rebuild(cx);
     }
 
-    fn select(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.state.selected = self.table.rows.get(row).map(|row| row.key.clone());
+    fn select(&mut self, row: usize, press: Press, cx: &mut Context<Self>) {
+        let Some(key) = self.table.rows.get(row).map(|row| row.key.clone()) else {
+            return;
+        };
+        match press {
+            Press::Alone => self.state.choose(key),
+            Press::Stretch => self.state.extend(&self.table, row),
+            Press::Along => self.state.flip(key),
+        }
+        self.details = ScrollHandle::new();
         self.rebuild(cx);
     }
 
     fn toggle(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.select(row, cx);
+        self.select(row, Press::Alone, cx);
         self.step(Step::Toggle, cx);
     }
 
@@ -174,10 +201,12 @@ impl Fleet {
     }
 
     fn open_menu(&mut self, row: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.select(row, cx);
+        if !self.table.chosen.contains(&row) {
+            self.select(row, Press::Alone, cx);
+        }
         let number = self.menu.as_ref().map_or(0, |menu| menu.number) + 1;
-        self.menu = self.table.selected.map(|selected| list::RowMenu {
-            row: self.table.rows[selected].clone(),
+        self.menu = self.table.subject.clone().map(|subject| list::RowMenu {
+            subject,
             number,
             at: Some(at),
         });
@@ -196,11 +225,14 @@ impl Render for Fleet {
             .map(|member| tile::tile(member, name(member, cx), samples, &this, cx).h(TILE))
             .collect();
         let height = tiles_height(self.members.len(), width);
+        let least = processes_height(width);
+        let list = self.list(details::list_width(width), window, cx);
+        let list = details::with(list, &self.table.details, &self.details, width, cx);
         let content = div()
             .flex()
             .flex_col()
             .h_full()
-            .min_h(height + MIN_PROCESSES + GAP * 3.)
+            .min_h(height + least + GAP * 3.)
             .p(GAP)
             .gap(GAP)
             .child(
@@ -212,13 +244,7 @@ impl Render for Fleet {
                     .gap(GAP)
                     .children(tiles),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .min_h(MIN_PROCESSES)
-                    .child(self.list(width, cx)),
-            );
+            .child(div().flex_1().w_full().min_h(least).child(list));
         scrolled("all-hosts", &self.page, content)
     }
 }

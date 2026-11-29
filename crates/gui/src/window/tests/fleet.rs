@@ -1,5 +1,6 @@
 use syswatch_core::fleet::Table;
 use syswatch_core::remote::{Event, Measure, Status};
+use syswatch_core::signal::Signal;
 
 use super::hosts::{helper, Lab, CONFIG};
 use super::menu::{choose, item, wait};
@@ -155,6 +156,28 @@ fn rows_are_pressed_and_have_a_menu(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(item("Copy Name", cx).is_some());
     assert!(item("Show web", cx).is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    // So several rows may be.
+    cx.simulate_keystrokes("shift-end");
+    cx.run_until_parked();
+    let chosen = table(&view, cx).chosen;
+    assert!(chosen.len() > 1);
+    let at = chevron(chosen[0], cx) + aside;
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(table(&view, cx).chosen, chosen);
+    assert!(item("Copy Name", cx).is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let at = chevron(1, cx) + aside;
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    let at = chevron(2, cx) + aside;
+    cx.simulate_click(at, Modifiers::shift());
+    cx.run_until_parked();
+    assert_eq!(table(&view, cx).chosen, [1, 2]);
 }
 
 #[gpui::test]
@@ -222,7 +245,9 @@ fn the_list_fits_narrow_windows(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let panel = cx.debug_bounds("panel-Processes").expect("the list");
         assert!(panel.right() <= px(width), "{width}");
-        assert!(panel.size.height >= px(250.), "{width}");
+        assert!(panel.size.height >= px(230.), "{width}");
+        let details = cx.debug_bounds("panel-Details").expect("the details");
+        assert!(details.right() <= px(width), "{width}");
     }
     assert_eq!(rows(&view, cx).len(), 2);
 }
@@ -263,4 +288,45 @@ fn questions_wait_for_a_press(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click_on("panel-db", cx);
     wait("connection", cx, |cx| status("db", &view, cx) == Some(LIVE));
+}
+
+#[gpui::test]
+fn processes_of_several_hosts_are_ended_together(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    cx.simulate_keystrokes("home shift-f10");
+    cx.run_until_parked();
+    choose("Force Quit 4 Processes…", cx);
+    view.read_with(cx, |view, cx| {
+        let Some(Dialog::End(ending)) = &view.dialog else {
+            panic!("no question");
+        };
+        assert_eq!(ending.label, "owner/repo00");
+        let on: Vec<_> = ending
+            .on
+            .iter()
+            .map(|on| (on.name.clone(), on.targets.len()))
+            .collect();
+        assert_eq!(on, [("box".to_owned(), 2), ("web".to_owned(), 2)]);
+        // Each on its own machine.
+        let here = &view.machines[0].monitor;
+        assert_eq!(&ending.on[0].monitor, here);
+        assert_ne!(&ending.on[1].monitor, here);
+        assert!(ending.on[1].monitor.read(cx).status().is_some());
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    // One that is gone meanwhile is left out.
+    let subject = view.read_with(cx, |view, cx| {
+        view.fleet.read(cx).table().subject.clone().unwrap()
+    });
+    let hosts = view.read_with(cx, |view, _| view.hosts.clone());
+    hosts.update(cx, |hosts, cx| hosts.remove("web", cx).unwrap());
+    cx.run_until_parked();
+    view.update(cx, |view, cx| view.end_on(Signal::Kill, &subject, cx));
+    view.read_with(cx, |view, _| {
+        let Some(Dialog::End(ending)) = &view.dialog else {
+            panic!("no question");
+        };
+        assert_eq!(ending.on.len(), 1);
+    });
 }

@@ -8,6 +8,7 @@ use gpui::{App, ClipboardItem, Entity};
 use syswatch_core::procs::Subject;
 use syswatch_core::signal::Signal;
 
+use super::ending;
 use super::processes::Processes;
 
 /// What a process row's menu asks of the window.
@@ -41,6 +42,17 @@ const FILES: &str = if cfg!(target_os = "macos") {
 
 pub(super) fn menu(subject: &Subject, allowed: Allowed, view: &Entity<Processes>) -> Menu {
     let mut menu = Menu::new();
+    let ask = {
+        let (view, subject) = (view.clone(), subject.clone());
+        move |signal, cx: &mut App| {
+            let subject = subject.clone();
+            view.update(cx, |_, cx| cx.emit(Asked::End { signal, subject }));
+        }
+    };
+    let targets = subject.targets.iter();
+    if subject.rows > 1 {
+        return ending::items(menu, targets, allowed.end, ask);
+    }
     if let Some(open) = subject.open {
         let item = |label: &'static str, expanded: bool, all: bool| {
             let (view, key) = (view.clone(), subject.key.clone());
@@ -80,27 +92,7 @@ pub(super) fn menu(subject: &Subject, allowed: Allowed, view: &Entity<Processes>
             ));
         }
     }
-    let count = subject.targets.len();
-    let end = |signal, verb: &str, icon| {
-        let label = match subject.targets.as_slice() {
-            [target] => format!("{verb} {}…", target.name),
-            _ => format!("{verb} {count} Processes…"),
-        };
-        let (view, subject) = (view.clone(), subject.clone());
-        MenuItem::new(label)
-            .icon(icon)
-            .disabled(!allowed.end)
-            .on_click(move |_, cx| {
-                let asked = Asked::End {
-                    signal,
-                    subject: subject.clone(),
-                };
-                view.update(cx, |_, cx| cx.emit(asked));
-            })
-    };
-    menu.separator()
-        .item(end(Signal::Terminate, "Terminate", IconName::X))
-        .item(end(Signal::Kill, "Force Quit", IconName::OctagonAlert))
+    ending::items(menu.separator(), targets, allowed.end, ask)
 }
 
 fn copies(subject: &Subject) -> Menu {
@@ -115,75 +107,4 @@ fn copies(subject: &Subject) -> Menu {
     let menu = item(menu, "Command", subject.command.clone());
     let menu = item(menu, "Program Path", subject.executable.clone());
     item(menu, "Folder Path", subject.folder.clone())
-}
-
-/// What ending `subject` is called and what it does, for its confirmation.
-pub(super) fn question(signal: Signal, subject: &Subject, machine: &str) -> (String, String) {
-    let verb = match signal {
-        Signal::Terminate => "Terminate",
-        Signal::Kill => "Force quit",
-    };
-    let count = subject.targets.len();
-    let (title, who) = match subject.targets.as_slice() {
-        [target] => (
-            format!("{verb} {}?", target.name),
-            format!("Process {} on {machine}", target.pid),
-        ),
-        _ => (
-            format!("{verb} {count} processes?"),
-            format!("Every process in {} on {machine}", subject.label),
-        ),
-    };
-    let what = match signal {
-        Signal::Terminate => "will be asked to exit. Unsaved work may be lost.",
-        Signal::Kill => "will end at once, without saving anything.",
-    };
-    (title, format!("{who} {what}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use syswatch_core::process_tree::RowKey;
-    use syswatch_core::signal::Target;
-
-    fn subject(names: &[&str]) -> Subject {
-        Subject {
-            key: RowKey::Container("x".into()),
-            label: "owner/repo".into(),
-            targets: names
-                .iter()
-                .zip(7..)
-                .map(|(name, pid)| Target {
-                    pid,
-                    start: None,
-                    name: (*name).into(),
-                })
-                .collect(),
-            pid: None,
-            command: None,
-            executable: None,
-            folder: None,
-            open: None,
-        }
-    }
-
-    #[test]
-    fn questions_name_what_ends_and_where() {
-        assert_eq!(
-            question(Signal::Terminate, &subject(&["zed"]), "box"),
-            (
-                "Terminate zed?".into(),
-                "Process 7 on box will be asked to exit. Unsaved work may be lost.".into()
-            )
-        );
-        assert_eq!(
-            question(Signal::Kill, &subject(&["zed", "helper"]), "box"),
-            (
-                "Force quit 2 processes?".into(),
-                "Every process in owner/repo on box will end at once, without saving anything."
-                    .into()
-            )
-        );
-    }
 }

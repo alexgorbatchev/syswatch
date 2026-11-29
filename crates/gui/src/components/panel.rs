@@ -19,6 +19,7 @@ pub struct Panel {
     base: Div,
     title: SharedString,
     icon: Option<(IconName, Hsla)>,
+    aside: Option<SharedString>,
     note: Option<SharedString>,
     trailing: Option<AnyElement>,
     on_open: Option<OnOpen>,
@@ -31,6 +32,7 @@ impl Panel {
             base: div(),
             title: title.into(),
             icon: None,
+            aside: None,
             note: None,
             trailing: None,
             on_open: None,
@@ -40,6 +42,12 @@ impl Panel {
 
     pub fn icon(mut self, icon: IconName, color: Hsla) -> Self {
         self.icon = Some((icon, color));
+        self
+    }
+
+    /// What its title is of, beside it.
+    pub fn aside(mut self, aside: impl Into<SharedString>) -> Self {
+        self.aside = Some(aside.into());
         self
     }
 
@@ -94,6 +102,13 @@ impl RenderOnce for Panel {
                     .font_weight(FontWeight::BOLD)
                     .child(self.title),
             )
+            .children(self.aside.map(|aside| {
+                div()
+                    .flex_none()
+                    .debug_selector(|| "panel-aside".into())
+                    .text_color(colors.focus)
+                    .child(aside)
+            }))
             .child(
                 div()
                     .flex()

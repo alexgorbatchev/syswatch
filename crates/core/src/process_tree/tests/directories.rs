@@ -9,16 +9,16 @@ fn in_directory(pid: u32, exe: &str, cwd: Option<&str>, cpu: f32) -> ProcTick {
 
 #[test]
 fn directory_groups_combine_different_applications_and_owners() {
-    let mut other_user = in_directory(2, "/bin/node", Some("/work/scratch"), 160.0);
+    let mut other_user = in_directory(2, "/bin/node", Some("/scratch"), 160.0);
     other_user.user = "other".into();
     let snap = snapshot(vec![
-        in_directory(1, "/bin/pi", Some("/work/scratch"), 80.0),
+        in_directory(1, "/bin/pi", Some("/scratch"), 80.0),
         other_user,
-        in_directory(3, "/bin/node", Some("/work/another"), 8.0),
+        in_directory(3, "/bin/node", Some("/another"), 8.0),
     ]);
     let grouped = groups(&snap, GroupMode::Project);
     assert_eq!(grouped.len(), 2);
-    let directory = grouped.iter().find(|g| g.label == "/work/scratch").unwrap();
+    let directory = grouped.iter().find(|g| g.label == "/scratch").unwrap();
     assert_eq!(
         (directory.members.len(), directory.totals.cpu_pct),
         (2, Some(30.0))
@@ -41,9 +41,9 @@ fn directory_groups_combine_different_applications_and_owners() {
         applications.iter().map(|r| r.totals.mem_rss).sum::<u64>(),
         3072
     );
-    let root = visible.iter().find(|r| r.label == "/work/scratch").unwrap();
+    let root = visible.iter().find(|r| r.label == "/scratch").unwrap();
     assert_eq!(root.totals.mem_rss, 3072);
-    let single = visible.iter().find(|r| r.label == "/work/another").unwrap();
+    let single = visible.iter().find(|r| r.label == "/another").unwrap();
     assert_eq!(single.depth, 0);
     assert!(single.process.is_none());
     state.expanded.insert(single.key.clone());
@@ -71,7 +71,7 @@ fn empty_missing_and_root_directories_fall_back_to_applications() {
     let snap = snapshot(vec![
         in_directory(1, "/bin/node", None, 8.0),
         in_directory(2, "/bin/node", Some(""), 8.0),
-        in_directory(3, "/bin/node", Some("/work/known"), 8.0),
+        in_directory(3, "/bin/node", Some("/known"), 8.0),
         in_directory(4, "/bin/node", Some("/"), 8.0),
     ]);
     let grouped = groups(&snap, GroupMode::Project);
@@ -79,15 +79,15 @@ fn empty_missing_and_root_directories_fall_back_to_applications() {
     let unknown = grouped.iter().find(|g| g.label == "node").unwrap();
     assert_eq!(unknown.members.len(), 3);
     assert!(!grouped.iter().any(|g| g.label == "/"));
-    let known = grouped.iter().find(|g| g.label == "/work/known").unwrap();
+    let known = grouped.iter().find(|g| g.label == "/known").unwrap();
     assert_eq!(known.members[0].pid, 3);
 }
 
 #[test]
 fn directory_groups_keep_system_last_and_sort_by_cpu_band_then_path() {
     let mut procs = vec![
-        in_directory(1, "/bin/node", Some("/work/zulu"), 80.0),
-        in_directory(2, "/bin/pi", Some("/work/alpha"), 112.0),
+        in_directory(1, "/bin/node", Some("/zulu"), 80.0),
+        in_directory(2, "/bin/pi", Some("/alpha"), 112.0),
         in_directory(3, "/bin/daemon", Some("/system/busy"), 400.0),
         in_directory(4, "/bin/node", Some("/mixed"), 0.0),
         in_directory(5, "/bin/daemon", Some("/mixed"), 0.0),
@@ -103,7 +103,7 @@ fn directory_groups_keep_system_last_and_sort_by_cpu_band_then_path() {
     let grouped = groups(&snap, GroupMode::Project);
     assert_eq!(
         grouped.iter().map(|g| g.label.as_str()).collect::<Vec<_>>(),
-        ["/work/alpha", "/work/zulu", "/mixed", "/system/busy"]
+        ["/alpha", "/zulu", "/mixed", "/system/busy"]
     );
     assert!(!system_only(&grouped[2].members));
     assert!(system_only(&grouped[3].members));
@@ -166,17 +166,17 @@ fn repositories_precede_other_groups_only_within_their_cpu_bucket() {
 #[test]
 fn changing_directories_updates_current_groups_without_rewriting_history() {
     let first = snapshot(vec![
-        in_directory(1, "/bin/node", Some("/work/first"), 80.0),
-        in_directory(2, "/bin/node", Some("/work/first"), 8.0),
+        in_directory(1, "/bin/node", Some("/first"), 80.0),
+        in_directory(2, "/bin/node", Some("/first"), 8.0),
     ]);
     let before = groups(&first, GroupMode::Project);
     let history = GroupTotals::new(&first);
     let mut second = first.clone();
-    second.procs[1].cwd = Some("/work/second".into());
+    second.procs[1].cwd = Some("/second".into());
     let after = groups(&second, GroupMode::Project);
     assert_eq!((before.len(), after.len()), (1, 2));
     assert_eq!(history.get(GroupMode::Project, &before[0].key), 11.0);
-    let moved = after.iter().find(|g| g.label == "/work/second").unwrap();
+    let moved = after.iter().find(|g| g.label == "/second").unwrap();
     assert_eq!(history.get(GroupMode::Project, &moved.key), 0.0);
     assert_eq!(
         GroupTotals::new(&second).get(GroupMode::Project, &before[0].key),
@@ -318,17 +318,17 @@ fn local_repositories_with_matching_names_share_a_group_and_keep_their_checkouts
 
 #[test]
 fn helpers_use_their_own_directories_and_preserve_ancestry_inside_a_directory() {
-    let owner = in_directory(100, "/bin/pi", Some("/work/tool"), 8.0);
-    let mut helper = in_directory(101, "/bin/node", Some("/work/helper"), 80.0);
+    let owner = in_directory(100, "/bin/pi", Some("/tool"), 8.0);
+    let mut helper = in_directory(101, "/bin/node", Some("/helper"), 80.0);
     helper.ppid = 100;
-    let mut nested = in_directory(102, "/bin/git", Some("/work/helper"), 8.0);
+    let mut nested = in_directory(102, "/bin/git", Some("/helper"), 8.0);
     nested.ppid = 101;
     let mut unknown = in_directory(103, "/bin/python", None, 8.0);
     unknown.ppid = 100;
     let snap = snapshot(vec![owner, helper, nested, unknown]);
     let grouped = groups(&snap, GroupMode::Project);
     assert_eq!(grouped.len(), 3);
-    let directory = grouped.iter().find(|g| g.label == "/work/helper").unwrap();
+    let directory = grouped.iter().find(|g| g.label == "/helper").unwrap();
     assert_eq!(
         (directory.members.len(), directory.totals.cpu_pct),
         (2, Some(11.0))
@@ -362,10 +362,10 @@ fn helpers_use_their_own_directories_and_preserve_ancestry_inside_a_directory() 
 #[test]
 fn application_expansion_is_independent_in_each_directory_and_survives_reordering() {
     let mut snap = snapshot(vec![
-        in_directory(1, "/bin/node", Some("/work/alpha"), 80.0),
-        in_directory(2, "/bin/node", Some("/work/alpha"), 8.0),
-        in_directory(3, "/bin/node", Some("/work/beta"), 80.0),
-        in_directory(4, "/bin/node", Some("/work/beta"), 8.0),
+        in_directory(1, "/bin/node", Some("/alpha"), 80.0),
+        in_directory(2, "/bin/node", Some("/alpha"), 8.0),
+        in_directory(3, "/bin/node", Some("/beta"), 80.0),
+        in_directory(4, "/bin/node", Some("/beta"), 8.0),
     ]);
     let grouped = groups(&snap, GroupMode::Project);
     let mut state = TreeState::default();
@@ -384,7 +384,7 @@ fn application_expansion_is_independent_in_each_directory_and_survives_reorderin
     let grouped = groups(&snap, GroupMode::Project);
     let later = rows(&snap, GroupMode::Project, &grouped, &state);
     assert_eq!(later[state.selected_index(&later)].key, selected);
-    assert_eq!(later[0].label, "/work/beta");
+    assert_eq!(later[0].label, "/beta");
     let leaves: Vec<_> = later
         .iter()
         .filter_map(|r| r.process.map(|p| p.pid))
@@ -449,4 +449,153 @@ fn checkout_sorting_uses_displayed_home_paths_and_cpu_bands() {
     let grouped = groups(&snap, GroupMode::Project);
     let visible = rows(&snap, GroupMode::Project, &grouped, &state);
     assert_eq!(paths(&visible), ["/a-checkout", "~/checkout"]);
+}
+
+fn opened(snap: &Snapshot) -> Vec<String> {
+    let forest = Forest::new(snap);
+    let tree = Tree::new(snap, &forest, GroupMode::Project, Metric::Cpu);
+    tree.expanded_rows(&tree.groups(None))
+        .iter()
+        .map(|row| format!("{}{} {}", "  ".repeat(row.depth), row.label, row.count))
+        .collect()
+}
+
+#[test]
+fn folders_nest_under_the_one_they_share() {
+    let mut snap = snapshot(vec![
+        in_directory(
+            1,
+            "/bin/zsh",
+            Some("/home/me/.t3/worktrees/ui/a (deleted)"),
+            0.0,
+        ),
+        in_directory(
+            2,
+            "/bin/zsh",
+            Some("/home/me/.t3/worktrees/ui/b (deleted)"),
+            0.0,
+        ),
+        in_directory(
+            3,
+            "/bin/zsh",
+            Some("/home/me/.t3/worktrees/ui/b (deleted)"),
+            0.0,
+        ),
+        in_directory(4, "/bin/vim", Some("/home/me/.t3/worktrees/dom/c"), 8.0),
+        in_directory(5, "/bin/node", Some("/home/me/.t3/worktrees"), 0.0),
+        in_directory(6, "/bin/zsh", Some("/home/me"), 0.0),
+        in_directory(7, "/bin/top", Some("/home/me/notes/deep/inside"), 0.0),
+    ]);
+    snap.host.home = Some("/home/me".into());
+    assert_eq!(
+        opened(&snap),
+        [
+            "~ 1",
+            "  zsh 1",
+            "~/.t3/worktrees 5",
+            "  dom/c 1",
+            "    vim 1",
+            "  node 1",
+            "  ui 3",
+            "    a (deleted) 1",
+            "      zsh 1",
+            "    b (deleted) 2",
+            "      zsh 2",
+            "        zsh 1",
+            "        zsh 1",
+            "~/notes/deep/inside 1",
+            "  top 1",
+        ]
+    );
+    // Each process is counted once.
+    let grouped = groups(&snap, GroupMode::Project);
+    assert_eq!(grouped.iter().map(|g| g.members.len()).sum::<usize>(), 7);
+    let memory: u64 = snap.procs.iter().map(|p| p.mem_rss).sum();
+    assert_eq!(
+        grouped.iter().map(|g| g.totals.mem_rss).sum::<u64>(),
+        memory
+    );
+}
+
+#[test]
+fn a_group_keeps_its_identity_as_folders_come_and_go() {
+    let mut snap = snapshot(vec![in_directory(1, "/bin/zsh", Some("/tmp/a/b"), 0.0)]);
+    let before = groups(&snap, GroupMode::Project)[0].key.clone();
+    assert_eq!(groups(&snap, GroupMode::Project)[0].label, "/tmp/a/b");
+    let mut state = TreeState::default();
+    state.expanded.insert(RowKey::Group(before.clone()));
+    snap.procs
+        .push(in_directory(2, "/bin/zsh", Some("/tmp/c"), 0.0));
+    let grouped = groups(&snap, GroupMode::Project);
+    assert_eq!((grouped.len(), &grouped[0].key), (1, &before));
+    assert_eq!(grouped[0].label, "/tmp");
+    let visible = rows(&snap, GroupMode::Project, &grouped, &state);
+    let labels: Vec<_> = visible.iter().map(|row| row.label.as_str()).collect();
+    assert_eq!(labels, ["/tmp", "a/b", "c"], "it stays open");
+    // Only what is asked for opens.
+    state.expanded.insert(visible[1].key.clone());
+    let visible = rows(&snap, GroupMode::Project, &grouped, &state);
+    assert_eq!(visible.len(), 4);
+    assert_eq!(folder_of(&visible[1]).as_deref(), Some("/tmp/a/b"));
+    assert_eq!(folder_of(&visible[0]).as_deref(), Some("/tmp"));
+}
+
+#[test]
+fn folders_rank_with_the_applications_beside_them() {
+    let mut system = in_directory(3, "/bin/daemon", Some("/tmp/busy"), 640.0);
+    system.scope = ProcessScope::System;
+    let snap = snapshot(vec![
+        in_directory(1, "/bin/app", Some("/tmp"), 80.0),
+        in_directory(2, "/bin/zsh", Some("/tmp/quiet"), 0.0),
+        system,
+        in_directory(4, "/bin/zsh", Some("/tmp/loud"), 160.0),
+    ]);
+    let order: Vec<_> = opened(&snap)
+        .into_iter()
+        .filter(|row| row.starts_with("  ") && !row.starts_with("    "))
+        .collect();
+    assert_eq!(order, ["  loud 1", "  app 1", "  quiet 1", "  busy 1"]);
+}
+
+#[test]
+fn a_folder_that_is_gone_is_not_one_to_open() {
+    let snap = snapshot(vec![
+        in_directory(1, "/bin/zsh", Some("/tmp/a (deleted)"), 0.0),
+        in_directory(2, "/bin/zsh", None, 0.0),
+    ]);
+    let forest = Forest::new(&snap);
+    let tree = Tree::new(&snap, &forest, GroupMode::Project, Metric::Cpu);
+    let grouped = tree.groups(None);
+    let visible = tree.rows(&grouped, &TreeState::default());
+    let gone = visible.iter().find(|row| row.label == "/tmp/a (deleted)");
+    assert_eq!(folder_of(gone.unwrap()), None);
+}
+
+#[test]
+fn only_the_folder_itself_tells_that_it_is_gone() {
+    let labels = |folders: &[&str]| {
+        let processes = (1..).zip(folders);
+        let processes = processes.map(|(pid, path)| in_directory(pid, "/bin/zsh", Some(path), 0.0));
+        groups(&snapshot(processes.collect()), GroupMode::Project)[0]
+            .label
+            .clone()
+    };
+    assert_eq!(labels(&["/tmp/a (deleted)", "/tmp/b (deleted)"]), "/tmp");
+    assert_eq!(
+        labels(&["/tmp/a (deleted)", "/tmp/a/b"]),
+        "/tmp/a (deleted)"
+    );
+    assert_eq!(
+        labels(&["/tmp/a/b", "/tmp/a (deleted)"]),
+        "/tmp/a (deleted)"
+    );
+    assert_eq!(
+        labels(&["/tmp/a (deleted)", "/tmp/a (deleted)"]),
+        "/tmp/a (deleted)"
+    );
+    assert_eq!(
+        labels(&["/tmp/a (deleted)", "/tmp/a"]),
+        "/tmp/a",
+        "made anew"
+    );
 }

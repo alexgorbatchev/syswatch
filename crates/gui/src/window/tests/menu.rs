@@ -199,7 +199,7 @@ fn a_group_offers_only_what_it_has(cx: &mut TestAppContext) {
 }
 
 /// A child to end, reaped with the test.
-struct Sleeper(std::process::Child);
+pub(super) struct Sleeper(pub std::process::Child);
 
 impl Drop for Sleeper {
     fn drop(&mut self) {

@@ -167,54 +167,173 @@ fn details_for(snap: &Snapshot, find: impl Fn(&TreeRow<'_>) -> bool) -> Details 
     let forest = Forest::new(snap);
     let tree = Tree::new(snap, &forest, GroupMode::Project, Metric::Cpu);
     let rows = tree.expanded_rows(&tree.groups(None));
-    details(
-        rows.iter().find(|row| find(row)).expect("row"),
-        snap.host.home.as_deref(),
-    )
+    details(rows.iter().find(|row| find(row)).expect("row"), snap)
+}
+
+fn facts(details: &Details) -> Vec<String> {
+    let line = |fact: &Fact| format!("{}: {}", fact.label, fact.value);
+    details.facts.iter().map(line).collect()
 }
 
 #[test]
-fn group_details_list_owners_and_executables() {
+fn group_details_tell_what_it_is_made_of() {
     let mut snap = machine();
-    snap.procs[2].user.clear();
+    snap.procs[2].user = "root".into();
+    snap.procs[0].io_write_rate = 4096.;
     let found = details_for(&snap, |row| row.depth == 0 && row.count == 3);
-    assert_eq!(found.summary, "owner/repo · 3 processes · owners ?, alex");
-    let single = details_for(&snap, |row| row.process.is_none() && row.count == 1);
-    assert!(
-        single.summary.contains(" · 1 process · "),
-        "{}",
-        single.summary
+    assert_eq!((&*found.title, &*found.kind), ("owner/repo", "Repository"));
+    assert_eq!(
+        facts(&found),
+        [
+            "Processes: 3",
+            "CPU: 37%",
+            "Memory: 1.5 GB",
+            "Writing: 4.0 KB/s",
+            "Users: alex, root",
+        ]
+    );
+    assert_eq!(found.list("Checkouts"), ["/work/repo"]);
+    assert_eq!(
+        found.list("Programs"),
+        ["/usr/bin/rust-analyzer", "/usr/bin/zed"]
     );
     assert_eq!(
-        found.context,
-        "executables /usr/bin/rust-analyzer, /usr/bin/zed"
+        found.list("Busiest"),
+        [
+            "  20%  zed (10)",
+            "  15%  rust-analyzer (11)",
+            "   2%  rust-analyzer (12)"
+        ]
     );
+    let checkout = details_for(&snap, |row| row.label == "/work/repo");
+    assert_eq!(checkout.kind, "Checkout");
+    assert_eq!(checkout.fact("Folder"), Some("/work/repo"));
+    let tool = details_for(&snap, |row| row.label == "zed" && row.count == 3);
+    assert_eq!(tool.kind, "Application");
     let container = details_for(&snap, |row| matches!(row.key, RowKey::Container(_)));
-    assert!(container
-        .context
-        .starts_with("container abcdef123456789 · "));
+    assert_eq!(container.kind, "Container");
+    assert_eq!(container.fact("Container"), Some("abcdef123456789"));
+    assert_eq!(container.fact("User"), Some("alex"));
+    let docker = details_for(&snap, |row| row.label == "Docker");
+    assert_eq!(docker.kind, "Containers");
+    snap.procs[4].cwd = Some("/srv/data".into());
+    let folder = details_for(&snap, |row| row.label == "/srv/data");
+    assert_eq!(folder.kind, "Folder");
 }
 
 #[test]
-fn process_details_name_the_owning_tool_and_parent() {
-    let found = details_for(&machine(), |row| row.process.is_some_and(|p| p.pid == 11));
-    assert_eq!(
-        found.summary,
-        "rust-analyzer · pid 11 · ppid 10 · user alex · · threads · state S · virt 0 B"
-    );
-    assert_eq!(
-        found.context,
-        "cwd /work/repo/sub · tool zed (10) · rust-analyzer --flag"
-    );
+fn process_details_tell_everything_known() {
     let mut snap = machine();
-    snap.procs[3].threads = Some(7);
-    snap.procs[3].exe = None;
-    let container = details_for(&snap, |row| row.process.is_some_and(|p| p.pid == 20));
-    assert!(container.summary.contains("7 threads"));
-    assert!(container
-        .context
-        .starts_with("container abcdef123456789 · cwd ·"));
-    assert_eq!(join(Vec::<String>::new()), "·");
+    snap.t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+    let process = &mut snap.procs[1];
+    process.start_time = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(653));
+    process.threads = Some(7);
+    process.mem_virt = 1024 * 1024;
+    process.mem_peak = Some(2048);
+    process.gpu_pct = Some(12.);
+    let found = details_for(&snap, |row| row.process.is_some_and(|p| p.pid == 11));
+    assert_eq!((&*found.title, &*found.kind), ("rust-analyzer", "Process"));
+    assert_eq!(
+        facts(&found),
+        [
+            "PID: 11",
+            "Parent: zed (10)",
+            "Tool: zed (10)",
+            "User: alex",
+            "State: Sleeping",
+            "CPU: 15%",
+            "Memory: 512.0 MB",
+            "GPU: 12%",
+            "Threads: 7",
+            "Peak memory: 2.0 KB",
+            "Address space: 1.0 MB",
+            "Running for: 5m 47s",
+            "Repository: owner/repo",
+        ]
+    );
+    assert_eq!(found.list("Folder"), ["/work/repo/sub"]);
+    assert_eq!(found.list("Program"), ["/usr/bin/rust-analyzer"]);
+    assert_eq!(found.list("Command"), ["/usr/bin/rust-analyzer --flag"]);
+    // What is not known is left out.
+    let mut bare = machine();
+    bare.procs[3] = ProcTick {
+        pid: 20,
+        name: "postgres".into(),
+        docker_container: Some("abcdef123456789".into()),
+        ..Default::default()
+    };
+    bare.cpu.per_core.clear();
+    let found = details_for(&bare, |row| row.process.is_some_and(|p| p.pid == 20));
+    assert_eq!(
+        facts(&found),
+        ["PID: 20", "Memory: 0 B", "Container: abcdef123456789"]
+    );
+    assert_eq!(found.lists, []);
+}
+
+#[test]
+fn states_are_told_in_words() {
+    for (letter, words) in [
+        ('R', "Running"),
+        ('I', "Sleeping"),
+        ('D', "Waiting for the system"),
+        ('T', "Stopped"),
+        ('Z', "Ended, not collected"),
+        ('?', "?"),
+        ('\0', ""),
+        (' ', ""),
+    ] {
+        assert_eq!(state(letter), words, "{letter:?}");
+    }
+}
+
+#[test]
+fn long_lists_say_how_much_more_there_is() {
+    let mut details = Details::default();
+    details.add_list("Rows", (0..20).map(|at| at.to_string()));
+    assert_eq!(details.list("Rows").len(), 13);
+    assert_eq!(details.list("Rows")[12], "and 8 more");
+    details.add_list("None", []);
+    assert!(details.list("None").is_empty());
+    assert_eq!(details.fact("None"), None);
+    let mut thirteen = Details::default();
+    thirteen.add_list("Rows", (0..13).map(|at| at.to_string()));
+    assert_eq!(thirteen.list("Rows").len(), 13, "one more is no shorter");
+}
+
+#[test]
+fn several_rows_stand_for_each_process_once() {
+    let snap = machine();
+    let forest = Forest::new(&snap);
+    let mut state = TreeState::default();
+    let all = ProcessTable::expanded(&snap);
+    for row in all.rows.iter().filter(|row| row.expandable) {
+        state.expanded.insert(row.key.clone());
+    }
+    let first = ProcessTable::navigable(&snap, &forest, &mut state);
+    assert_eq!(first.chosen, [0]);
+    let keys: Vec<_> = first.rows.iter().map(|row| row.key.clone()).collect();
+    let at = |label: &str| first.rows.iter().position(|r| r.text() == label).unwrap();
+    // The repository, and all that is under it.
+    state.choose(keys[at("owner/repo")].clone());
+    state.extend(&keys, at("owner/repo") + 4);
+    let container = first
+        .rows
+        .iter()
+        .position(|row| row.pid == Some(20))
+        .unwrap();
+    state.flip(keys[container].clone());
+    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    assert_eq!(table.chosen.len(), 6);
+    let subject = table.subject.unwrap();
+    assert_eq!((subject.rows, &*subject.label), (6, "6 rows"));
+    let mut pids: Vec<_> = subject.targets.iter().map(|target| target.pid).collect();
+    pids.sort_unstable();
+    assert_eq!(pids, [10, 11, 12, 20]);
+    assert_eq!(table.details.title, "6 rows");
+    assert_eq!(table.details.fact("Processes"), Some("4"));
+    assert_eq!(table.details.fact("CPU"), Some("49%"));
+    assert_eq!(table.details.list("Rows").len(), 6);
 }
 
 /// The machine's table with everything open and `find`'s row selected.
@@ -312,11 +431,7 @@ fn home_is_the_sampled_machines() {
     let table = ProcessTable::expanded(&snap);
     assert_eq!(table.rows[1].text(), "~/repo");
     let found = details_for(&snap, |row| row.process.is_some_and(|p| p.pid == 11));
-    assert!(
-        found.context.starts_with("cwd ~/repo/sub"),
-        "{}",
-        found.context
-    );
+    assert_eq!(found.list("Folder"), ["~/repo/sub"]);
     // Grouping is rebuilt when it changes.
     let cache = process_tree::ForestCache::default();
     for process in &mut snap.procs {

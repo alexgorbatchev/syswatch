@@ -1,6 +1,6 @@
 //! What says that the past is shown, and leads through it.
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use ely_core::buttons::{Button, IconButton};
 use ely_core::primitives::{Icon, IconName};
@@ -11,15 +11,6 @@ use syswatch_core::format;
 use super::MainWindow;
 use crate::command::Command;
 use crate::components::{marked, quiet};
-
-fn ago(age: Duration) -> String {
-    let seconds = age.as_secs();
-    match seconds {
-        0..60 => format!("{seconds}s ago"),
-        60..3600 => format!("{}m {:02}s ago", seconds / 60, seconds % 60),
-        _ => format!("{}h {:02}m ago", seconds / 3600, seconds % 3600 / 60),
-    }
-}
 
 /// A strip over the views while they show the moment `at`.
 pub(super) fn strip(at: SystemTime, main: &Entity<MainWindow>, cx: &App) -> AnyElement {
@@ -54,7 +45,7 @@ pub(super) fn strip(at: SystemTime, main: &Entity<MainWindow>, cx: &App) -> AnyE
                 .color(colors.fg),
         )
         .child(format!("Looking back to {}", format::clock(at)))
-        .child(quiet(ago(age), cx))
+        .child(quiet(format!("{} ago", format::age(age)), cx))
         .child(div().flex_1())
         .child(step(
             "look-earlier",
@@ -76,17 +67,4 @@ pub(super) fn strip(at: SystemTime, main: &Entity<MainWindow>, cx: &App) -> AnyE
             ),
         )
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ages_are_told_in_two_units() {
-        let ago = |seconds| ago(Duration::from_secs(seconds));
-        assert_eq!(ago(7), "7s ago");
-        assert_eq!(ago(347), "5m 47s ago");
-        assert_eq!(ago(3_900), "1h 05m ago");
-    }
 }

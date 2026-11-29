@@ -4,19 +4,19 @@ use std::rc::Rc;
 
 use ely_core::layout::Scrollbar;
 use ely_core::menus::{ContextMenu, Menu};
-use ely_core::primitives::Tooltip;
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
-use ely_core::typography::Ellipsis;
 use gpui::{
-    div, point, prelude::*, px, AnyElement, App, Axis, Context, Div, Entity, EventEmitter,
-    FontWeight, Hsla, Pixels, Point, Render, ScrollStrategy, SharedString, StyledText, TextRun,
+    div, point, prelude::*, px, AnyElement, App, Axis, Context, Entity, EventEmitter, FontWeight,
+    Hsla, Pixels, Point, Render, ScrollHandle, ScrollStrategy, SharedString, StyledText, TextRun,
     UniformListScrollHandle, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, TreeRow};
+use syswatch_core::format;
 use syswatch_core::process_tree::{RowKey, Step, TreeState};
-use syswatch_core::procs::{branches_below, Details, ProcessRow, ProcessTable, Span, Subject};
+use syswatch_core::procs::{branches_below, ProcessRow, ProcessTable, Span, Subject};
 use syswatch_core::tone::Tone;
 
+use super::details;
 use super::row_menu::{self, Allowed, Asked};
 use crate::command::{Command, View};
 use crate::components::{chart, Panel, Trace};
@@ -36,7 +36,7 @@ const RECENT: usize = 5;
 const ICON: Pixels = px(18.);
 const ICON_GAP: Pixels = px(6.);
 const RECENT_WIDTH: Pixels = px(160.);
-/// Narrower windows leave out the history.
+/// Narrower lists leave out the history.
 const ROOM_FOR_RECENT: Pixels = px(900.);
 
 pub struct Processes {
@@ -45,6 +45,7 @@ pub struct Processes {
     table: Rc<ProcessTable>,
     scroll: UniformListScrollHandle,
     menu: Option<RowMenu>,
+    details: ScrollHandle,
 }
 
 /// A row's menu: what it was opened on, even when rows move meanwhile.
@@ -75,6 +76,7 @@ impl Processes {
             table: Rc::default(),
             scroll: UniformListScrollHandle::new(),
             menu: None,
+            details: ScrollHandle::new(),
         };
         this.rebuild(cx);
         this
@@ -98,6 +100,11 @@ impl Processes {
         let page = self.visible_rows().max(1);
         let step = match command {
             Command::Move(step) => step,
+            Command::Extend(step) => {
+                self.tree.step_extending(&self.keys(), step);
+                self.rebuild(cx);
+                return self.reveal();
+            }
             Command::PageUp => Step::Previous(page),
             Command::PageDown => Step::Next(page),
             Command::Expand if self.selected().is_some_and(|row| row.expanded) => return,
@@ -107,15 +114,23 @@ impl Processes {
             _ => return,
         };
         self.step(step, cx);
+        self.reveal();
+    }
+
+    /// Scroll to the selected row.
+    fn reveal(&self) {
         if let Some(selected) = self.table.selected {
             self.scroll
                 .scroll_to_item(selected, ScrollStrategy::Nearest);
         }
     }
 
+    fn keys(&self) -> Vec<RowKey> {
+        self.table.rows.iter().map(|row| row.key.clone()).collect()
+    }
+
     fn step(&mut self, step: Step, cx: &mut Context<Self>) {
-        let keys: Vec<RowKey> = self.table.rows.iter().map(|row| row.key.clone()).collect();
-        self.tree.step(&keys, step);
+        self.tree.step(&self.keys(), step);
         self.rebuild(cx);
     }
 
@@ -123,13 +138,21 @@ impl Processes {
         self.table.rows.get(self.table.selected?)
     }
 
-    fn select(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.tree.selected = self.table.rows.get(row).map(|row| row.key.clone());
+    fn select(&mut self, row: usize, press: Press, cx: &mut Context<Self>) {
+        let Some(key) = self.table.rows.get(row).map(|row| row.key.clone()) else {
+            return;
+        };
+        match press {
+            Press::Alone => self.tree.choose(key),
+            Press::Stretch => self.tree.extend(&self.keys(), row),
+            Press::Along => self.tree.flip(key),
+        }
+        self.details = ScrollHandle::new();
         self.rebuild(cx);
     }
 
     fn toggle(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.select(row, cx);
+        self.select(row, Press::Alone, cx);
         self.step(Step::Toggle, cx);
     }
 
@@ -153,9 +176,11 @@ impl Processes {
         self.rebuild(cx);
     }
 
-    /// Select a row and open its menu.
+    /// Open the menu of the chosen rows on one of them, or of another one.
     fn open_menu(&mut self, row: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.select(row, cx);
+        if !self.table.chosen.contains(&row) {
+            self.select(row, Press::Alone, cx);
+        }
         let number = self.menu.as_ref().map_or(0, |menu| menu.number) + 1;
         self.menu = self.table.subject.clone().map(|subject| RowMenu {
             subject,
@@ -207,6 +232,7 @@ impl Processes {
         let small = cx.theme().text_size(TextSize::Xs);
         let (labels, cells) = (painter.clone(), painter);
         let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
+        let chosen = self.table.chosen.clone();
         ColumnTree::new("processes", rows)
             .title("Name", move |title| {
                 // Over the labels, past the chevrons.
@@ -220,9 +246,13 @@ impl Processes {
             .label(move |row, _, _| labels.label(row))
             .cell(move |row, column, _, cx| cells.cell(row, column, cx))
             .selected(self.table.selected)
+            .also_selected(move |row| chosen.contains(&row))
             .row_height(ROW)
             .track_scroll(&self.scroll)
-            .on_select(move |row, _, cx| select.update(cx, |this, cx| this.select(row, cx)))
+            .on_select(move |row, window, cx| {
+                let press = Press::of(window, cx);
+                select.update(cx, |this, cx| this.select(row, press, cx));
+            })
             .on_toggle(move |row, _, _, cx| toggle.update(cx, |this, cx| this.toggle(row, cx)))
             .on_secondary(move |row, at, _, cx| {
                 menu.update(cx, |this, cx| this.open_menu(row, at, cx));
@@ -233,31 +263,27 @@ impl Processes {
     }
 }
 
-/// What the selected row is made of.
-pub(super) fn details(details: &Details, cx: &App) -> Div {
-    let theme = cx.theme();
-    let colors = &theme.colors;
-    let line = |id: &'static str, content: &str, color: Hsla| {
-        let content = SharedString::from(content.to_owned());
-        div()
-            .id(id)
-            .min_w_0()
-            .text_color(color)
-            .child(Ellipsis::new(content.clone()))
-            .when(!content.is_empty(), |line| {
-                line.tooltip(Tooltip::text(content))
-            })
-    };
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .pt_2()
-        .border_t_1()
-        .border_color(colors.border)
-        .text_size(theme.text_size(TextSize::Sm))
-        .child(line("details-summary", &details.summary, colors.fg))
-        .child(line("details-context", &details.context, colors.fg_subtle))
+/// How a press on a row chooses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Press {
+    Alone,
+    /// With every row up to where the choice began.
+    Stretch,
+    /// With the others.
+    Along,
+}
+
+impl Press {
+    pub fn of(window: &Window, cx: &App) -> Self {
+        let modifiers = window.modifiers();
+        if modifiers.shift {
+            Self::Stretch
+        } else if modifiers.secondary(cx) {
+            Self::Along
+        } else {
+            Self::Alone
+        }
+    }
 }
 
 /// The icon in its own slot and the label as one run of text, so a long name is
@@ -314,7 +340,7 @@ struct Painter {
 
 impl Painter {
     fn color(&self, row: usize, on: Tone) -> Hsla {
-        if self.table.selected == Some(row) {
+        if self.table.chosen.contains(&row) {
             selected_tone(on, &self.colors)
         } else {
             tone(on, &self.colors)
@@ -339,7 +365,7 @@ impl Painter {
             CPU if row.cpu.tone == Tone::Good => (row.cpu.text.clone(), row.tone()),
             CPU => (row.cpu.text.clone(), row.cpu.tone),
             MEMORY => (row.memory.text.clone(), row.memory.tone),
-            RECENT => return self.recent(row, self.table.selected == Some(at), cx),
+            RECENT => return self.recent(row, self.table.chosen.contains(&at), cx),
             _ => return div().into_any_element(),
         };
         div()
@@ -403,7 +429,8 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<Column> {
 
 impl Render for Processes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tree = self.tree(window.viewport_size().width, cx);
+        let width = window.viewport_size().width;
+        let tree = self.tree(details::list_width(width), cx);
         let request = self.menu.as_mut().and_then(RowMenu::request);
         let tree = ContextMenu::new("row-menu", self.menu(cx))
             .manual(request)
@@ -414,17 +441,21 @@ impl Render for Processes {
             Scrollbar::new("processes-bar", &state.base_handle, Axis::Vertical)
         };
         let color = cx.theme().colors.fg_muted;
-        Panel::new(View::Processes.title())
+        let past = self.monitor.read(cx).look().map(|look| look.at);
+        let panel = Panel::new(View::Processes.title())
             .icon(View::Processes.icon(), color)
             .note(format!(
                 "{} groups · {} processes",
                 self.table.groups, self.table.pids
             ))
-            .size_full()
             .child(div().relative().flex_1().min_h_0().child(tree).child(
                 // Beside the rows, not their titles.
                 div().absolute().top(ROW).bottom_0().right_0().child(bar),
-            ))
-            .child(details(&self.table.details, cx))
+            ));
+        let panel = match past {
+            Some(at) => panel.aside(format!("at {}", format::clock(at))),
+            None => panel,
+        };
+        details::with(panel, &self.table.details, &self.details, width, cx)
     }
 }

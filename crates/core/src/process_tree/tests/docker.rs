@@ -19,7 +19,7 @@ fn docker_snapshot() -> Snapshot {
     procs[5].ppid = 21;
     procs[6].docker_container = Some("b".repeat(64));
     for p in &mut procs {
-        p.cwd = Some(format!("/work/{}", p.pid));
+        p.cwd = Some(format!("/work{}", p.pid));
         p.mem_rss = 1024 * 1024;
     }
     procs[4].project = Some(crate::collect::ProjectIdentity {

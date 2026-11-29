@@ -24,7 +24,7 @@ chart also shows its view, and every view is in the View menu on macOS.
 | Processes | The process tree alone |
 
 A taller window gives its space to processes, or to a page's chart. Cards stack in
-narrower windows, and content that does not fit scrolls. Windows under 900 pixels
+narrower windows, and content that does not fit scrolls. Lists under 900 pixels
 wide leave out the CPU history column. The toolbar shows only icons when its
 labels do not fit.
 
@@ -42,6 +42,7 @@ the uptime, and under 900 the range of the charts shows as an icon.
 | `p` | Pause or resume sampling |
 | `?` | Show or hide the shortcuts |
 | `↑` `↓` or `k` `j` | Select a process row |
+| `Shift` with `↑` `↓` `Home` `End` | Select every row on the way |
 | `PgUp` `PgDn` | Select a screenful away |
 | `Home` `End` | Select the first or last row |
 | `Enter` or `Space` | Expand or collapse the row |
@@ -53,12 +54,15 @@ the uptime, and under 900 the range of the charts shows as an icon.
 | `Ctrl`/`Cmd` with `W` | Close the window |
 | `Ctrl`/`Cmd` with `Q` | Quit |
 
-Click a row to select it and double-click it to expand it. The line under the list
-describes the selected row; hover over it to read all of it.
+Click a row to select it and double-click it to expand it. `Shift` with a click
+selects every row from the last one clicked, and `Ctrl`/`Cmd` with a click adds a row or
+leaves it out. [Details](#details) of what is selected are always open beside the list,
+or under it in windows less than 960 pixels wide. The first row is selected at first.
 
 ## Row menu
 
-Right-click a row to select it and open its menu.
+Right-click a row to select it and open its menu. Right-click one of several selected
+rows for a menu of them all, which ends their processes.
 
 | Item | Does |
 | :--- | :--- |
@@ -67,8 +71,8 @@ Right-click a row to select it and open its menu.
 | Copy | Copies the name, or the PID, command, program path or folder path where the row has one |
 | Open Folder | Opens the process's working directory, or the folder, checkout or only checkout the row stands for |
 | Show Program in Files (Finder on macOS) | Shows the one program the row's processes run, while it is still on disk |
-| Terminate | Asks every process in the row to exit (`SIGTERM`) |
-| Force Quit | Ends every process in the row at once (`SIGKILL`) |
+| Terminate | Asks every process in the row, or in all selected rows, to exit (`SIGTERM`) |
+| Force Quit | Ends every one of them at once (`SIGKILL`) |
 
 Terminate and Force Quit ask first, and name how many processes end and where. They
 act on the processes the row had when its menu opened. A process that exited since
@@ -83,7 +87,9 @@ while it is not connected.
 
 The computer menu in the toolbar shows this computer and the saved hosts. Choosing a
 host connects to it, and it stays connected while others are shown. Each computer
-keeps its own history, selection and pause.
+keeps its own history, selection and pause. A bar over the views names the host they are
+of, with its system, uptime and whether SysWatch is installed there, and leads back to
+this computer.
 
 ### Adding hosts
 
@@ -159,7 +165,8 @@ that. Local repositories match by name and directories by how they are written f
 home directory. CPU is each computer's share of itself, so every computer has a column
 and none are added up; rows rank by the busiest. Where the columns do not fit, the
 busiest computer and its CPU are shown instead. Computers that are not connected are
-left out of the list. A row's menu shows its computer, where its processes can be ended.
+left out of the list. A row's menu shows its computer and ends its processes, on every
+computer it is on; the confirmation says how many on each.
 
 ## Charts
 
@@ -192,7 +199,7 @@ Point at a chart to read its values at a moment. Every chart of the view marks i
 Press a chart to see the computer as it was then: every view, the processes with
 their tree, and the details of each. A strip under the toolbar names the moment, with
 buttons to earlier and later ones and back to the present; `[`, `]` and `Esc` do the
-same. `[` also looks back from the present.
+same. `[` also looks back from the present. The process list names the moment too.
 
 Charts stay where they were when the moment was picked and mark it. Measuring and
 recording go on meanwhile, each computer on its own, and a host that was lost can still
@@ -285,6 +292,12 @@ without contacting the remote. Repositories without one combine by directory
 name. Checkout rows distinguish worktrees and combine their subdirectories.
 Projects combine users; details list them. Discovery is cached for 30 seconds.
 
+Outside repositories processes group by folder. Folders under one folder of the home
+directory, or of the root, share a row, named after the deepest folder that holds them
+all, and nest in it as they do on disk. The home directory itself has a row of its own,
+and the root is no location. `(deleted)` marks a folder that was removed while processes
+work in it, such as a worktree; without it there is nothing to tell its repository by.
+
 ### Tools and helpers
 
 Parent processes attribute helpers to the tool that started them within a
@@ -307,9 +320,15 @@ as host processes.
 
 ### Details
 
-The two lines under the tree describe the selection: owners and executables for a
-group; parent, user, threads, state, virtual size, working directory, owning tool
-and command for a process.
+Details tell what the selected row is and uses. What is not known is left out.
+
+- **A process**: its PID, parent, owning tool and user; its state, CPU, memory, disk
+  activity, GPU and threads; peak, swapped and reserved memory; how long it has run; its
+  repository, container, folder, program and whole command.
+- **A group**: how many processes it has and what they use together, their users, the
+  busiest five, every checkout of a repository and the programs.
+- **Several rows**: the same for all of them, each process counted once though one row
+  holds another.
 
 ## Command
 

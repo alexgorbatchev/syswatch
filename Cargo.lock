@@ -2269,7 +2269,7 @@ dependencies = [
 [[package]]
 name = "gpui-components"
 version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/gpui-components?rev=ccf5b629c17e9f5637af5cc171277b1978869ece#ccf5b629c17e9f5637af5cc171277b1978869ece"
+source = "git+https://github.com/alexgorbatchev/gpui-components?rev=ee3cc1eb1c07d2f56c712c643de4aa3e7c512975#ee3cc1eb1c07d2f56c712c643de4aa3e7c512975"
 dependencies = [
  "ely-core",
  "gpui-pre",
@@ -5823,7 +5823,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.2",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

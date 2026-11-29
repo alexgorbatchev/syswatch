@@ -7,12 +7,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::collect::{ProcTick, ProcessScope, Snapshot};
 
+pub(crate) mod choice;
 mod docker;
 mod icons;
 mod location;
 mod ownership;
 mod tree;
 
+use choice::Choice;
 use ownership::{Ownership, OwnershipIndex};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -406,6 +408,52 @@ impl ForestCache {
     }
 }
 
+/// A folder that processes work in or under.
+#[derive(Clone, Copy)]
+struct Folder<'s> {
+    path: &'s str,
+    /// Those that work in it say that it is gone.
+    deleted: bool,
+}
+
+impl<'s> Folder<'s> {
+    fn of(process: &'s ProcTick) -> Option<Self> {
+        let (path, deleted) = location::directory(process)?;
+        Some(Self { path, deleted })
+    }
+
+    fn of_all(processes: &[&'s ProcTick]) -> Option<Self> {
+        let folders = processes.iter().filter_map(|process| Self::of(process));
+        folders.reduce(Self::with)
+    }
+
+    /// The one that holds both.
+    fn with(self, other: Self) -> Self {
+        let path = location::common(self.path, other.path);
+        Self {
+            path,
+            // Processes elsewhere under it tell nothing of the folder itself.
+            deleted: match (self.path == path, other.path == path) {
+                (true, true) => self.deleted && other.deleted,
+                (true, false) => self.deleted,
+                (false, true) => other.deleted,
+                (false, false) => false,
+            },
+        }
+    }
+
+    fn label(self, home: Option<&str>) -> String {
+        let deleted = if self.deleted { " (deleted)" } else { "" };
+        format!("{}{deleted}", display_path(self.path, home))
+    }
+}
+
+/// The folder a row stands for, while it is still there.
+pub(crate) fn folder_of(row: &TreeRow<'_>) -> Option<String> {
+    let folder = Folder::of_all(&row.members)?;
+    (!folder.deleted).then(|| folder.path.to_owned())
+}
+
 fn partition<'s, M>(
     mode: GroupMode,
     home: Option<&str>,
@@ -413,7 +461,7 @@ fn partition<'s, M>(
     ownership: &Ownership<'s, '_>,
 ) -> Vec<Part<M>> {
     // The flag records whether any member's owner is still on disk.
-    let mut grouped: BTreeMap<GroupKey, (Part<M>, bool)> = BTreeMap::new();
+    let mut grouped: BTreeMap<GroupKey, (Part<M>, bool, Option<Folder<'s>>)> = BTreeMap::new();
     for (member, process) in procs {
         let owner = ownership.owner(process);
         let (identity, owner_label, owner_icon) = application(owner);
@@ -429,7 +477,11 @@ fn partition<'s, M>(
         } else {
             (GroupKey::Application { identity }, owner_label, owner_icon)
         };
-        let (group, live) = grouped.entry(key.clone()).or_insert_with(|| {
+        let folder = match key {
+            GroupKey::Directory { .. } => Folder::of(process),
+            _ => None,
+        };
+        let (group, live, shared) = grouped.entry(key.clone()).or_insert_with(|| {
             (
                 Part {
                     key,
@@ -438,15 +490,21 @@ fn partition<'s, M>(
                     members: Vec::new(),
                 },
                 false,
+                folder,
             )
         });
         group.members.push(member);
         *live |= live_owner;
+        if let (Some(shared), Some(folder)) = (shared, folder) {
+            *shared = shared.with(folder);
+        }
     }
     grouped
         .into_values()
-        .map(|(mut group, live)| {
-            if live && group.label.ends_with(" (deleted)") {
+        .map(|(mut group, live, folder)| {
+            if let Some(folder) = folder {
+                group.label = folder.label(home);
+            } else if live && group.label.ends_with(" (deleted)") {
                 group.label.truncate(group.label.len() - " (deleted)".len());
             }
             group
@@ -535,6 +593,10 @@ pub enum RowKey {
 pub struct TreeState {
     pub selected: Option<RowKey>,
     pub expanded: HashSet<RowKey>,
+    /// The rows chosen along with the selected one.
+    pub also: Vec<RowKey>,
+    /// Where a stretch of chosen rows begins.
+    anchor: Option<RowKey>,
     /// Previous visible order and selected membership for process-list churn.
     previous_rows: Vec<RowKey>,
     selected_members: Vec<RowKey>,
@@ -608,9 +670,39 @@ impl TreeState {
     /// Store a reconciled selection and return the visible row keys.
     pub fn apply(&mut self, reconciled: Reconciled) -> Vec<RowKey> {
         self.selected = reconciled.selected;
+        self.also
+            .retain(|key| reconciled.keys.contains(key) && Some(key) != self.selected.as_ref());
         self.selected_members = reconciled.members;
         self.previous_rows = reconciled.keys.clone();
         reconciled.keys
+    }
+
+    fn choice(&mut self) -> Choice<'_, RowKey> {
+        Choice {
+            selected: &mut self.selected,
+            also: &mut self.also,
+            anchor: &mut self.anchor,
+        }
+    }
+
+    /// Choose one row.
+    pub fn choose(&mut self, key: RowKey) {
+        self.choice().one(key);
+    }
+
+    /// Choose every row from where the choice began to `row`.
+    pub fn extend(&mut self, keys: &[RowKey], row: usize) {
+        self.choice().extend(keys, row);
+    }
+
+    /// Add a row to the chosen ones, or leave it out.
+    pub fn flip(&mut self, key: RowKey) {
+        self.choice().flip(key);
+    }
+
+    /// Whether a row is chosen.
+    pub fn is_chosen(&self, key: &RowKey) -> bool {
+        self.selected.as_ref() == Some(key) || self.also.contains(key)
     }
 
     /// Open or close `key` and every branch in `below`.
@@ -627,14 +719,15 @@ impl TreeState {
     /// Return the selection to the first row, forgetting what it followed.
     pub fn clear_selection(&mut self) {
         self.selected = None;
+        self.also.clear();
+        self.anchor = None;
         self.selected_members.clear();
         self.previous_rows.clear();
     }
 
-    pub fn step(&mut self, keys: &[RowKey], step: Step) {
-        let Some(last) = keys.len().checked_sub(1) else {
-            return;
-        };
+    /// Where a step leads, opening or closing a row for [`Step::Toggle`].
+    fn stepped(&mut self, keys: &[RowKey], step: Step) -> Option<usize> {
+        let last = keys.len().checked_sub(1)?;
         let current = self
             .selected
             .as_ref()
@@ -653,10 +746,24 @@ impl TreeState {
                 current
             }
         };
-        self.selected = Some(keys[index].clone());
+        Some(index)
+    }
+
+    pub fn step(&mut self, keys: &[RowKey], step: Step) {
+        if let Some(index) = self.stepped(keys, step) {
+            self.choose(keys[index].clone());
+        }
+    }
+
+    /// Step with every row on the way chosen.
+    pub fn step_extending(&mut self, keys: &[RowKey], step: Step) {
+        if let Some(index) = self.stepped(keys, step) {
+            self.extend(keys, index);
+        }
     }
 }
 
+#[derive(Clone)]
 pub struct TreeRow<'s> {
     pub key: RowKey,
     pub label: String,
@@ -786,7 +893,7 @@ impl<'s, 'f> Tree<'s, 'f> {
                 GroupKey::Docker => docker::append(&mut rows, &build, group),
                 GroupKey::Project { .. } => build.append_checkouts(&mut rows, group),
                 GroupKey::Directory { .. } => {
-                    build.append_applications(&mut rows, &group.members, &key, 1)
+                    build.append_folder(&mut rows, &group.members, (&key, &group.key), 1)
                 }
                 GroupKey::Application { .. } => tree::append(&mut rows, &build, group, &key, 1),
             }
@@ -893,24 +1000,117 @@ impl<'s> Build<'s, '_> {
             &self.ownership,
         );
         for app in rank(self.snap, self.order, parts) {
-            let key = RowKey::Application(Box::new(context.clone()), app.key.clone());
-            let row = TreeRow {
+            self.append_application(rows, &app, context, depth);
+        }
+    }
+
+    fn append_application(
+        &self,
+        rows: &mut Vec<TreeRow<'s>>,
+        app: &TreeGroup<'s>,
+        context: &RowKey,
+        depth: usize,
+    ) {
+        let key = RowKey::Application(Box::new(context.clone()), app.key.clone());
+        let row = TreeRow {
+            key: key.clone(),
+            label: app.label.clone(),
+            icon: app.icon,
+            depth,
+            totals: app.totals,
+            count: app.members.len(),
+            process: None,
+            owner: None,
+            members: app.members.clone(),
+            group: app.key.clone(),
+        }
+        .collapse_single(&self.ownership);
+        let expandable = row.process.is_none();
+        rows.push(row);
+        if expandable && self.expansion.contains(&key) {
+            tree::append(rows, self, app, &key, depth + 1);
+        }
+    }
+
+    /// The applications in the folder that `procs` share, and the folders in it.
+    fn append_folder(
+        &self,
+        rows: &mut Vec<TreeRow<'s>>,
+        procs: &[&'s ProcTick],
+        (context, root): (&RowKey, &GroupKey),
+        depth: usize,
+    ) {
+        let Some(folder) = Folder::of_all(procs) else {
+            return;
+        };
+        let mut here = Vec::new();
+        let mut below: BTreeMap<&str, Vec<&'s ProcTick>> = BTreeMap::new();
+        for &process in procs {
+            let Some((path, _)) = location::directory(process) else {
+                continue;
+            };
+            match path[folder.path.len()..].trim_start_matches('/') {
+                "" => here.push(process),
+                rest => {
+                    let name = rest.split('/').next().unwrap_or(rest);
+                    below.entry(name).or_default().push(process);
+                }
+            }
+        }
+        let parts = partition(
+            GroupMode::Application,
+            None,
+            here.into_iter().map(|process| (process, process)),
+            &self.ownership,
+        );
+        let mut entries: Vec<_> = rank(self.snap, self.order, parts)
+            .into_iter()
+            .map(|app| (app, None))
+            .collect();
+        for members in below.into_values() {
+            let Some(inner) = Folder::of_all(&members) else {
+                continue;
+            };
+            let group = TreeGroup {
+                key: root.clone(),
+                // Within the folder above.
+                label: Folder {
+                    path: inner.path[folder.path.len()..].trim_start_matches('/'),
+                    ..inner
+                }
+                .label(None),
+                icon: '\u{f07b}',
+                totals: Totals::of(self.snap, members.iter().copied()),
+                members,
+            };
+            entries.push((group, Some(inner.path)));
+        }
+        entries.sort_by(|(a, _), (b, _)| {
+            system_only(&a.members)
+                .cmp(&system_only(&b.members))
+                .then_with(|| usage_order(self.order, &a.totals, &a.label, &b.totals, &b.label))
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        for (entry, inner) in entries {
+            let Some(path) = inner else {
+                self.append_application(rows, &entry, context, depth);
+                continue;
+            };
+            let key = RowKey::Directory(root.clone(), path.to_owned());
+            rows.push(TreeRow {
                 key: key.clone(),
-                label: app.label.clone(),
-                icon: app.icon,
+                label: entry.label,
+                icon: entry.icon,
                 depth,
-                totals: app.totals,
-                count: app.members.len(),
+                totals: entry.totals,
+                count: entry.members.len(),
                 process: None,
                 owner: None,
-                members: app.members.clone(),
-                group: app.key.clone(),
-            }
-            .collapse_single(&self.ownership);
-            let expandable = row.process.is_none();
-            rows.push(row);
-            if expandable && self.expansion.contains(&key) {
-                tree::append(rows, self, &app, &key, depth + 1);
+                members: entry.members.clone(),
+                group: root.clone(),
+            });
+            if self.expansion.contains(&key) {
+                self.append_folder(rows, &entry.members, (&key, root), depth + 1);
             }
         }
     }

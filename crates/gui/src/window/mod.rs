@@ -9,7 +9,10 @@ mod connection;
 mod cursor;
 mod dashboard;
 mod desktop;
+mod details;
+mod ending;
 mod fleet;
+mod host_bar;
 mod host_form;
 mod host_list;
 mod look;
@@ -21,10 +24,8 @@ mod settings;
 mod shortcuts;
 mod toolbar;
 
-use ely_core::buttons::{Button, ButtonVariant};
 use ely_core::feedback::{Toast, ToastViewport, Toaster};
 use ely_core::forms::{InputEvent, TextInput};
-use ely_core::overlays::Dialog as Ely;
 use ely_core::primitives::{lent, Severity};
 use ely_core::shell::ResizeBorder;
 use ely_core::theme::{ActiveTheme as _, Radius, TextSize};
@@ -32,8 +33,8 @@ use gpui::{
     div, prelude::*, AnyElement, App, Context, Decorations, Entity, FocusHandle, Focusable,
     KeyDownEvent, Render, ScrollHandle, StyleRefinement, Window,
 };
+use syswatch_core::fleet::Subject as AcrossHosts;
 use syswatch_core::format;
-use syswatch_core::procs::Subject;
 use syswatch_core::remote::{Host, Status};
 use syswatch_core::signal::Signal;
 
@@ -41,13 +42,14 @@ use crate::command::{
     command, AddHost, CloseWindow, Command, ManageHosts, Minimize, Show, ShowSettings,
     ShowShortcuts, TogglePause, View,
 };
-use crate::components::{message, scrolled};
+use crate::components::scrolled;
 use crate::hosts::Hosts;
-use crate::layout::{cards_height, GAP, MIN_PROCESSES};
+use crate::layout::{cards_height, processes_height, GAP};
 use crate::monitor::{Monitor, NotInstalled, Signalled};
 use crate::preferences::Preferences;
 use crate::{theme, FONT};
 use dashboard::Dashboard;
+use ending::Ending;
 use fleet::{Fleet, Member};
 use host_form::{HostForm, Saved};
 pub use processes::Processes;
@@ -104,12 +106,7 @@ enum Dialog {
     Form(Entity<HostForm>),
     /// Install the copy that comes with the app on the host shown.
     Install,
-    End {
-        signal: Signal,
-        subject: Box<Subject>,
-        /// The machine's name and the machine.
-        on: (String, Entity<Monitor>),
-    },
+    End(Ending),
 }
 
 /// What the toolbar says about the machines.
@@ -153,6 +150,7 @@ impl MainWindow {
                     this.connect(at, true, cx);
                 }
             }
+            fleet::Asked::End { signal, subject } => this.end_on(*signal, subject, cx),
         })
         .detach();
         cx.observe(&preferences, |this, _, cx| {
@@ -344,6 +342,7 @@ impl MainWindow {
                 self.open_form(form, cx);
             }
             Command::Move(_)
+            | Command::Extend(_)
             | Command::PageUp
             | Command::PageDown
             | Command::Expand
@@ -354,6 +353,7 @@ impl MainWindow {
                 self.fleet.update(cx, |fleet, cx| fleet.run(command, cx));
             }
             Command::Move(_)
+            | Command::Extend(_)
             | Command::PageUp
             | Command::PageDown
             | Command::Expand
@@ -553,20 +553,44 @@ impl MainWindow {
     fn asked(&mut self, asked: Asked, on: &Entity<Monitor>, cx: &mut Context<Self>) {
         match asked {
             Asked::End { signal, subject } => {
-                let on = (self.name(cx), on.clone());
-                let subject = Box::new(subject);
-                self.open(
-                    Dialog::End {
-                        signal,
-                        subject,
-                        on,
-                    },
-                    cx,
-                );
+                let on = ending::On {
+                    name: self.name(cx),
+                    monitor: on.clone(),
+                    targets: subject.targets,
+                };
+                let ending = Ending {
+                    signal,
+                    label: subject.label,
+                    rows: subject.rows,
+                    on: vec![on],
+                };
+                self.open(Dialog::End(ending), cx);
             }
             Asked::Open(path) => desktop::open(&path, cx),
             Asked::Reveal(path) => desktop::reveal(&path, cx),
         }
+    }
+
+    /// Ask whether to end processes of several machines.
+    fn end_on(&mut self, signal: Signal, subject: &AcrossHosts, cx: &mut Context<Self>) {
+        let on = subject.on.iter().filter_map(|on| {
+            let machine = self
+                .machines
+                .iter()
+                .find(|machine| machine.name() == on.id)?;
+            Some(ending::On {
+                name: on.name.clone(),
+                monitor: machine.monitor.clone(),
+                targets: on.targets.clone(),
+            })
+        });
+        let ending = Ending {
+            signal,
+            label: subject.label.clone(),
+            rows: subject.rows,
+            on: on.collect(),
+        };
+        self.open(Dialog::End(ending), cx);
     }
 
     /// Say what became of processes that were to end.
@@ -709,39 +733,7 @@ impl MainWindow {
                 let name = self.machines[self.shown].name();
                 connection::install(name, &main, cx)
             }
-            Dialog::End {
-                signal,
-                subject,
-                on: (machine, monitor),
-            } => {
-                let (title, what) = row_menu::question(*signal, subject, machine);
-                let (monitor, targets) = (monitor.clone(), subject.targets.clone());
-                let signal = *signal;
-                let verb = match signal {
-                    Signal::Terminate => "Terminate",
-                    Signal::Kill => "Force Quit",
-                };
-                Ely::new("end", title, move |_, cx| {
-                    main.update(cx, |main, cx| main.close_dialog(cx));
-                })
-                .child(message(what, cx))
-                .action(|close| {
-                    Button::new("end-cancel", "Cancel")
-                        .variant(ButtonVariant::Ghost)
-                        .on_click(move |_, window, cx| close(window, cx))
-                })
-                .action(move |close| {
-                    Button::new("end-confirm", verb)
-                        .variant(ButtonVariant::Danger)
-                        .on_click(move |_, window, cx| {
-                            close(window, cx);
-                            monitor.update(cx, |monitor, cx| {
-                                monitor.signal(signal, targets.clone(), cx);
-                            });
-                        })
-                })
-                .into_any_element()
-            }
+            Dialog::End(ending) => ending::dialog(ending, &main, cx),
         })
     }
 
@@ -809,6 +801,10 @@ impl MainWindow {
             let page = connection::page(host, status, &cx.entity(), cx);
             return content.child(page).into_any_element();
         }
+        let bar = machine.host.as_ref().map(|host| {
+            let snap = monitor.shown().map(|snap| &**snap);
+            host_bar::bar(host, status, snap, &cx.entity(), cx)
+        });
         let past = monitor
             .look()
             .map(|look| look::strip(look.at, &cx.entity(), cx));
@@ -818,6 +814,7 @@ impl MainWindow {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .children(bar)
             .children(banner)
             .children(past)
             .child(self.views(machine, window))
@@ -826,7 +823,8 @@ impl MainWindow {
 
     fn views(&self, machine: &Machine, window: &Window) -> AnyElement {
         let (dashboard, processes) = (machine.dashboard.clone(), machine.processes.clone());
-        let cards = cards_height(window.viewport_size().width);
+        let width = window.viewport_size().width;
+        let (cards, least) = (cards_height(width), processes_height(width));
         let fill = || StyleRefinement::default().size_full();
         let content = div().flex_1().min_h_0();
         match self.view {
@@ -838,7 +836,7 @@ impl MainWindow {
                         .flex()
                         .flex_col()
                         .h_full()
-                        .min_h(cards + MIN_PROCESSES + GAP * 3.)
+                        .min_h(cards + least + GAP * 3.)
                         .p(GAP)
                         .gap(GAP)
                         .child(
@@ -846,12 +844,8 @@ impl MainWindow {
                                 .cached(StyleRefinement::default().flex_none().w_full().h(cards)),
                         )
                         .child(
-                            processes.cached(
-                                StyleRefinement::default()
-                                    .flex_1()
-                                    .w_full()
-                                    .min_h(MIN_PROCESSES),
-                            ),
+                            processes
+                                .cached(StyleRefinement::default().flex_1().w_full().min_h(least)),
                         ),
                 ))
                 .into_any_element(),

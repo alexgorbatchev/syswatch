@@ -8,10 +8,11 @@ use ely_core::primitives::IconName;
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
 use gpui::{
     div, prelude::*, px, AnyElement, App, Axis, ClipboardItem, Context, FontWeight, Hsla, Pixels,
-    Point, ScrollStrategy,
+    Point, ScrollStrategy, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, TreeRow};
-use syswatch_core::fleet::{Row, Table};
+use syswatch_core::fleet::{Row, Subject, Table};
+use syswatch_core::signal::Signal;
 use syswatch_core::tone::Tone;
 
 use super::{Asked, Fleet};
@@ -19,23 +20,25 @@ use crate::command::View;
 use crate::components::Panel;
 use crate::layout::{GAP, PANEL_PADDING, ROW};
 use crate::theme::{selected_tone, tone};
-use crate::window::processes::{details, key_menu_place, row_label};
+use crate::window::ending;
+use crate::window::processes::{key_menu_place, row_label, Press};
 
 const COUNT: Pixels = px(84.);
 const MEMORY: Pixels = px(100.);
-const MACHINE: Pixels = px(112.);
-const BUSIEST: Pixels = px(220.);
+/// The least a machine's column takes.
+const MACHINE: Pixels = px(72.);
+/// Between a column's name and the one before it.
+const BETWEEN: Pixels = px(20.);
+/// How wide the font's characters are, as a share of its size.
+const ADVANCE: f32 = 0.6;
 const LAST: Pixels = px(12.);
 /// Clear of the scrollbar.
 const END: Pixels = px(14.);
 /// The least that names get where each machine has a column.
 const NAMES: Pixels = px(320.);
-/// What fits in a machine's column.
-const MACHINE_NAME: usize = 13;
-
 /// A row's menu: what it was opened on, even when rows move meanwhile.
 pub(super) struct RowMenu {
-    pub row: Row,
+    pub subject: Subject,
     /// Counts openings.
     pub number: u64,
     /// Where it is to open. Told once: a list that comes back on screen would open
@@ -49,20 +52,19 @@ impl RowMenu {
     }
 }
 
-/// Whether each machine has a column of its own in a window this wide.
-fn has_columns(machines: usize, width: Pixels) -> bool {
-    let room = width - (GAP + PANEL_PADDING) * 2. - COUNT - MEMORY - LAST - END;
-    MACHINE * machines as f32 + NAMES <= room
+/// The width that `characters` take with a column's space.
+fn taken(characters: usize, size: Pixels) -> Pixels {
+    (size * ADVANCE * characters as f32 + BETWEEN).ceil()
 }
 
-fn cut(name: &str) -> String {
-    match name.char_indices().nth(MACHINE_NAME) {
-        Some((end, _)) => {
-            let end = name[..end].char_indices().last().map_or(0, |(at, _)| at);
-            format!("{}…", &name[..end])
-        }
-        None => name.to_owned(),
-    }
+/// The width of each machine's column, where a list `width` wide has room for
+/// them all.
+fn own_columns(names: &[String], size: Pixels, width: Pixels) -> Option<Vec<Pixels>> {
+    let wide = |name: &String| taken(name.chars().count(), size).max(MACHINE);
+    let columns: Vec<_> = names.iter().map(wide).collect();
+    let room = width - (GAP + PANEL_PADDING) * 2. - COUNT - MEMORY - LAST - END - NAMES;
+    let all = columns.iter().fold(px(0.), |all, width| all + *width);
+    (all <= room).then_some(columns)
 }
 
 /// Draws the list's labels and cells.
@@ -76,7 +78,7 @@ struct Painter {
 
 impl Painter {
     fn color(&self, row: usize, on: Tone) -> Hsla {
-        if self.table.selected == Some(row) {
+        if self.table.chosen.contains(&row) {
             selected_tone(on, &self.colors)
         } else {
             tone(on, &self.colors)
@@ -118,7 +120,7 @@ impl Painter {
                 true => share.text.clone(),
                 // Idle everywhere.
                 false if share.cpu.is_some_and(|cpu| cpu < 0.5) => share.text.clone(),
-                false => format!("{} {:>5}", cut(&self.names[machine]), share.text),
+                false => format!("{} {:>5}", self.names[machine], share.text),
             };
             return text(content, on);
         }
@@ -140,7 +142,12 @@ fn tree_row(row: &Row) -> TreeRow {
     }
 }
 
-fn columns(names: &[String], own: bool, colors: &Palette) -> Vec<Column> {
+fn columns(
+    names: &[String],
+    own: Option<Vec<Pixels>>,
+    size: Pixels,
+    colors: &Palette,
+) -> Vec<Column> {
     let readout = |title: String, width: Pixels| {
         Column::new(title, width)
             .align(Align::End)
@@ -152,8 +159,17 @@ fn columns(names: &[String], own: bool, colors: &Palette) -> Vec<Column> {
             .font_weight(FontWeight::BOLD)
     };
     let mut columns: Vec<_> = match own {
-        true => names.iter().map(|name| cpu(cut(name), MACHINE)).collect(),
-        false => vec![cpu("Busiest CPU".into(), BUSIEST)],
+        Some(widths) => names
+            .iter()
+            .zip(widths)
+            .map(|(name, width)| cpu(name.clone(), width))
+            .collect(),
+        None => {
+            // The longest name and its CPU.
+            let longest = names.iter().map(|name| name.chars().count()).max();
+            let width = taken(longest.unwrap_or_default() + 6, size);
+            vec![cpu("Busiest CPU".into(), width)]
+        }
     };
     columns.push(readout("Processes".into(), COUNT));
     columns.push(readout("Memory".into(), MEMORY));
@@ -174,55 +190,66 @@ impl Fleet {
     }
 
     fn menu(&self, cx: &mut Context<Self>) -> Menu {
-        let Some(RowMenu { row, .. }) = &self.menu else {
+        let Some(RowMenu { subject, .. }) = &self.menu else {
             return Menu::new();
         };
         let this = cx.entity();
+        let row = &subject.row;
         let mut menu = Menu::new();
-        if row.expandable {
+        if row.expandable && subject.rows == 1 {
             let (view, key, expanded) = (this.clone(), row.key.clone(), row.expanded);
             let label = if expanded { "Collapse" } else { "Expand" };
             menu = menu.item(MenuItem::new(label).on_click(move |_, cx| {
                 view.update(cx, |view, cx| view.expand(&key, !expanded, cx));
             }));
         }
-        let machine = row.key.machine().and_then(|id| {
-            let found = self.columns.iter().find(|(_, own)| own == id);
-            found.cloned()
-        });
-        if let Some((name, id)) = machine {
-            let item = MenuItem::new(format!("Show {name}"))
+        // All of it is on one machine.
+        if let [on] = subject.on.as_slice() {
+            let (view, id) = (this.clone(), on.id.clone());
+            let item = MenuItem::new(format!("Show {}", on.name))
                 .icon(IconName::Server)
                 .on_click(move |_, cx| {
-                    this.update(cx, |_, cx| cx.emit(Asked::Show(id.clone())));
+                    view.update(cx, |_, cx| cx.emit(Asked::Show(id.clone())));
                 });
             menu = menu.item(item);
         }
-        let name = row.label[0].text.clone();
-        menu.item(MenuItem::new("Copy Name").icon(IconName::Copy).on_click(
-            move |_, cx: &mut App| {
-                cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
-            },
-        ))
+        if subject.rows == 1 {
+            let name = subject.label.clone();
+            menu = menu.item(MenuItem::new("Copy Name").icon(IconName::Copy).on_click(
+                move |_, cx: &mut App| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
+                },
+            ));
+        }
+        let asked = subject.clone();
+        let ask = move |signal: Signal, cx: &mut App| {
+            let subject = Box::new(asked.clone());
+            this.update(cx, |_, cx| cx.emit(Asked::End { signal, subject }));
+        };
+        let targets = subject.on.iter().flat_map(|on| &on.targets);
+        ending::items(menu.separator(), targets, true, ask)
     }
 
-    pub(super) fn list(&mut self, width: Pixels, cx: &mut Context<Self>) -> Panel {
+    pub(super) fn list(&mut self, width: Pixels, window: &Window, cx: &mut Context<Self>) -> Panel {
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let small = theme.text_size(TextSize::Xs);
         let names: Vec<_> = self.columns.iter().map(|(name, _)| name.clone()).collect();
-        let own = has_columns(names.len(), width);
-        let titles = columns(&names, own, &colors);
+        let pixels = |size: TextSize| theme.text_size(size).to_pixels(window.rem_size());
+        let own = own_columns(&names, pixels(TextSize::Xs), width);
+        let each = own.is_some();
+        let titles = columns(&names, own, pixels(TextSize::Sm), &colors);
         let painter = Rc::new(Painter {
             table: self.table.clone(),
             names,
-            columns: own,
+            columns: each,
             colors: colors.clone(),
         });
         let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
         let (labels, cells) = (painter.clone(), painter);
         let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
         let quiet = colors.fg_subtle;
+        let chosen = self.table.chosen.clone();
         let tree = ColumnTree::new("fleet", rows)
             .title("Name", move |title| {
                 title.pl_2().text_size(small).text_color(quiet)
@@ -231,9 +258,13 @@ impl Fleet {
             .label(move |row, _, _| labels.label(row))
             .cell(move |row, column, _, _| cells.cell(row, column))
             .selected(self.table.selected)
+            .also_selected(move |row| chosen.contains(&row))
             .row_height(ROW)
             .track_scroll(&self.scroll)
-            .on_select(move |row, _, cx| select.update(cx, |this, cx| this.select(row, cx)))
+            .on_select(move |row, window, cx| {
+                let press = Press::of(window, cx);
+                select.update(cx, |this, cx| this.select(row, press, cx));
+            })
             .on_toggle(move |row, _, _, cx| toggle.update(cx, |this, cx| this.toggle(row, cx)))
             .on_secondary(move |row, at, _, cx| {
                 menu.update(cx, |this, cx| this.open_menu(row, at, cx));
@@ -255,12 +286,10 @@ impl Fleet {
                 "{} groups · {} processes · CPU per computer",
                 self.table.work, self.table.pids
             ))
-            .size_full()
             .child(div().relative().flex_1().min_h_0().child(tree).child(
                 // Beside the rows, not their titles.
                 div().absolute().top(ROW).bottom_0().right_0().child(bar),
             ))
-            .child(details(&self.table.details, cx))
     }
 }
 
@@ -269,16 +298,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn machines_have_columns_where_they_fit() {
-        assert!(has_columns(5, px(1400.)));
-        assert!(!has_columns(8, px(1400.)));
-        assert!(has_columns(2, px(900.)));
-        assert!(!has_columns(3, px(820.)));
-    }
-
-    #[test]
-    fn long_names_are_cut_to_their_column() {
-        assert_eq!(cut("build-machine"), "build-machine");
-        assert_eq!(cut("build-machine-2"), "build-machin…");
+    fn machines_have_columns_where_their_whole_names_fit() {
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        let columns = |of: &[&str], width: f32| {
+            let of: Vec<String> = names(of);
+            own_columns(&of, px(11.), px(width))
+        };
+        let short = columns(&["web", "db"], 1100.).unwrap();
+        assert_eq!(short, [MACHINE, MACHINE]);
+        let long = columns(&["a-name-of-some-length", "db"], 1100.).unwrap();
+        assert!(long[0] >= px(21. * 6.6 + 20.), "{long:?}");
+        assert!(columns(&["web", "db"], 640.).is_none());
+        assert!(columns(&["a-name-of-some-length"; 5], 1100.).is_none());
     }
 }

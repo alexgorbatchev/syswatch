@@ -31,6 +31,17 @@ pub fn span(span: Option<Duration>) -> String {
     }
 }
 
+/// How long something took or takes: `47s`, `5m 47s`, `3h 05m`, `2d 04h`.
+pub fn age(age: Duration) -> String {
+    let secs = age.as_secs();
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m {:02}s", secs / 60, secs % 60),
+        3600..86_400 => format!("{}h {:02}m", secs / 3600, secs % 3600 / 60),
+        _ => format!("{}d {:02}h", secs / 86_400, secs % 86_400 / 3600),
+    }
+}
+
 /// `39d 08:51`.
 pub fn uptime(secs: u64) -> String {
     let (days, hours, minutes) = (secs / 86_400, secs % 86_400 / 3600, secs % 3600 / 60);
@@ -122,6 +133,8 @@ mod tests {
         assert_eq!(span(secs(7199)), "2h");
         assert_eq!(span(secs(7200)), "2h");
         assert_eq!(uptime(3660), "01:01");
+        let ages = [7, 347, 3_900, 187_300].map(|s| age(Duration::from_secs(s)));
+        assert_eq!(ages, ["7s", "5m 47s", "1h 05m", "2d 04h"]);
         assert_eq!(uptime(39 * 86_400 + 8 * 3600 + 51 * 60), "39d 08:51");
     }
 

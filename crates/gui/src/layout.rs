@@ -14,8 +14,12 @@ const TILE_WIDTH: Pixels = px(210.);
 pub const PAGE_CHART: Pixels = px(260.);
 /// The title bar.
 pub const TOOLBAR: Pixels = px(46.);
-/// The process panel with its header, details and a few rows.
-pub const MIN_PROCESSES: Pixels = px(300.);
+/// The process panel with its header and a few rows.
+const PROCESSES: Pixels = px(240.);
+/// The details of the chosen rows, beside the list or under it.
+pub const SIDEBAR: Pixels = px(300.);
+pub const DETAILS_BELOW: Pixels = px(180.);
+pub const ROOM_FOR_SIDEBAR: Pixels = px(960.);
 /// A line of a panel's text.
 pub const LINE: Pixels = px(18.);
 pub const ROW: Pixels = px(26.);
@@ -63,6 +67,14 @@ pub fn tiles_height(machines: usize, width: Pixels) -> Pixels {
     TILE * rows as f32 + GAP * (rows - 1) as f32
 }
 
+/// The least height of a process list with its details.
+pub fn processes_height(width: Pixels) -> Pixels {
+    match width >= ROOM_FOR_SIDEBAR {
+        true => PROCESSES + px(60.),
+        false => PROCESSES + GAP + DETAILS_BELOW,
+    }
+}
+
 /// Columns of at least `least` that fit, with a gap between them.
 fn fit(width: Pixels, least: Pixels, most: usize) -> usize {
     let inner = width - (GAP + PANEL_PADDING) * 2.;
@@ -89,6 +101,12 @@ mod tests {
         assert_eq!(cards_height(px(1400.)), CARD);
         assert_eq!(cards_height(px(800.)), CARD * 2. + GAP);
         assert_eq!(cards_height(px(400.)), CARD * 4. + GAP * 3.);
+    }
+
+    #[test]
+    fn details_take_height_where_they_have_no_width() {
+        assert_eq!(processes_height(px(960.)), px(300.));
+        assert_eq!(processes_height(px(959.)), px(432.));
     }
 
     #[test]

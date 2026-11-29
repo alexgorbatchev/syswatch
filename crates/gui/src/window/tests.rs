@@ -13,6 +13,7 @@ mod fleet;
 mod history;
 mod hosts;
 mod menu;
+mod selection;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -180,7 +181,7 @@ fn keys_move_and_expand_the_selection(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("pageup");
     let paged = selected(&view, cx);
     assert!(
-        paged.as_str() < "owner/repo35" && paged.as_str() > "owner/repo20",
+        paged.as_str() < "owner/repo35" && paged.as_str() > "owner/repo15",
         "{paged}"
     );
     cx.simulate_keystrokes("home pagedown");

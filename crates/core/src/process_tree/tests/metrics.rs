@@ -273,3 +273,50 @@ fn cleared_selection_forgets_the_membership_it_followed() {
     state.apply(state.reconcile(&visible));
     assert_eq!(state.selected, Some(visible[0].key.clone()));
 }
+
+#[test]
+fn several_rows_are_chosen_from_where_the_choice_began() {
+    let key = |pid| RowKey::Process(pid, None);
+    let keys: Vec<_> = (0..6).map(key).collect();
+    let mut state = TreeState::default();
+    let chosen = |state: &TreeState| -> Vec<u32> {
+        (0..6).filter(|pid| state.is_chosen(&key(*pid))).collect()
+    };
+    state.choose(key(2));
+    state.extend(&keys, 4);
+    assert_eq!(chosen(&state), [2, 3, 4]);
+    assert_eq!(state.selected, Some(key(4)));
+    // From the same row, the other way.
+    state.extend(&keys, 1);
+    assert_eq!(chosen(&state), [1, 2]);
+    state.step_extending(&keys, Step::Previous(1));
+    assert_eq!(chosen(&state), [0, 1, 2]);
+    state.step_extending(&keys, Step::Last);
+    assert_eq!(chosen(&state), [2, 3, 4, 5]);
+    // Rows that go are no longer chosen.
+    state.apply(Reconciled {
+        keys: vec![key(2), key(5)],
+        selected: Some(key(5)),
+        members: Vec::new(),
+    });
+    assert_eq!(chosen(&state), [2, 5]);
+    state.step(&keys, Step::Previous(1));
+    assert_eq!(chosen(&state), [4], "one again");
+    // One by one.
+    state.flip(key(1));
+    state.flip(key(5));
+    assert_eq!(chosen(&state), [1, 4, 5]);
+    state.flip(key(4));
+    assert_eq!(chosen(&state), [1, 5]);
+    state.flip(key(5));
+    assert_eq!(chosen(&state), [1], "the other is the selected one then");
+    state.flip(key(1));
+    assert_eq!(chosen(&state), [1], "one always is");
+    state.extend(&keys, 9);
+    assert_eq!(chosen(&state), [1]);
+    state.clear_selection();
+    state.extend(&keys, 3);
+    assert_eq!(chosen(&state), [3], "there was nothing to begin from");
+    state.step_extending(&[], Step::First);
+    assert_eq!(chosen(&state), [3]);
+}

@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use crate::collect::Snapshot;
+use crate::collect::{ProcTick, Snapshot};
 use crate::format;
 use crate::process_tree::{
-    self, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Tree, TreeRow, TreeState,
+    self, machine_pct, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Totals, Tree,
+    TreeRow, TreeState,
 };
 use crate::signal::Target;
 use crate::tone::Tone;
@@ -59,20 +60,81 @@ impl ProcessRow {
     }
 }
 
-/// What the selected row is made of.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Details {
-    pub summary: String,
-    pub context: String,
+/// One thing known about a row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fact {
+    pub label: &'static str,
+    pub value: String,
 }
 
-/// What can be done with the selected row: the processes it stands for and
-/// what they run.
+/// Several of a kind.
+#[derive(Debug, Clone, PartialEq)]
+pub struct List {
+    pub label: &'static str,
+    pub items: Vec<String>,
+}
+
+/// What the selected rows are and use. What is not known is left out.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Details {
+    pub title: String,
+    /// What sort of thing it is.
+    pub kind: String,
+    pub facts: Vec<Fact>,
+    pub lists: Vec<List>,
+}
+
+impl Details {
+    /// What is known by a label.
+    pub fn fact(&self, label: &str) -> Option<&str> {
+        let found = self.facts.iter().find(|fact| fact.label == label)?;
+        Some(&found.value)
+    }
+
+    /// What is listed under a label.
+    pub fn list(&self, label: &str) -> &[String] {
+        let found = self.lists.iter().find(|list| list.label == label);
+        found.map_or(&[], |list| &list.items)
+    }
+
+    pub(crate) fn add(&mut self, label: &'static str, value: impl Into<String>) {
+        let value = value.into();
+        if !value.is_empty() {
+            self.facts.push(Fact { label, value });
+        }
+    }
+
+    pub(crate) fn add_list(
+        &mut self,
+        label: &'static str,
+        items: impl IntoIterator<Item = String>,
+    ) {
+        let mut items: Vec<_> = items.into_iter().collect();
+        let more = items.len().saturating_sub(LISTED);
+        if more > 1 {
+            items.truncate(LISTED);
+            items.push(format!("and {more} more"));
+        }
+        if !items.is_empty() {
+            self.lists.push(List { label, items });
+        }
+    }
+}
+
+/// Items of a list told one by one.
+const LISTED: usize = 12;
+/// The busiest processes of a group.
+const BUSIEST: usize = 5;
+
+/// What can be done with the chosen rows: the processes they stand for and what
+/// they run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Subject {
     pub key: RowKey,
     pub label: String,
-    /// Its processes when it was shown.
+    /// The rows it stands for.
+    pub rows: usize,
+    /// Its processes when it was shown, each once.
     pub targets: Vec<Target>,
     /// Set for a single process.
     pub pid: Option<u32>,
@@ -90,8 +152,10 @@ pub struct ProcessTable {
     pub rows: Vec<ProcessRow>,
     /// The row the tree state selects, once it has one.
     pub selected: Option<usize>,
+    /// Every chosen row, the selected one among them.
+    pub chosen: Vec<usize>,
     pub details: Details,
-    /// The selected row's.
+    /// The chosen rows'.
     pub subject: Option<Subject>,
     pub groups: usize,
     pub pids: usize,
@@ -106,11 +170,22 @@ impl ProcessTable {
         let rows = tree.rows(&groups, state);
         state.apply(state.reconcile(&rows));
         let selected = (!rows.is_empty()).then(|| state.selected_index(&rows));
+        let chosen: Vec<usize> = (0..rows.len())
+            .filter(|at| state.is_chosen(&rows[*at].key))
+            .collect();
+        let of = |at: &[usize]| at.iter().map(|at| &rows[*at]).collect::<Vec<_>>();
         Self {
-            details: selected.map_or_else(Details::default, |index| {
-                details(&rows[index], snap.host.home.as_deref())
-            }),
-            subject: selected.map(|index| subject(&rows[index], state)),
+            details: match (selected, chosen.len()) {
+                (Some(index), 0 | 1) => details(&rows[index], snap),
+                (Some(_), _) => several(&of(&chosen), snap),
+                (None, _) => Details::default(),
+            },
+            subject: match (selected, chosen.len()) {
+                (Some(index), 0 | 1) => Some(subject(&rows[index], state)),
+                (Some(index), _) => Some(subjects(&rows[index].key, &of(&chosen))),
+                (None, _) => None,
+            },
+            chosen,
             rows: present(&rows, |key| state.expanded.contains(key)),
             selected,
             groups: groups.len(),
@@ -148,6 +223,38 @@ pub fn branches_below(snap: &Snapshot, forest: &Forest, key: &RowKey) -> Vec<Row
         .collect()
 }
 
+pub(crate) fn target(process: &ProcTick) -> Target {
+    Target {
+        pid: process.pid,
+        start: process.start_time,
+        name: process.name.clone(),
+    }
+}
+
+/// The processes of several rows, each once though one row may hold another.
+fn subjects(key: &RowKey, rows: &[&TreeRow<'_>]) -> Subject {
+    Subject {
+        key: key.clone(),
+        label: format!("{} rows", rows.len()),
+        rows: rows.len(),
+        targets: once(rows).into_iter().map(target).collect(),
+        pid: None,
+        command: None,
+        executable: None,
+        folder: None,
+        open: None,
+    }
+}
+
+/// The processes of `rows`, each once, in their order.
+fn once<'s>(rows: &[&TreeRow<'s>]) -> Vec<&'s ProcTick> {
+    let mut seen = BTreeSet::new();
+    rows.iter()
+        .flat_map(|row| row.members.iter().copied())
+        .filter(|process| seen.insert((process.pid, process.start_time)))
+        .collect()
+}
+
 fn subject(row: &TreeRow<'_>, state: &TreeState) -> Subject {
     let only = |paths: BTreeSet<&str>| match paths.len() {
         1 => paths.into_iter().next().map(str::to_owned),
@@ -164,13 +271,8 @@ fn subject(row: &TreeRow<'_>, state: &TreeState) -> Subject {
     Subject {
         key: row.key.clone(),
         label: row.label.clone(),
-        targets: members()
-            .map(|p| Target {
-                pid: p.pid,
-                start: p.start_time,
-                name: p.name.clone(),
-            })
-            .collect(),
+        rows: 1,
+        targets: members().map(|p| target(p)).collect(),
         pid: row.process.map(|p| p.pid),
         command: row
             .process
@@ -180,8 +282,9 @@ fn subject(row: &TreeRow<'_>, state: &TreeState) -> Subject {
             .filter(|path| !path.is_empty() && !path.ends_with(" (deleted)")),
         folder: match &row.key {
             RowKey::Process(..) => row.process.and_then(|p| p.cwd.clone()),
-            RowKey::Directory(_, path) | RowKey::Group(GroupKey::Directory { path }) => {
-                Some(path.clone())
+            RowKey::Directory(GroupKey::Project { .. }, path) => Some(path.clone()),
+            RowKey::Directory(..) | RowKey::Group(GroupKey::Directory { .. }) => {
+                process_tree::folder_of(row)
             }
             RowKey::Group(GroupKey::Project { .. }) => checkouts(),
             _ => None,
@@ -250,87 +353,176 @@ pub(crate) fn label(row: &TreeRow<'_>) -> Vec<Span> {
     spans
 }
 
-pub(crate) fn details(row: &TreeRow<'_>, home: Option<&str>) -> Details {
-    let container = match &row.key {
-        RowKey::Container(id) => Some(id.as_str()),
-        _ => row.process.and_then(|p| p.docker_container.as_deref()),
-    }
-    .map(|id| format!("container {id} · "))
-    .unwrap_or_default();
-    let Some(process) = row.process else {
-        let owners: BTreeSet<&str> = row
-            .members
-            .iter()
-            .map(|p| if p.user.is_empty() { "?" } else { &p.user })
-            .collect();
-        let paths: BTreeSet<String> = row
-            .members
-            .iter()
-            .filter_map(|p| p.exe.as_deref())
-            .map(|path| process_tree::display_path(path, home))
-            .collect();
-        return Details {
-            summary: format!(
-                "{} · {} {} · owners {}",
-                row.label,
-                row.count,
-                if row.count == 1 {
-                    "process"
-                } else {
-                    "processes"
-                },
-                join(owners)
-            ),
-            context: format!("{container}executables {}", join(paths)),
-        };
-    };
-    let owner = row
-        .owner
-        .filter(|owner| owner.pid != process.pid)
-        .map(|owner| {
-            format!(
-                " · tool {} ({})",
-                process_tree::application(owner).1,
-                owner.pid
-            )
-        })
-        .unwrap_or_default();
-    Details {
-        summary: format!(
-            "{} · pid {} · ppid {} · user {} · {} threads · state {} · virt {}",
-            row.label,
-            process.pid,
-            process.ppid,
-            process.user,
-            process
-                .threads
-                .map_or_else(|| "·".into(), |threads| threads.to_string()),
-            process.state,
-            format::bytes(process.mem_virt)
-        ),
-        context: format!(
-            "{container}cwd {}{owner} · {}",
-            process
-                .cwd
-                .as_deref()
-                .map_or_else(|| "·".into(), |path| process_tree::display_path(path, home)),
-            format::command(&process.cmd)
-        ),
+/// What a row is and uses.
+pub(crate) fn details(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
+    match row.process {
+        Some(process) => of_process(row, process, snap),
+        None => of_group(row, snap),
     }
 }
 
-fn join<T: AsRef<str>>(values: impl IntoIterator<Item = T>) -> String {
-    let mut out = String::new();
-    for value in values {
-        if !out.is_empty() {
-            out.push_str(", ");
+/// What several rows use together.
+pub(crate) fn several(rows: &[&TreeRow<'_>], snap: &Snapshot) -> Details {
+    let members = once(rows);
+    let mut details = Details {
+        title: format!("{} rows", rows.len()),
+        kind: "Selected".into(),
+        ..Details::default()
+    };
+    details.add("Processes", members.len().to_string());
+    usage(&mut details, &Totals::of(snap, members.iter().copied()));
+    details.add_list("Rows", rows.iter().map(|row| row.label.clone()));
+    busiest(&mut details, &members, snap);
+    details
+}
+
+/// `15.1%`, or `15%` where that is all.
+fn percent(pct: f32) -> String {
+    let text = format!("{pct:.1}");
+    format!("{}%", text.strip_suffix(".0").unwrap_or(&text))
+}
+
+fn usage(details: &mut Details, totals: &Totals) {
+    let rate = |rate: f64| match rate >= 1. {
+        true => format!("{}/s", format::bytes(rate as u64)),
+        false => String::new(),
+    };
+    details.add("CPU", totals.cpu_pct.map(percent).unwrap_or_default());
+    details.add("Memory", format::bytes(totals.mem_rss));
+    details.add("Reading", rate(totals.io_read_rate));
+    details.add("Writing", rate(totals.io_write_rate));
+    let gpu = totals.gpu_pct.filter(|pct| *pct >= 0.5);
+    details.add(
+        "GPU",
+        gpu.map(|pct| format!("{pct:.0}%")).unwrap_or_default(),
+    );
+}
+
+fn busiest(details: &mut Details, members: &[&ProcTick], snap: &Snapshot) {
+    let mut busy: Vec<_> = members
+        .iter()
+        .filter_map(|p| Some((machine_pct(snap, p.cpu_pct)?, p)))
+        .filter(|(pct, _)| *pct >= 0.05)
+        .collect();
+    busy.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    let line =
+        |(pct, p): &(f32, &&ProcTick)| format!("{:>5}  {} ({})", percent(*pct), p.name, p.pid);
+    details.add_list("Busiest", busy.iter().take(BUSIEST).map(line));
+}
+
+fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
+    let home = snap.host.home.as_deref();
+    let shown = |path: &str| process_tree::display_path(path, home);
+    let mut details = Details {
+        title: row.label.clone(),
+        kind: match &row.key {
+            RowKey::Container(_) => "Container",
+            RowKey::Group(GroupKey::Docker) => "Containers",
+            RowKey::Group(GroupKey::Project { .. }) => "Repository",
+            RowKey::Directory(GroupKey::Project { .. }, _) => "Checkout",
+            RowKey::Directory(..) | RowKey::Group(GroupKey::Directory { .. }) => "Folder",
+            _ => "Application",
         }
-        out.push_str(value.as_ref());
+        .into(),
+        ..Details::default()
+    };
+    details.add("Processes", row.count.to_string());
+    usage(&mut details, &row.totals);
+    let users: BTreeSet<_> = row.members.iter().map(|p| p.user.as_str()).collect();
+    let users: Vec<_> = users.into_iter().filter(|user| !user.is_empty()).collect();
+    details.add(
+        if users.len() == 1 { "User" } else { "Users" },
+        users.join(", "),
+    );
+    if let RowKey::Container(id) = &row.key {
+        details.add("Container", id.as_str());
     }
-    if out.is_empty() {
-        out.push('·');
+    let paths = |of: &dyn Fn(&ProcTick) -> Option<String>| -> BTreeSet<String> {
+        row.members.iter().filter_map(|p| of(p)).collect()
+    };
+    if matches!(row.key, RowKey::Directory(..)) {
+        let folder = match &row.key {
+            RowKey::Directory(_, path) => shown(path),
+            _ => String::new(),
+        };
+        details.add("Folder", folder);
     }
-    out
+    if matches!(row.key, RowKey::Group(GroupKey::Project { .. })) {
+        let checkouts = paths(&|p| Some(shown(&p.project.as_ref()?.checkout)));
+        details.add_list("Checkouts", checkouts);
+    }
+    busiest(&mut details, &row.members, snap);
+    let programs = paths(&|p| Some(shown(p.exe.as_deref()?)));
+    details.add_list("Programs", programs);
+    details
+}
+
+fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details {
+    let home = snap.host.home.as_deref();
+    let shown = |path: &str| process_tree::display_path(path, home);
+    let named = |pid: u32| {
+        let found = snap.procs.iter().find(|p| p.pid == pid)?;
+        Some(format!("{} ({pid})", found.name))
+    };
+    let mut details = Details {
+        title: row.label.clone(),
+        kind: "Process".into(),
+        ..Details::default()
+    };
+    details.add("PID", process.pid.to_string());
+    let parent = named(process.ppid).unwrap_or_else(|| process.ppid.to_string());
+    details.add(
+        "Parent",
+        if process.ppid == 0 {
+            String::new()
+        } else {
+            parent
+        },
+    );
+    let tool = row.owner.filter(|owner| owner.pid != process.pid);
+    let tool = tool.map(|owner| format!("{} ({})", process_tree::application(owner).1, owner.pid));
+    details.add("Tool", tool.unwrap_or_default());
+    details.add("User", process.user.as_str());
+    details.add("State", state(process.state));
+    usage(&mut details, &row.totals);
+    let threads = process.threads.map(|threads| threads.to_string());
+    details.add("Threads", threads.unwrap_or_default());
+    let bytes = |bytes: Option<u64>| match bytes {
+        Some(bytes) if bytes > 0 => format::bytes(bytes),
+        _ => String::new(),
+    };
+    details.add("Peak memory", bytes(process.mem_peak));
+    details.add("Swapped", bytes(process.mem_swap));
+    details.add("Address space", bytes(Some(process.mem_virt)));
+    let age = process
+        .start_time
+        .and_then(|start| snap.t.duration_since(start).ok());
+    details.add("Running for", age.map(format::age).unwrap_or_default());
+    let project = process.project.as_ref();
+    details.add("Repository", project.map_or("", |project| &project.repo));
+    details.add(
+        "Container",
+        process.docker_container.as_deref().unwrap_or_default(),
+    );
+    let line = |text: Option<String>| text.filter(|text| !text.is_empty());
+    details.add_list("Folder", line(process.cwd.as_deref().map(shown)));
+    details.add_list("Program", line(process.exe.as_deref().map(shown)));
+    details.add_list("Command", line(Some(process.cmd.clone())));
+    details
+}
+
+/// What a process does, as the system's letter for it tells.
+fn state(letter: char) -> String {
+    match letter {
+        'R' => "Running",
+        'S' | 'I' => "Sleeping",
+        'D' | 'U' => "Waiting for the system",
+        'T' | 't' => "Stopped",
+        'Z' => "Ended, not collected",
+        letter if letter.is_ascii_graphic() => return letter.to_string(),
+        _ => "",
+    }
+    .into()
 }
 
 #[cfg(test)]

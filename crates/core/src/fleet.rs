@@ -6,13 +6,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::collect::Snapshot;
+use crate::collect::{ProcTick, Snapshot};
 use crate::format;
+use crate::process_tree::choice::Choice;
 use crate::process_tree::{
-    name_order, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Step, Totals, Tree,
-    TreeGroup, TreeRow, TreeState,
+    display_path, name_order, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Step,
+    Totals, Tree, TreeGroup, TreeRow, TreeState,
 };
 use crate::procs::{self, Details, Span};
+use crate::signal::Target;
 use crate::tone::Tone;
 
 const HOST: char = '\u{f233}';
@@ -97,6 +99,10 @@ impl Row {
 #[derive(Debug, Clone, Default)]
 pub struct State {
     pub selected: Option<Key>,
+    /// The rows chosen along with the selected one.
+    also: Vec<Key>,
+    /// Where a stretch of chosen rows begins.
+    anchor: Option<Key>,
     work: HashSet<GroupKey>,
     hosts: HashSet<(GroupKey, String)>,
     trees: HashMap<String, TreeState>,
@@ -134,7 +140,36 @@ impl State {
         }
     }
 
-    pub fn step(&mut self, table: &Table, step: Step) {
+    fn choice(&mut self) -> Choice<'_, Key> {
+        Choice {
+            selected: &mut self.selected,
+            also: &mut self.also,
+            anchor: &mut self.anchor,
+        }
+    }
+
+    /// Choose one row.
+    pub fn choose(&mut self, key: Key) {
+        self.choice().one(key);
+    }
+
+    /// Choose every row of `table` from where the choice began to `row`.
+    pub fn extend(&mut self, table: &Table, row: usize) {
+        let keys: Vec<_> = table.rows.iter().map(|row| row.key.clone()).collect();
+        self.choice().extend(&keys, row);
+    }
+
+    /// Add a row to the chosen ones, or leave it out.
+    pub fn flip(&mut self, key: Key) {
+        self.choice().flip(key);
+    }
+
+    fn is_chosen(&self, key: &Key) -> bool {
+        self.selected.as_ref() == Some(key) || self.also.contains(key)
+    }
+
+    /// Move, with every row on the way chosen where `extend` is set.
+    pub fn step(&mut self, table: &Table, step: Step, extend: bool) {
         let Some(last) = table.rows.len().checked_sub(1) else {
             return;
         };
@@ -152,12 +187,15 @@ impl State {
                 current
             }
         };
-        self.selected = Some(table.rows[index].key.clone());
+        match extend {
+            true => self.extend(table, index),
+            false => self.choose(table.rows[index].key.clone()),
+        }
     }
 
     /// Where the selection is now, or the row nearest to where it was.
-    fn reconcile(&mut self, rows: &[Row]) -> Option<usize> {
-        let find = |key: &Key| rows.iter().position(|row| &row.key == key);
+    fn reconcile(&mut self, rows: &[Drawn<'_>]) -> Option<usize> {
+        let find = |key: &Key| rows.iter().position(|drawn| &drawn.row.key == key);
         let nearby = || {
             let at = self
                 .previous
@@ -173,8 +211,10 @@ impl State {
             .and_then(find)
             .or_else(nearby)
             .or_else(|| (!rows.is_empty()).then_some(0));
-        self.selected = selected.map(|at| rows[at].key.clone());
-        self.previous = rows.iter().map(|row| row.key.clone()).collect();
+        self.selected = selected.map(|at| rows[at].row.key.clone());
+        self.previous = rows.iter().map(|drawn| drawn.row.key.clone()).collect();
+        self.also
+            .retain(|key| self.previous.contains(key) && Some(key) != self.selected.as_ref());
         selected
     }
 }
@@ -183,11 +223,42 @@ impl State {
 pub struct Table {
     pub rows: Vec<Row>,
     pub selected: Option<usize>,
-    /// The selected row's.
+    /// Every chosen row, the selected one among them.
+    pub chosen: Vec<usize>,
+    /// The chosen rows'.
     pub details: Details,
+    pub subject: Option<Subject>,
     /// Top-level rows.
     pub work: usize,
     pub pids: usize,
+}
+
+/// What can be done with the chosen rows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Subject {
+    /// The selected row.
+    pub row: Row,
+    /// The rows it stands for.
+    pub rows: usize,
+    pub label: String,
+    /// The processes on each machine, by its identity and name.
+    pub on: Vec<On>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct On {
+    pub id: String,
+    pub name: String,
+    pub targets: Vec<Target>,
+}
+
+/// A row, with what it stands for.
+struct Drawn<'a> {
+    row: Row,
+    /// Each process and the number of its machine.
+    of: Vec<(usize, &'a ProcTick)>,
+    /// The row of its machine's own tree.
+    own: Option<(usize, TreeRow<'a>)>,
 }
 
 /// A group on the machines it runs on.
@@ -201,16 +272,25 @@ struct Work<'a> {
 
 /// What tells that groups of two machines are the same. Directories are by how
 /// they are written, as homes differ.
-fn same(group: &TreeGroup<'_>) -> GroupKey {
+fn same(group: &TreeGroup<'_>, home: Option<&str>) -> GroupKey {
     match &group.key {
-        GroupKey::Directory { .. } => GroupKey::Directory {
-            path: group.label.clone(),
+        GroupKey::Directory { path } => GroupKey::Directory {
+            path: display_path(path, home),
         },
         key => key.clone(),
     }
 }
 
-impl Work<'_> {
+impl<'a> Work<'a> {
+    /// Each process and the number of its machine.
+    fn members(&self) -> Vec<(usize, &'a ProcTick)> {
+        let mut members = Vec::new();
+        for (at, group) in &self.on {
+            members.extend(group.members.iter().map(|process| (*at, *process)));
+        }
+        members
+    }
+
     fn busiest(&self) -> Option<f32> {
         let shares = self.on.iter().filter_map(|(_, group)| group.totals.cpu_pct);
         shares.reduce(f32::max)
@@ -264,7 +344,7 @@ impl Table {
             })
             .collect();
         let groups: Vec<_> = trees.iter().map(|tree| tree.groups(None)).collect();
-        let works = combine(&groups);
+        let works = combine(&groups, machines);
         let mut rows = Vec::new();
         for work in &works {
             let mut shares = vec![None; machines.len()];
@@ -283,16 +363,20 @@ impl Table {
                     tone: Tone::Muted,
                 });
             }
-            rows.push(Row {
-                key,
-                depth: 0,
-                icon: work.icon,
-                label,
-                count: work.on.iter().map(|(_, group)| group.members.len()).sum(),
-                cpu: shares,
-                memory: memory(work.on.iter().map(|(_, group)| group.totals.mem_rss).sum()),
-                expandable: true,
-                expanded,
+            rows.push(Drawn {
+                row: Row {
+                    key,
+                    depth: 0,
+                    icon: work.icon,
+                    label,
+                    count: work.on.iter().map(|(_, group)| group.members.len()).sum(),
+                    cpu: shares,
+                    memory: memory(work.on.iter().map(|(_, group)| group.totals.mem_rss).sum()),
+                    expandable: true,
+                    expanded,
+                },
+                of: work.members(),
+                own: None,
             });
             if expanded {
                 for (at, group) in &work.on {
@@ -301,40 +385,49 @@ impl Table {
             }
         }
         let selected = state.reconcile(&rows);
+        let chosen: Vec<usize> = (0..rows.len())
+            .filter(|at| state.is_chosen(&rows[*at].row.key))
+            .collect();
+        let of: Vec<_> = chosen.iter().map(|at| &rows[*at]).collect();
         Self {
-            details: selected
-                .map(|at| details(&rows[at], machines, &trees, &works))
-                .unwrap_or_default(),
+            details: match (selected, of.len()) {
+                (Some(at), 0 | 1) => details(&rows[at], machines),
+                (Some(_), _) => several(&of, machines),
+                (None, _) => Details::default(),
+            },
+            subject: selected.map(|at| subject(&rows[at].row, &of, machines)),
             selected,
+            chosen,
             work: works.len(),
             pids: machines
                 .iter()
                 .map(|machine| machine.snap.procs.len())
                 .sum(),
-            rows,
+            rows: rows.into_iter().map(|drawn| drawn.row).collect(),
         }
     }
 }
 
 /// The groups of every machine, the same ones together, in the order of rows.
-fn combine<'a>(groups: &'a [Vec<TreeGroup<'a>>]) -> Vec<Work<'a>> {
+fn combine<'a>(groups: &'a [Vec<TreeGroup<'a>>], machines: &[Machine<'_>]) -> Vec<Work<'a>> {
     let mut works: BTreeMap<GroupKey, Work<'a>> = BTreeMap::new();
     for (at, group) in groups
         .iter()
         .enumerate()
         .flat_map(|(at, groups)| groups.iter().map(move |group| (at, group)))
     {
-        let key = same(group);
-        works
-            .entry(key.clone())
-            .or_insert_with(|| Work {
-                key,
-                label: group.label.clone(),
-                icon: group.icon,
-                on: Vec::new(),
-            })
-            .on
-            .push((at, group));
+        let key = same(group, machines[at].snap.host.home.as_deref());
+        let work = works.entry(key.clone()).or_insert_with(|| Work {
+            key,
+            label: group.label.clone(),
+            icon: group.icon,
+            on: Vec::new(),
+        });
+        if let (true, GroupKey::Directory { path }) = (work.label != group.label, &work.key) {
+            // They share no more than that.
+            work.label = path.clone();
+        }
+        work.on.push((at, group));
     }
     let mut works: Vec<_> = works.into_values().collect();
     works.sort_by(|a, b| {
@@ -356,12 +449,12 @@ fn combine<'a>(groups: &'a [Vec<TreeGroup<'a>>]) -> Vec<Work<'a>> {
 }
 
 /// A machine's row and its own tree under it.
-fn on_machine(
-    rows: &mut Vec<Row>,
+fn on_machine<'a>(
+    rows: &mut Vec<Drawn<'a>>,
     work: &Work<'_>,
     (at, machines): (usize, &[Machine<'_>]),
-    tree: &Tree<'_, '_>,
-    group: &TreeGroup<'_>,
+    tree: &Tree<'a, '_>,
+    group: &TreeGroup<'a>,
     state: &State,
 ) {
     let machine = &machines[at];
@@ -380,16 +473,34 @@ fn on_machine(
         text: format!("  {place}"),
         tone: Tone::Muted,
     }));
-    rows.push(Row {
-        key,
-        depth: 1,
-        icon: HOST,
-        label,
-        count: group.members.len(),
-        cpu: only(share(&group.totals)),
-        memory: memory(group.totals.mem_rss),
-        expandable: true,
-        expanded,
+    rows.push(Drawn {
+        row: Row {
+            key,
+            depth: 1,
+            icon: HOST,
+            label,
+            count: group.members.len(),
+            cpu: only(share(&group.totals)),
+            memory: memory(group.totals.mem_rss),
+            expandable: true,
+            expanded,
+        },
+        of: group.members.iter().map(|process| (at, *process)).collect(),
+        own: Some((
+            at,
+            TreeRow {
+                key: RowKey::Group(group.key.clone()),
+                label: group.label.clone(),
+                icon: group.icon,
+                depth: 0,
+                totals: group.totals,
+                count: group.members.len(),
+                process: None,
+                owner: None,
+                members: group.members.clone(),
+                group: group.key.clone(),
+            },
+        )),
     });
     if !expanded {
         return;
@@ -406,16 +517,20 @@ fn on_machine(
             depth => depth + 1,
         };
         let expandable = row.process.is_none();
-        rows.push(Row {
-            depth: deeper,
-            icon: row.icon,
-            label: procs::label(&row),
-            count: row.count,
-            cpu: only(share(&row.totals)),
-            memory: memory(row.totals.mem_rss),
-            expandable,
-            expanded: expandable && is_expanded(&row.key),
-            key: Key::Row(machine.id.to_owned(), row.key),
+        rows.push(Drawn {
+            row: Row {
+                depth: deeper,
+                icon: row.icon,
+                label: procs::label(&row),
+                count: row.count,
+                cpu: only(share(&row.totals)),
+                memory: memory(row.totals.mem_rss),
+                expandable,
+                expanded: expandable && is_expanded(&row.key),
+                key: Key::Row(machine.id.to_owned(), row.key.clone()),
+            },
+            of: row.members.iter().map(|process| (at, *process)).collect(),
+            own: Some((at, row)),
         });
     }
 }
@@ -432,83 +547,110 @@ fn whereabouts(group: &TreeGroup<'_>, snap: &Snapshot) -> Option<String> {
         0 => None,
         1 => checkouts
             .first()
-            .map(|path| crate::process_tree::display_path(path, snap.host.home.as_deref())),
+            .map(|path| display_path(path, snap.host.home.as_deref())),
         several => Some(format!("{several} checkouts")),
     }
 }
 
-fn details(
-    row: &Row,
+/// What a machine uses of a row.
+fn uses(at: usize, of: &[(usize, &ProcTick)], machines: &[Machine<'_>]) -> Option<String> {
+    let mine = || of.iter().filter(|(on, _)| *on == at).map(|(_, p)| *p);
+    let count = mine().count();
+    if count == 0 {
+        return None;
+    }
+    let totals = Totals::of(machines[at].snap, mine());
+    let cpu = totals
+        .cpu_pct
+        .map_or("n/a".into(), |pct| format!("{pct:.0}%"));
+    let memory = format::bytes(totals.mem_rss);
+    let name = machines[at].name;
+    Some(format!(
+        "{name}: {cpu}, {memory}, {count} {}",
+        plural(count)
+    ))
+}
+
+fn plural(count: usize) -> &'static str {
+    match count {
+        1 => "process",
+        _ => "processes",
+    }
+}
+
+/// The processes of rows, each once though one row may hold another.
+fn once<'a>(rows: &[&Drawn<'a>]) -> Vec<(usize, &'a ProcTick)> {
+    let mut seen = HashSet::new();
+    rows.iter()
+        .flat_map(|drawn| drawn.of.iter().copied())
+        .filter(|(at, process)| seen.insert((*at, process.pid, process.start_time)))
+        .collect()
+}
+
+/// What is used on each machine, and by how many processes in all.
+fn together(
+    title: String,
+    kind: &str,
+    of: &[(usize, &ProcTick)],
     machines: &[Machine<'_>],
-    trees: &[Tree<'_, '_>],
-    works: &[Work<'_>],
 ) -> Details {
-    let processes = match row.count {
-        1 => "1 process".to_owned(),
-        count => format!("{count} processes"),
+    let mut details = Details {
+        title,
+        kind: kind.into(),
+        ..Details::default()
     };
-    let label = &row.label[0].text;
-    match &row.key {
-        Key::Work(key) => {
-            let on = works.iter().filter(|work| &work.key == key);
-            let names: Vec<_> = on
-                .flat_map(|work| &work.on)
-                .map(|(at, _)| machines[*at].name)
-                .collect();
-            Details {
-                summary: format!("{label} · {processes}"),
-                context: format!("on {}", names.join(", ")),
-            }
-        }
-        Key::Host(key, id) => {
-            let work = works.iter().find(|work| &work.key == key);
-            let group = work.and_then(|work| {
-                let (_, group) = work.on.iter().find(|(at, _)| machines[*at].id == id)?;
-                Some((work, group))
-            });
-            let Some((work, group)) = group else {
-                return Details::default();
-            };
-            let home = machines
-                .iter()
-                .find(|machine| machine.id == id)
-                .and_then(|machine| machine.snap.host.home.as_deref());
-            Details {
-                summary: format!("{} on {label} · {processes}", work.label),
-                ..procs::details(
-                    &TreeRow {
-                        key: RowKey::Group(group.key.clone()),
-                        label: group.label.clone(),
-                        icon: group.icon,
-                        depth: 0,
-                        totals: group.totals,
-                        count: group.members.len(),
-                        process: None,
-                        owner: None,
-                        members: group.members.clone(),
-                        group: group.key.clone(),
-                    },
-                    home,
-                )
-            }
-        }
-        Key::Row(id, key) => {
-            let Some(at) = machines.iter().position(|machine| machine.id == id) else {
-                return Details::default();
-            };
-            let snap = machines[at].snap;
-            let groups = trees[at].groups(None);
-            let found = trees[at]
-                .expanded_rows(&groups)
-                .into_iter()
-                .find(|row| &row.key == key)
-                .map(|row| procs::details(&row, snap.host.home.as_deref()));
-            let details = found.unwrap_or_default();
-            Details {
-                summary: format!("{} · {}", machines[at].name, details.summary),
-                ..details
-            }
-        }
+    details.add("Processes", of.len().to_string());
+    let resident = of.iter().map(|(_, process)| process.mem_rss).sum();
+    details.add("Memory", format::bytes(resident));
+    let computers = (0..machines.len()).filter_map(|at| uses(at, of, machines));
+    details.add_list("Computers", computers);
+    details
+}
+
+fn several(rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Details {
+    let title = format!("{} rows", rows.len());
+    let mut details = together(title, "Selected", &once(rows), machines);
+    details.add_list(
+        "Rows",
+        rows.iter().map(|drawn| drawn.row.label[0].text.clone()),
+    );
+    details
+}
+
+fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>]) -> Details {
+    let label = &drawn.row.label[0].text;
+    let Some((at, row)) = &drawn.own else {
+        return together(label.clone(), "On every computer", &drawn.of, machines);
+    };
+    let machine = &machines[*at];
+    let mut details = procs::details(row, machine.snap);
+    let on = procs::Fact {
+        label: "Computer",
+        value: machine.name.to_owned(),
+    };
+    details.facts.insert(0, on);
+    details
+}
+
+fn subject(row: &Row, rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Subject {
+    let of = once(rows);
+    let on = machines.iter().enumerate().filter_map(|(at, machine)| {
+        let mine = of.iter().filter(|(on, _)| *on == at);
+        let targets: Vec<_> = mine.map(|(_, process)| procs::target(process)).collect();
+        (!targets.is_empty()).then(|| On {
+            id: machine.id.to_owned(),
+            name: machine.name.to_owned(),
+            targets,
+        })
+    });
+    Subject {
+        label: match rows.len() {
+            0 | 1 => row.label[0].text.clone(),
+            several => format!("{several} rows"),
+        },
+        rows: rows.len().max(1),
+        on: on.collect(),
+        row: row.clone(),
     }
 }
 

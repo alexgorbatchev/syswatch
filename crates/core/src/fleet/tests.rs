@@ -122,8 +122,16 @@ fn the_same_work_on_several_machines_is_one_row() {
     let (busiest, share) = table.rows[0].busiest().unwrap();
     assert_eq!((busiest, share.text.as_str()), (1, "61%"));
     assert_eq!(table.selected, Some(0));
-    assert_eq!(table.details.summary, "owner/engine · 3 processes");
-    assert_eq!(table.details.context, "on build-mac, box");
+    assert_eq!(table.details.title, "owner/engine");
+    assert_eq!(table.details.fact("Processes"), Some("3"));
+    assert_eq!(table.details.fact("CPU"), None, "shares are not added up");
+    assert_eq!(
+        table.details.list("Computers"),
+        [
+            "box: 13%, 2.0 MB, 2 processes",
+            "build-mac: 61%, 1.0 MB, 1 process"
+        ]
+    );
 }
 
 #[test]
@@ -241,7 +249,7 @@ fn the_selection_moves_and_stays_near_what_is_gone() {
     let snaps = both();
     let select = |state: &mut State, step: Step| {
         let shown = table(&snaps, state);
-        state.step(&shown, step);
+        state.step(&shown, step, false);
         table(&snaps, state).selected
     };
     assert_eq!(select(&mut state, Step::Next(2)), Some(2));
@@ -253,11 +261,9 @@ fn the_selection_moves_and_stays_near_what_is_gone() {
     assert_eq!(table(&snaps, &mut state).rows.len(), 7, "it opened");
     assert_eq!(select(&mut state, Step::Next(1)), Some(1));
     let shown = table(&snaps, &mut state);
-    assert_eq!(
-        shown.details.summary,
-        "owner/engine on build-mac · 1 process"
-    );
-    assert_eq!(shown.details.context, "executables /usr/bin/cargo");
+    assert_eq!(shown.details.title, "owner/engine");
+    assert_eq!(shown.details.fact("Computer"), Some("build-mac"));
+    assert_eq!(shown.details.list("Programs"), ["/usr/bin/cargo"]);
     // The Mac went away: the next row is the box's.
     let shown = table(&snaps[..1], &mut state);
     assert_eq!(
@@ -268,7 +274,7 @@ fn the_selection_moves_and_stays_near_what_is_gone() {
     let mut none = State::default();
     let empty = Table::new(&[], &mut none);
     assert_eq!((empty.selected, empty.rows.len()), (None, 0));
-    none.step(&empty, Step::Next(1));
+    none.step(&empty, Step::Next(1), false);
     assert_eq!(none.selected, None);
 }
 
@@ -284,17 +290,12 @@ fn details_of_a_process_name_its_machine() {
     let shown = table(&snaps, &mut state);
     state.selected = Some(shown.rows[3].key.clone());
     let shown = table(&snaps, &mut state);
-    assert!(
-        shown
-            .details
-            .summary
-            .starts_with("build-mac · cargo · pid 10"),
-        "{}",
-        shown.details.summary
-    );
-    assert!(shown.details.context.starts_with("cwd ~/src/engine"));
+    assert_eq!(shown.details.title, "cargo");
+    assert_eq!(shown.details.fact("Computer"), Some("build-mac"));
+    assert_eq!(shown.details.fact("PID"), Some("10"));
+    assert_eq!(shown.details.list("Folder"), ["~/src/engine"]);
     // A process is not something to open.
-    state.step(&shown, Step::Toggle);
+    state.step(&shown, Step::Toggle, false);
     assert_eq!(table(&snaps, &mut state).rows.len(), shown.rows.len());
 }
 
@@ -307,4 +308,78 @@ fn machines_that_do_not_tell_cpu_rank_as_idle() {
     assert_eq!(rows(&table), ["qemu | n/a"]);
     let (_, share) = table.rows[0].busiest().unwrap();
     assert_eq!(share.cpu, None);
+}
+
+#[test]
+fn chosen_rows_stand_for_the_processes_of_each_machine() {
+    let mut state = State::default();
+    let snaps = both();
+    state.set_expanded(&Key::Work(engine()), true);
+    let shown = table(&snaps, &mut state);
+    let ends = |table: &Table| {
+        let subject = table.subject.clone().unwrap();
+        let on: Vec<_> = subject
+            .on
+            .iter()
+            .map(|on| {
+                let mut pids: Vec<_> = on.targets.iter().map(|t| t.pid).collect();
+                pids.sort_unstable();
+                (on.id.clone(), on.name.clone(), pids)
+            })
+            .collect();
+        (subject.label, on)
+    };
+    let (label, on) = ends(&shown);
+    assert_eq!(label, "owner/engine");
+    let here = |pids| (String::new(), "box".to_owned(), pids);
+    let there = |pids| ("mac".to_owned(), "build-mac".to_owned(), pids);
+    // The same number is another process there.
+    assert_eq!(on, [here(vec![10, 11]), there(vec![10])]);
+    // The group, its machines and the repository after it.
+    state.extend(&shown, 3);
+    let shown = table(&snaps, &mut state);
+    assert_eq!(shown.chosen, [0, 1, 2, 3]);
+    let (label, on) = ends(&shown);
+    assert_eq!(label, "4 rows");
+    assert_eq!(on, [here(vec![10, 11, 12]), there(vec![10])], "each once");
+    assert_eq!(shown.details.title, "4 rows");
+    assert_eq!(shown.details.fact("Processes"), Some("4"));
+    assert_eq!(shown.details.list("Rows")[1], "build-mac");
+    // Shorter again, and one more aside.
+    state.step(&shown, Step::Previous(2), true);
+    let shown = table(&snaps, &mut state);
+    assert_eq!(shown.chosen, [0, 1]);
+    state.flip(shown.rows[4].key.clone());
+    let shown = table(&snaps, &mut state);
+    assert_eq!(shown.chosen, [0, 1, 4]);
+    // A machine that left takes its rows with it.
+    let shown = table(&snaps[..1], &mut state);
+    assert!(!shown.chosen.is_empty());
+    assert!(ends(&shown).1.iter().all(|(id, ..)| id.is_empty()));
+    // Nor are they chosen when it comes back.
+    let shown = table(&snaps, &mut state);
+    let of_mac = |at: &usize| shown.rows[*at].key.machine() == Some("mac");
+    assert!(!shown.chosen.iter().any(of_mac), "{:?}", shown.chosen);
+    let first = shown.rows[0].key.clone();
+    state.choose(first.clone());
+    let shown = table(&snaps, &mut state);
+    assert_eq!(shown.chosen.len(), 1);
+    assert_eq!(shown.rows[shown.chosen[0]].key, first);
+}
+
+#[test]
+fn folders_are_called_by_what_machines_share() {
+    let at = |home: &str, path: &str| {
+        let zsh = ProcTick {
+            cwd: Some(format!("{home}/{path}")),
+            ..process(1, "zsh", 0.)
+        };
+        snap(home, vec![zsh])
+    };
+    let snaps = [
+        at("/home/me", ".t3/worktrees/a"),
+        at("/Users/me", ".t3/scratch"),
+    ];
+    let shown = table(&snaps, &mut State::default());
+    assert_eq!(rows(&shown), ["~/.t3 | 0% 0%"]);
 }
