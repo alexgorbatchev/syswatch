@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
 use gpui::{
@@ -12,12 +12,14 @@ use gpui::{
     KeyUpEvent, Keystroke, PlatformInput, WindowAppearance,
 };
 use syswatch_core::collect::{Collector, Probes, Snapshot};
+use syswatch_core::config::SettingsFile;
 use syswatch_core::process_tree::Step;
 use syswatch_core::remote::askpass::{self, Listener};
 use syswatch_core::remote::{Event, Helpers, Host, HostFile, Measure, Ssh, Status};
 use syswatch_gui::command::{Command, View};
 use syswatch_gui::hosts::Hosts;
 use syswatch_gui::monitor::Monitor;
+use syswatch_gui::preferences::{Preferences, Range};
 use syswatch_gui::theme;
 use syswatch_gui::window::MainWindow;
 
@@ -31,6 +33,12 @@ enum Do {
     Ask(&'static str),
     /// Offer to install on the host shown.
     Offer,
+    /// Show this much of a past of quarter of an hour.
+    Past(Range),
+    /// Point at a place of the window.
+    Point(f32, f32),
+    /// Press it there.
+    Pick(f32, f32),
 }
 
 /// A name, an appearance, a window size and what to do first.
@@ -57,15 +65,20 @@ fn main() -> anyhow::Result<()> {
     let monitor = cx.update(|cx| cx.new(|_| Monitor::default()));
     let mut collector = Collector::new(500, Probes::APP);
     let mut far = Snapshot::default();
+    let mut taken = Vec::new();
     for _ in 0..samples {
         std::thread::sleep(Duration::from_millis(500));
         let snapshot = collector.sample();
         far = snapshot.clone();
+        taken.push(snapshot.clone());
         cx.update(|cx| monitor.update(cx, |monitor, cx| monitor.push(snapshot, cx)));
     }
+    let past = cx.update(|cx| cx.new(|_| Monitor::default()));
+    cx.update(|cx| past.update(cx, |past, cx| example_past(&taken, past, cx)));
     far.host.hostname = "web".into();
 
     let home = std::env::temp_dir().join(format!("syswatch-screenshots-{}", std::process::id()));
+    let settings = SettingsFile::new(home.join(".config/syswatch/settings.json"));
     let saved = example_hosts(&home)?;
     let empty = example_hosts(&home.join("empty"))?;
     let hosts = cx.update(|cx| cx.new(|_| saved));
@@ -90,9 +103,16 @@ fn main() -> anyhow::Result<()> {
             "hosts-none" | "add-host-none" => no_hosts.clone(),
             _ => hosts.clone(),
         };
+        let preferences = cx.update(|cx| cx.new(|_| Preferences::new(Some(settings.clone()))));
+        let root = match steps.iter().any(|step| matches!(step, Do::Past(_))) {
+            true => past.clone(),
+            false => root,
+        };
+        let set = preferences.clone();
         let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-            cx.new(|cx| MainWindow::new(root, hosts, window, cx))
+            cx.new(|cx| MainWindow::new(root, hosts, preferences, window, cx))
         })?;
+        cx.update(|cx| past.update(cx, |past, cx| past.look_at_now(cx)));
         // States share this machine.
         cx.update(|cx| {
             monitor.update(cx, |monitor, cx| {
@@ -115,6 +135,11 @@ fn main() -> anyhow::Result<()> {
                         press(key, handle, &mut cx)?;
                     }
                 }
+                Do::Past(range) => {
+                    cx.update(|cx| set.update(cx, |set, cx| set.set_range(range, cx)));
+                }
+                Do::Point(x, y) => point_at((x, y), false, handle, &mut cx)?,
+                Do::Pick(x, y) => point_at((x, y), true, handle, &mut cx)?,
                 Do::Offer => {
                     cx.update(|cx| window.update(cx, |view, _, cx| view.offer_install(cx)))?
                 }
@@ -178,7 +203,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn states() -> Vec<State> {
-    use Do::{Ask, Host, Offer, Press, Run};
+    use Do::{Ask, Host, Offer, Past, Pick, Point, Press, Run};
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
     let toggle = || Run(Command::Move(Step::Toggle));
     let next = || Run(Command::Move(Step::Next(1)));
@@ -212,6 +237,78 @@ fn states() -> Vec<State> {
             ],
         ),
         ("shortcuts", dark, LARGE, vec![Run(Command::Shortcuts)]),
+        ("settings", dark, LARGE, vec![Run(Command::Settings)]),
+        ("settings-light", light, LARGE, vec![Run(Command::Settings)]),
+        (
+            "settings-smallest",
+            dark,
+            (640., 400.),
+            vec![Run(Command::Settings)],
+        ),
+        (
+            "history-range",
+            dark,
+            LARGE,
+            vec![Past(Range::Minutes(15)), Pick(1135., 22.)],
+        ),
+        (
+            "history-point",
+            dark,
+            LARGE,
+            vec![Past(Range::Minutes(15)), Point(520., 170.)],
+        ),
+        (
+            "history-look",
+            dark,
+            LARGE,
+            vec![
+                Past(Range::Minutes(15)),
+                Pick(220., 170.),
+                first(),
+                toggle(),
+                next(),
+                Run(Command::Menu),
+            ],
+        ),
+        (
+            "history-look-light",
+            light,
+            LARGE,
+            vec![
+                Past(Range::Minutes(15)),
+                Pick(220., 170.),
+                Point(1150., 220.),
+            ],
+        ),
+        (
+            "history-page",
+            dark,
+            LARGE,
+            vec![
+                Past(Range::Auto),
+                Run(Command::Show(View::Network)),
+                Pick(500., 350.),
+                Point(900., 350.),
+            ],
+        ),
+        (
+            "history-medium",
+            dark,
+            (1120., 900.),
+            vec![Past(Range::Minutes(15)), Point(680., 170.)],
+        ),
+        (
+            "history-narrow",
+            light,
+            (820., 820.),
+            vec![Past(Range::Minutes(5)), Pick(220., 170.)],
+        ),
+        (
+            "history-smallest",
+            dark,
+            (640., 400.),
+            vec![Past(Range::Minutes(5)), Pick(220., 170.)],
+        ),
         ("wide", dark, (2400., 1400.), vec![]),
         ("narrow", light, (820., 820.), vec![]),
         ("smallest", dark, (640., 400.), vec![Run(Command::Pause)]),
@@ -320,6 +417,79 @@ fn states() -> Vec<State> {
             vec![Host("web", live(true), true)],
         ),
     ]
+}
+
+/// A quarter of an hour made of samples taken over a few seconds, with a burst
+/// of work in it.
+fn example_past(taken: &[Snapshot], past: &mut Monitor, cx: &mut gpui::Context<Monitor>) {
+    const SECONDS: u64 = 15 * 60;
+    let start = SystemTime::now() - Duration::from_secs(SECONDS);
+    for second in 0..SECONDS {
+        let Some(sample) = taken.get(second as usize / 7 % taken.len()) else {
+            return;
+        };
+        let mut sample = sample.clone();
+        let at = second as f32 / SECONDS as f32;
+        let burst = (1. - ((at - 0.58) * 12.).powi(2)).max(0.);
+        let wave = (at * 40.).sin() * 4. + (at * 173.).sin() * 2.;
+        sample.t = start + Duration::from_secs(second);
+        sample.cpu.usage_pct = (12. + wave + burst * 70.).clamp(0., 100.);
+        for core in &mut sample.cpu.per_core {
+            *core = (*core * 0.3 + burst * 80.).clamp(0., 100.);
+        }
+        let grown = f64::from(burst + at * 0.5) * 0.15;
+        sample.mem.used_bytes += (sample.mem.total_bytes as f64 * grown) as u64;
+        sample.disk_io.write_rate = f64::from(burst * 180. + wave.abs()) * 1e6;
+        for link in &mut sample.net {
+            link.rx_rate = f64::from((at * 9.).sin().abs() * 12. + burst * 40.) * 1e6;
+        }
+        past.push(sample, cx);
+    }
+}
+
+fn point_at(
+    (x, y): (f32, f32),
+    press: bool,
+    window: AnyWindowHandle,
+    cx: &mut HeadlessAppContext,
+) -> anyhow::Result<()> {
+    // What was opened is drawn by then.
+    cx.update(|cx| window.update(cx, |_, window, _| window.refresh()))?;
+    cx.run_until_parked();
+    let position = gpui::point(px(x), px(y));
+    let modifiers = gpui::Modifiers::default();
+    let button = gpui::MouseButton::Left;
+    let mut events = vec![PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position,
+        pressed_button: None,
+        modifiers,
+    })];
+    if press {
+        events.push(PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }));
+        events.push(PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        }));
+        // Away again, so that only what was picked is marked.
+        events.push(PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: gpui::point(px(1.), px(1.)),
+            pressed_button: None,
+            modifiers,
+        }));
+    }
+    for event in events {
+        cx.update(|cx| window.update(cx, |_, window, cx| window.dispatch_event(event, cx)))?;
+        cx.run_until_parked();
+    }
+    Ok(())
 }
 
 fn press(

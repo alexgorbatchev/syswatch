@@ -2,16 +2,17 @@
 
 use ely_core::buttons::{ButtonVariant, IconButton, SegmentedControl};
 use ely_core::data_display::{Badge, Tone as BadgeTone};
-use ely_core::menus::{DropdownMenu, Menu, MenuItem};
+use ely_core::menus::{DropdownMenu, Menu, MenuItem, OverflowMenu};
 use ely_core::primitives::IconName;
 use ely_core::shell::{drag_region, WindowControls};
 use ely_core::theme::ActiveTheme as _;
 use gpui::{div, prelude::*, px, App, Context, Decorations, Entity, IntoElement, Pixels, Window};
 
 use super::{MainWindow, Shown};
-use crate::command::{Command, View, ADD_HOST_KEYS};
-use crate::components::note;
+use crate::command::{Command, View, ADD_HOST_KEYS, SETTINGS_KEYS};
+use crate::components::{marked, note};
 use crate::layout::TOOLBAR;
+use crate::preferences::{Preferences, Range};
 
 /// Whether the app draws its own minimize, maximize and close buttons. macOS
 /// draws its own over the toolbar; a Linux window manager may draw a title bar.
@@ -19,8 +20,9 @@ fn draws_controls(window: &Window) -> bool {
     cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. })
 }
 
-/// Narrower windows leave out the uptime.
-const ROOM_FOR_UPTIME: Pixels = px(1000.);
+/// Narrower windows leave out the uptime, then the range's name.
+const ROOM_FOR_UPTIME: Pixels = px(1120.);
+const ROOM_FOR_RANGE: Pixels = px(900.);
 /// How much of a machine's name is shown from each width on.
 const NAMES: [(Pixels, usize); 2] = [(ROOM_FOR_UPTIME, 28), (px(760.), 16)];
 const SHORTEST_NAME: usize = 9;
@@ -67,9 +69,28 @@ fn machines(shown: &Shown, main: &Entity<MainWindow>) -> Menu {
         |main, window, cx| main.run(Command::AddHost, window, cx),
     ))
     .item(item(
-        MenuItem::new("Manage Hosts…").icon(IconName::Settings),
+        MenuItem::new("Manage Hosts…").icon(IconName::Server),
         |main, window, cx| main.run(Command::ManageHosts, window, cx),
     ))
+    .separator()
+    .item(item(
+        MenuItem::new("Settings…")
+            .icon(IconName::Settings)
+            .keys(SETTINGS_KEYS),
+        |main, window, cx| main.run(Command::Settings, window, cx),
+    ))
+}
+
+/// How much of the past charts show.
+fn ranges(preferences: &Entity<Preferences>, cx: &App) -> Menu {
+    let shown = preferences.read(cx);
+    Range::offered(shown.history()).fold(Menu::new(), |menu, range| {
+        let preferences = preferences.clone();
+        let item = MenuItem::radio(range.title(), range == shown.range());
+        menu.item(item.on_click(move |_, cx| {
+            preferences.update(cx, |preferences, cx| preferences.set_range(range, cx));
+        }))
+    })
 }
 
 pub(super) fn toolbar(
@@ -77,6 +98,7 @@ pub(super) fn toolbar(
     paused: bool,
     shown: Shown,
     main: &Entity<MainWindow>,
+    preferences: &Entity<Preferences>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
@@ -114,6 +136,20 @@ pub(super) fn toolbar(
             true => IconName::Server,
         })
         .variant(ButtonVariant::Ghost);
+    let (title, ranges) = (
+        preferences.read(cx).range().title(),
+        ranges(preferences, cx),
+    );
+    let range = match width >= ROOM_FOR_RANGE {
+        true => DropdownMenu::new("range", title, ranges)
+            .icon(IconName::History)
+            .variant(ButtonVariant::Ghost)
+            .into_any_element(),
+        false => OverflowMenu::new("range", ranges)
+            .icon(IconName::History)
+            .tooltip(format!("Charts show: {title}"))
+            .into_any_element(),
+    };
     // The name matters more.
     let uptime = shown.uptime.filter(|_| width >= ROOM_FOR_UPTIME);
     let (icon, tip) = if paused {
@@ -145,6 +181,7 @@ pub(super) fn toolbar(
                 .justify_end()
                 .children(uptime.map(|uptime| note(uptime, cx))),
         )
+        .child(marked("range").flex_none().occlude().child(range))
         .child(
             div()
                 .debug_selector(|| "machines".into())

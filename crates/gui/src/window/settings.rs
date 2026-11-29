@@ -1,0 +1,163 @@
+//! The settings.
+
+use ely_core::buttons::{Button, SegmentedControl};
+use ely_core::feedback::InlineMessage;
+use ely_core::overlays::Dialog;
+use ely_core::primitives::Severity;
+use ely_core::theme::ControlSize;
+use gpui::{div, prelude::*, App, Entity, FontWeight, IntoElement};
+use syswatch_core::config::HistorySettings;
+
+use super::MainWindow;
+use crate::components::message;
+use crate::preferences::Preferences;
+
+const MIB: u64 = 1024 * 1024;
+
+fn every(seconds: u64) -> String {
+    format!("{seconds} s")
+}
+
+fn keep(seconds: u64) -> String {
+    match seconds / 60 {
+        60 => "1 hour".into(),
+        minutes if minutes % 60 == 0 => format!("{} hours", minutes / 60),
+        minutes => format!("{minutes} min"),
+    }
+}
+
+/// What keeping the past takes, roughly.
+fn estimate(machines: &[(String, Option<u64>)]) -> String {
+    let known: Vec<u64> = machines.iter().filter_map(|(_, bytes)| *bytes).collect();
+    let total = known.iter().sum::<u64>() / MIB + 1;
+    match (machines, known.len()) {
+        (_, 0) => "The memory this takes is known after the first sample.".into(),
+        ([(name, _)], _) => format!("Takes about {total} MB of memory for {name}."),
+        (_, 1) => format!("Takes about {total} MB of memory for the computer measured so far."),
+        (_, measured) => format!("Takes about {total} MB of memory for {measured} computers."),
+    }
+}
+
+pub(super) fn dialog(
+    main: &Entity<MainWindow>,
+    preferences: &Entity<Preferences>,
+    machines: &[(String, Option<u64>)],
+    cx: &App,
+) -> impl IntoElement {
+    let close = main.clone();
+    let shown = preferences.read(cx);
+    let history = shown.history();
+    let choice = |id: &'static str,
+                  offered: &[u64],
+                  chosen: u64,
+                  title: fn(u64) -> String,
+                  change: fn(HistorySettings, u64) -> HistorySettings| {
+        let (preferences, values) = (preferences.clone(), offered.to_vec());
+        offered
+            .iter()
+            .fold(
+                SegmentedControl::new(id, title(chosen)).size(ControlSize::Sm),
+                |control, value| control.segment(title(*value), title(*value), None),
+            )
+            .on_change(move |picked, _, cx| {
+                let value = values
+                    .iter()
+                    .find(|value| title(**value) == picked.as_ref());
+                if let Some(value) = value {
+                    preferences.update(cx, |preferences, cx| {
+                        let history = change(preferences.history(), *value);
+                        preferences.set_history(history, cx);
+                    });
+                }
+            })
+    };
+    let row = |label: &'static str, control: SegmentedControl| {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(label)
+            .child(div().flex_none().child(control))
+    };
+    let path = shown.path();
+    Dialog::new("settings", "Settings", move |_, cx| {
+        close.update(cx, |main, cx| main.close_dialog(cx));
+    })
+    .children(
+        shown
+            .broken()
+            .map(|error| InlineMessage::new(Severity::Danger, error.to_owned())),
+    )
+    .child(
+        div()
+            .font_weight(FontWeight::BOLD)
+            .child("History for looking back"),
+    )
+    .child(row(
+        "Record every",
+        choice(
+            "history-every",
+            &HistorySettings::EVERY,
+            history.every_secs,
+            every,
+            |history, every_secs| HistorySettings {
+                every_secs,
+                ..history
+            },
+        ),
+    ))
+    .child(row(
+        "Keep",
+        choice(
+            "history-keep",
+            &HistorySettings::KEEP,
+            history.keep_secs,
+            keep,
+            |history, keep_secs| HistorySettings {
+                keep_secs,
+                ..history
+            },
+        ),
+    ))
+    .child(message(
+        format!("{} Never written to disk.", estimate(machines)),
+        cx,
+    ))
+    .children(path.map(|path| message(format!("Settings are saved in {path}"), cx)))
+    .action(|close| {
+        Button::new("settings-done", "Done")
+            .primary()
+            .on_click(move |_, window, cx| close(window, cx))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn estimates_name_what_they_are_for() {
+        let machine = |name: &str, bytes| (name.to_owned(), bytes);
+        assert_eq!(
+            estimate(&[machine("box", Some(24 * MIB))]),
+            "Takes about 25 MB of memory for box."
+        );
+        assert_eq!(
+            estimate(&[machine("box", Some(24 * MIB)), machine("web", None)]),
+            "Takes about 25 MB of memory for the computer measured so far."
+        );
+        assert_eq!(
+            estimate(&[
+                machine("box", Some(24 * MIB)),
+                machine("web", Some(8 * MIB)),
+            ]),
+            "Takes about 33 MB of memory for 2 computers."
+        );
+        assert!(estimate(&[machine("box", None)]).contains("first sample"));
+        assert_eq!(
+            HistorySettings::KEEP.map(keep),
+            ["15 min", "30 min", "1 hour", "2 hours"]
+        );
+    }
+}

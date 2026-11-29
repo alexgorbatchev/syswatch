@@ -6,14 +6,17 @@
 
 mod cards;
 mod connection;
+mod cursor;
 mod dashboard;
 mod desktop;
 mod host_form;
 mod host_list;
+mod look;
 mod pages;
 mod processes;
 mod readings;
 mod row_menu;
+mod settings;
 mod shortcuts;
 mod toolbar;
 
@@ -34,13 +37,14 @@ use syswatch_core::remote::{Host, Status};
 use syswatch_core::signal::Signal;
 
 use crate::command::{
-    command, AddHost, CloseWindow, Command, ManageHosts, Minimize, Show, ShowShortcuts,
-    TogglePause, View,
+    command, AddHost, CloseWindow, Command, ManageHosts, Minimize, Show, ShowSettings,
+    ShowShortcuts, TogglePause, View,
 };
 use crate::components::{message, scrolled};
 use crate::hosts::Hosts;
 use crate::layout::{cards_height, GAP, MIN_PROCESSES};
 use crate::monitor::{Monitor, NotInstalled, Signalled};
+use crate::preferences::Preferences;
 use crate::{theme, FONT};
 use dashboard::Dashboard;
 use host_form::{HostForm, Saved};
@@ -55,6 +59,7 @@ pub struct MainWindow {
     machines: Vec<Machine>,
     shown: usize,
     hosts: Entity<Hosts>,
+    preferences: Entity<Preferences>,
     view: View,
     scroll: ScrollHandle,
     dialog: Option<Dialog>,
@@ -89,6 +94,7 @@ impl Machine {
 /// What fills the window's foreground.
 enum Dialog {
     Shortcuts,
+    Settings,
     Hosts,
     Form(Entity<HostForm>),
     /// Install the copy that comes with the app on the host shown.
@@ -118,6 +124,7 @@ impl MainWindow {
     pub fn new(
         monitor: Entity<Monitor>,
         hosts: Entity<Hosts>,
+        preferences: Entity<Preferences>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -127,6 +134,16 @@ impl MainWindow {
         .detach();
         cx.observe(&hosts, |this, _, cx| this.forget_removed(cx))
             .detach();
+        cx.observe(&preferences, |this, _, cx| {
+            let history = this.preferences.read(cx).history();
+            for machine in &this.machines {
+                machine
+                    .monitor
+                    .update(cx, |monitor, cx| monitor.keep(history, cx));
+            }
+            cx.notify();
+        })
+        .detach();
         // A process that ends without dropping this would leave sockets behind.
         cx.on_app_quit(|this, cx| {
             for machine in this
@@ -145,11 +162,12 @@ impl MainWindow {
         cx.observe(&toaster, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let here = Self::machine(None, monitor, cx);
+        let here = Self::machine(None, monitor, &preferences, cx);
         Self {
             machines: vec![here],
             shown: 0,
             hosts,
+            preferences,
             view: View::default(),
             scroll: ScrollHandle::new(),
             dialog: None,
@@ -160,8 +178,15 @@ impl MainWindow {
         }
     }
 
-    fn machine(host: Option<Host>, monitor: Entity<Monitor>, cx: &mut Context<Self>) -> Machine {
-        let dashboard = cx.new(|cx| Dashboard::new(monitor.clone(), cx));
+    fn machine(
+        host: Option<Host>,
+        monitor: Entity<Monitor>,
+        preferences: &Entity<Preferences>,
+        cx: &mut Context<Self>,
+    ) -> Machine {
+        let history = preferences.read(cx).history();
+        monitor.update(cx, |monitor, cx| monitor.keep(history, cx));
+        let dashboard = cx.new(|cx| Dashboard::new(monitor.clone(), preferences.clone(), cx));
         let processes = cx.new(|cx| Processes::new(monitor.clone(), cx));
         cx.subscribe(&dashboard, |this, _, &Show(view), cx| this.show(view, cx))
             .detach();
@@ -238,7 +263,10 @@ impl MainWindow {
         match command {
             Command::Show(view) => self.show(view, cx),
             Command::Back if self.dialog.is_some() => self.close_dialog(cx),
+            Command::Back if self.monitor().read(cx).look().is_some() => self.look_at_now(cx),
             Command::Back => self.show(View::Overview, cx),
+            Command::Earlier => self.step(-1, cx),
+            Command::Later => self.step(1, cx),
             Command::Pause => self
                 .monitor()
                 .clone()
@@ -246,6 +274,7 @@ impl MainWindow {
             Command::Shortcuts if self.shortcuts_shown() => self.close_dialog(cx),
             Command::Shortcuts => self.open(Dialog::Shortcuts, cx),
             Command::ManageHosts => self.open(Dialog::Hosts, cx),
+            Command::Settings => self.open(Dialog::Settings, cx),
             Command::AddHost => {
                 let hosts = self.hosts.clone();
                 let form = cx.new(|cx| HostForm::add(&hosts, window, cx));
@@ -261,6 +290,19 @@ impl MainWindow {
                 .clone()
                 .update(cx, |processes, cx| processes.run(command, cx)),
         }
+    }
+
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.monitor()
+            .clone()
+            .update(cx, |monitor, cx| monitor.step(by, cx));
+    }
+
+    /// Leave the past.
+    pub(crate) fn look_at_now(&mut self, cx: &mut Context<Self>) {
+        self.monitor()
+            .clone()
+            .update(cx, |monitor, cx| monitor.look_at_now(cx));
     }
 
     fn open(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
@@ -300,7 +342,7 @@ impl MainWindow {
                     return;
                 };
                 let monitor = cx.new(|_| Monitor::default());
-                let machine = Self::machine(Some(host), monitor, cx);
+                let machine = Self::machine(Some(host), monitor, &self.preferences, cx);
                 let view = self.view;
                 machine
                     .dashboard
@@ -533,6 +575,18 @@ impl MainWindow {
         let main = cx.entity();
         Some(match self.dialog.as_ref()? {
             Dialog::Shortcuts => shortcuts::dialog(&main, cx).into_any_element(),
+            Dialog::Settings => {
+                let history = self.preferences.read(cx).history();
+                let machines: Vec<_> = self
+                    .machines
+                    .iter()
+                    .map(|machine| {
+                        let recording = &machine.monitor.read(cx).recording;
+                        (self.name_of(machine, cx), recording.estimate(history))
+                    })
+                    .collect();
+                settings::dialog(&main, &self.preferences, &machines, cx).into_any_element()
+            }
             Dialog::Hosts => host_list::dialog(&main, self.hosts.read(cx), cx).into_any_element(),
             Dialog::Form(form) => form.clone().into_any_element(),
             Dialog::Install => {
@@ -577,11 +631,14 @@ impl MainWindow {
 
     /// What the machine shown is called.
     fn name(&self, cx: &App) -> String {
-        let machine = &self.machines[self.shown];
+        self.name_of(&self.machines[self.shown], cx)
+    }
+
+    fn name_of(&self, machine: &Machine, cx: &App) -> String {
         if machine.host.is_some() {
             return machine.name().to_owned();
         }
-        let snap = machine.monitor.read(cx).snapshot.as_ref();
+        let snap = machine.monitor.read(cx).shown();
         snap.map_or_else(
             || "This Computer".to_owned(),
             |snap| snap.host.hostname.clone(),
@@ -594,8 +651,7 @@ impl MainWindow {
         Shown {
             name: self.name(cx),
             uptime: monitor
-                .snapshot
-                .as_ref()
+                .shown()
                 .map(|snap| format!("up {}", format::uptime(snap.host.uptime_secs))),
             remote: machine.host.is_some(),
             can_install: monitor.can_install(),
@@ -619,12 +675,15 @@ impl MainWindow {
         let status = monitor.status();
         let waiting = match status {
             None => false,
-            Some(_) => monitor.snapshot.is_none(),
+            Some(_) => monitor.shown().is_none(),
         };
         if let (Some(status), Some(host), true) = (status, &machine.host, waiting) {
             let page = connection::page(host, status, &cx.entity(), cx);
             return content.child(page).into_any_element();
         }
+        let past = monitor
+            .look()
+            .map(|look| look::strip(look.at, &cx.entity(), cx));
         let banner = status.and_then(|status| connection::banner(name, status, &cx.entity()));
         div()
             .flex()
@@ -632,6 +691,7 @@ impl MainWindow {
             .flex_1()
             .min_h_0()
             .children(banner)
+            .children(past)
             .child(self.views(machine, window))
             .into_any_element()
     }
@@ -686,8 +746,11 @@ impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main = cx.entity();
         let paused = self.monitor().read(cx).paused();
-        let toolbar = toolbar::toolbar(self.view, paused, self.shown(cx), &main, window, cx)
-            .into_any_element();
+        let toolbar = {
+            let (shown, preferences) = (self.shown(cx), &self.preferences);
+            toolbar::toolbar(self.view, paused, shown, &main, preferences, window, cx)
+                .into_any_element()
+        };
         let content = self.content(window, cx);
         let dialog = self.dialog(window, cx);
         // However a dialog went, the keys are the window's again.
@@ -716,6 +779,9 @@ impl Render for MainWindow {
                 }))
                 .on_action(cx.listener(|this, _: &ManageHosts, window, cx| {
                     this.run(Command::ManageHosts, window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
+                    this.run(Command::Settings, window, cx);
                 }))
                 .on_action(|_: &CloseWindow, window, _| window.remove_window())
                 .on_action(|_: &Minimize, window, _| window.minimize_window())

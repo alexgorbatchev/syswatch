@@ -9,12 +9,13 @@ use syswatch_core::panels::{
 use syswatch_core::tone::Tone;
 
 use super::cards::capacity;
+use super::cursor::Cursor;
 use super::readings::{
     core_color, degrees, duplex, each_way, framed, level, percent, rate, Frame, FULL_MEMORY,
 };
 use crate::command::View;
 use crate::components::{chart, headline, meter, quiet, stat, Panel, Trace};
-use crate::layout::{core_columns, volume_columns, CARD_SAMPLES, GAP, PAGE_CHART, PAGE_SAMPLES};
+use crate::layout::{core_columns, volume_columns, GAP, PAGE_CHART};
 use crate::theme::{tone, Hue};
 
 const CORE_CHART: Pixels = px(28.);
@@ -55,6 +56,7 @@ fn grid<E: IntoElement>(columns: usize, items: impl IntoIterator<Item = E>) -> D
 pub(super) fn cpu(
     data: &CpuPanel,
     cores: &CoresPanel,
+    cursor: &Cursor,
     width: Pixels,
     cx: &App,
 ) -> impl IntoElement {
@@ -67,13 +69,16 @@ pub(super) fn cpu(
                 .note(data.subtitle.clone())
                 .child(headline(percent(data.usage), "in use", colors.fg, cx))
                 .child(framed(
-                    [Trace::up(data.graph.clone(), hue)],
-                    PAGE_SAMPLES,
+                    vec![Trace::up(data.graph.clone(), hue)],
                     Frame {
+                        name: "cpu-chart",
                         label: String::new(),
                         ceiling: "100%".into(),
                         span: data.span,
+                        value: |value| percent(value as f32),
+                        tight: false,
                     },
+                    cursor,
                     cx,
                 )),
         )
@@ -152,15 +157,15 @@ fn core(data: &Core, cx: &App) -> Div {
                 .child(quiet(format!("Core {}", data.index), cx))
                 .child(quiet(format!("{:.0}%", data.usage), cx).text_color(colors.fg)),
         )
-        .child(div().h(CORE_CHART).child(chart(
-            [Trace::up(data.graph.clone(), color)],
-            CARD_SAMPLES,
-            None,
-        )))
+        .child(
+            div()
+                .h(CORE_CHART)
+                .child(chart([Trace::up(data.graph.clone(), color)], None)),
+        )
         .child(div().h(px(1.)).bg(colors.border))
 }
 
-pub(super) fn memory(data: &MemPanel, cx: &App) -> impl IntoElement {
+pub(super) fn memory(data: &MemPanel, cursor: &Cursor, cx: &App) -> impl IntoElement {
     let colors = &cx.theme().colors;
     let hue = Hue::Memory.color(colors);
     let used = data.meters[0].bytes;
@@ -178,13 +183,16 @@ pub(super) fn memory(data: &MemPanel, cx: &App) -> impl IntoElement {
                     cx,
                 ))
                 .child(framed(
-                    [Trace::up(data.resident.clone(), hue)],
-                    PAGE_SAMPLES,
+                    vec![Trace::up(data.resident.clone(), hue)],
                     Frame {
+                        name: "memory-chart",
                         label: format!("average {}", format::bytes(data.resident.average as u64)),
                         ceiling: format::bytes(data.total),
                         span: data.span,
+                        value: |value| format::bytes(value as u64),
+                        tight: false,
                     },
+                    cursor,
                     cx,
                 )),
         )
@@ -225,7 +233,7 @@ fn title(label: &str) -> String {
     })
 }
 
-pub(super) fn network(data: &NetPanel, cx: &App) -> impl IntoElement {
+pub(super) fn network(data: &NetPanel, cursor: &Cursor, cx: &App) -> impl IntoElement {
     let colors = &cx.theme().colors;
     let (down, up) = (Hue::Down.color(colors), Hue::Up.color(colors));
     page()
@@ -237,16 +245,19 @@ pub(super) fn network(data: &NetPanel, cx: &App) -> impl IntoElement {
                     cx,
                 ))
                 .child(framed(
-                    [
+                    vec![
                         Trace::up(data.down.clone(), down),
                         Trace::down(data.up.clone(), up),
                     ],
-                    PAGE_SAMPLES,
                     Frame {
+                        name: "network-chart",
                         label: String::new(),
                         ceiling: each_way(data.down.ceiling),
                         span: data.span,
+                        value: rate,
+                        tight: false,
                     },
+                    cursor,
                     cx,
                 )),
         )
@@ -260,7 +271,7 @@ pub(super) fn network(data: &NetPanel, cx: &App) -> impl IntoElement {
         ])))
 }
 
-pub(super) fn disk(data: &DiskPanel, width: Pixels, cx: &App) -> impl IntoElement {
+pub(super) fn disk(data: &DiskPanel, cursor: &Cursor, width: Pixels, cx: &App) -> impl IntoElement {
     let colors = &cx.theme().colors;
     let (read, write) = (Hue::Read.color(colors), Hue::Write.color(colors));
     page()
@@ -272,12 +283,12 @@ pub(super) fn disk(data: &DiskPanel, width: Pixels, cx: &App) -> impl IntoElemen
                     cx,
                 ))
                 .child(framed(
-                    [
+                    vec![
                         Trace::up(data.read.clone(), read),
                         Trace::down(data.write.clone(), write),
                     ],
-                    PAGE_SAMPLES,
                     Frame {
+                        name: "disk-chart",
                         label: format!(
                             "peak {} read, {} write",
                             rate(data.read.peak),
@@ -285,7 +296,10 @@ pub(super) fn disk(data: &DiskPanel, width: Pixels, cx: &App) -> impl IntoElemen
                         ),
                         ceiling: each_way(data.read.ceiling),
                         span: data.span,
+                        value: rate,
+                        tight: false,
                     },
+                    cursor,
                     cx,
                 )),
         )

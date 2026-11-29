@@ -1,0 +1,335 @@
+use std::time::{Duration, SystemTime};
+
+use syswatch_core::config::{HistorySettings, Settings, SettingsFile};
+use syswatch_core::history::Lens;
+
+use super::menu::{choose, item, type_keys};
+use super::*;
+use crate::preferences::Range;
+use crate::window::cursor::Cursor;
+
+fn start() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000)
+}
+
+fn at(second: u64) -> SystemTime {
+    start() + Duration::from_secs(second)
+}
+
+/// A machine with one repository more each minute, starting with one.
+fn past(second: u64) -> Snapshot {
+    let mut snap = machine(1 + second as u32 / 60);
+    snap.t = at(second);
+    snap.cpu.usage_pct = (second % 100) as f32;
+    for process in &mut snap.procs {
+        process.cpu_pct = 10.;
+    }
+    snap
+}
+
+/// Four minutes of a machine.
+fn open_past(
+    cx: &mut TestAppContext,
+) -> (Entity<MainWindow>, Entity<Monitor>, &mut VisualTestContext) {
+    let (view, monitor, cx) = open(cx, None);
+    monitor.update(cx, |monitor, cx| {
+        for second in 0..240 {
+            monitor.push(past(second), cx);
+        }
+    });
+    cx.run_until_parked();
+    (view, monitor, cx)
+}
+
+fn on_chart(name: &'static str, share: f32, cx: &mut VisualTestContext) -> gpui::Point<Pixels> {
+    let chart = cx.debug_bounds(name).expect(name);
+    point(chart.left() + chart.size.width * share, chart.center().y)
+}
+
+fn pick(name: &'static str, share: f32, cx: &mut VisualTestContext) {
+    let place = on_chart(name, share, cx);
+    cx.simulate_click(place, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn looked_at(monitor: &Entity<Monitor>, cx: &mut VisualTestContext) -> Option<u64> {
+    monitor.read_with(cx, |monitor, _| {
+        let at = monitor.look()?.at;
+        Some(at.duration_since(start()).unwrap().as_secs())
+    })
+}
+
+fn pointed(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Option<f32> {
+    view.read_with(cx, |view, cx| {
+        view.machines[view.shown].dashboard.read(cx).pointed()
+    })
+}
+
+fn range(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Range {
+    view.read_with(cx, |view, cx| view.preferences.read(cx).range())
+}
+
+#[gpui::test]
+fn pointing_at_a_chart_marks_every_chart(cx: &mut TestAppContext) {
+    let (view, _, cx) = open_past(cx);
+    assert_eq!(pointed(&view, cx), None);
+    let place = on_chart("network-chart", 0.25, cx);
+    cx.simulate_mouse_move(place, None, Modifiers::none());
+    cx.run_until_parked();
+    let share = pointed(&view, cx).expect("a place");
+    assert!((share - 0.25).abs() < 0.01, "{share}");
+    cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(pointed(&view, cx), None, "the pointer left");
+}
+
+#[gpui::test]
+fn pressing_a_chart_shows_the_machine_as_it_was(cx: &mut TestAppContext) {
+    let (view, monitor, cx) = open_past(cx);
+    assert_eq!(row_count(&view, cx), 4);
+    // Sixty samples, the last one at 239.
+    pick("cpu-chart", 0., cx);
+    assert_eq!(looked_at(&monitor, cx), Some(180), "the moment by then");
+    pick("memory-chart", 0.45, cx);
+    assert_eq!(looked_at(&monitor, cx), Some(205), "207 itself is not kept");
+    assert_eq!(shown(&view, cx), View::Overview, "the card stays closed");
+    cx.simulate_keystrokes("2");
+    cx.run_until_parked();
+    // A page shows five minutes, of which there are four.
+    pick("cpu-chart", 0.39, cx);
+    assert_eq!(looked_at(&monitor, cx), Some(55));
+    cx.simulate_keystrokes("1");
+    assert_eq!(row_count(&view, cx), 1, "there was one repository then");
+    // The present goes on without being shown.
+    monitor.update(cx, |monitor, cx| monitor.push(past(300), cx));
+    cx.run_until_parked();
+    assert_eq!(row_count(&view, cx), 1);
+    assert_eq!(looked_at(&monitor, cx), Some(55));
+    cx.simulate_keystrokes("3 escape");
+    assert_eq!(looked_at(&monitor, cx), None);
+    assert_eq!(shown(&view, cx), View::Memory, "one thing at a time");
+    cx.run_until_parked();
+    assert_eq!(row_count(&view, cx), 6);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&view, cx), View::Overview);
+}
+
+#[gpui::test]
+fn places_before_the_first_sample_are_no_moments(cx: &mut TestAppContext) {
+    let (view, monitor, cx) = open(cx, Some(past(0)));
+    pick("cpu-chart", 0.2, cx);
+    assert_eq!(looked_at(&monitor, cx), None);
+    assert_eq!(shown(&view, cx), View::Overview);
+    pick("cpu-chart", 0.995, cx);
+    assert_eq!(looked_at(&monitor, cx), Some(0));
+}
+
+#[gpui::test]
+fn brackets_and_buttons_lead_through_the_past(cx: &mut TestAppContext) {
+    let (_, monitor, cx) = open_past(cx);
+    assert!(cx.debug_bounds("look-now").is_none());
+    cx.simulate_keystrokes("]");
+    assert_eq!(looked_at(&monitor, cx), None, "nothing is later than now");
+    cx.simulate_keystrokes("[");
+    cx.run_until_parked();
+    assert_eq!(looked_at(&monitor, cx), Some(235));
+    cx.simulate_keystrokes("[ [");
+    assert_eq!(looked_at(&monitor, cx), Some(225));
+    cx.simulate_keystrokes("]");
+    assert_eq!(looked_at(&monitor, cx), Some(230));
+    cx.run_until_parked();
+    click_on("look-earlier", cx);
+    assert_eq!(looked_at(&monitor, cx), Some(225));
+    click_on("look-later", cx);
+    assert_eq!(looked_at(&monitor, cx), Some(230));
+    click_on("look-now", cx);
+    assert_eq!(looked_at(&monitor, cx), None);
+}
+
+#[gpui::test]
+fn processes_of_the_past_cannot_be_ended(cx: &mut TestAppContext) {
+    let (view, monitor, cx) = open_past(cx);
+    cx.simulate_keystrokes("[ home shift-f10");
+    cx.run_until_parked();
+    choose("Terminate 2 Processes…", cx);
+    assert!(view.read_with(cx, |view, _| view.dialog.is_none()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    monitor.update(cx, |monitor, cx| monitor.look_at_now(cx));
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    choose("Terminate 2 Processes…", cx);
+    assert!(view.read_with(cx, |view, _| view.dialog.is_some()));
+}
+
+#[gpui::test]
+fn charts_stay_as_they_were_and_hold_the_moment(cx: &mut TestAppContext) {
+    let (_, monitor, cx) = open_past(cx);
+    monitor.update(cx, |monitor, cx| {
+        assert_eq!(monitor.lens(60), Lens::from(60));
+        monitor.look_at(at(200), cx);
+        let lens = |second| Lens {
+            samples: 60,
+            until: Some(at(second)),
+        };
+        assert_eq!(monitor.lens(60), lens(239));
+        monitor.push(past(240), cx);
+        assert_eq!(monitor.lens(60), lens(239), "newer samples move nothing");
+        monitor.step(1, cx);
+        assert_eq!(monitor.lens(60), lens(239));
+        monitor.look_at(at(100), cx);
+        assert_eq!(monitor.lens(60), lens(130), "around an older moment");
+        // The latest moment is later than what was shown.
+        monitor.look_at(at(240), cx);
+        assert_eq!(monitor.lens(60), lens(240));
+    });
+}
+
+#[gpui::test]
+fn only_charts_that_go_on_end_now(cx: &mut TestAppContext) {
+    let (view, monitor, cx) = open_past(cx);
+    let end = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let dashboard = &view.read(cx).machines[0].dashboard;
+            let cursor = Cursor::new(Lens::from(60), None, dashboard, &monitor, cx);
+            cursor.ends(Some(Duration::from_secs(60)))
+        })
+    };
+    assert_eq!(end(cx), ("60s ago".into(), "now".into()));
+    let clock = |second| syswatch_core::format::clock(at(second));
+    monitor.update(cx, |monitor, cx| monitor.look_at(at(200), cx));
+    assert_eq!(end(cx), (clock(180), clock(239)));
+    monitor.update(cx, |monitor, cx| {
+        monitor.look_at_now(cx);
+        let lost = Status::Ended("The connection was lost".into());
+        monitor.take(syswatch_core::remote::Event::Status(lost), cx);
+    });
+    assert_eq!(end(cx), (clock(180), clock(239)), "nothing is measured");
+}
+
+#[gpui::test]
+fn groups_have_the_history_up_to_the_moment(cx: &mut TestAppContext) {
+    let (view, monitor, cx) = open_past(cx);
+    let group = view.read_with(cx, |view, cx| {
+        let rows = &view.processes().read(cx).table().rows;
+        rows.iter()
+            .find(|row| row.text() == "owner/repo02")
+            .expect("a repository")
+            .group
+            .clone()
+    });
+    monitor.update(cx, |monitor, cx| {
+        assert_eq!(monitor.recent(&group).values.len(), 60);
+        // It began at 120; a minute is twelve moments.
+        monitor.look_at(at(145), cx);
+        let recent = monitor.recent(&group);
+        assert_eq!((recent.values.len(), recent.axis), (12, 12));
+        let idle = recent.values.iter().filter(|value| **value == 0.).count();
+        assert_eq!(idle, 6, "{:?}", recent.values);
+    });
+}
+
+#[gpui::test]
+fn the_range_is_chosen_in_the_toolbar(cx: &mut TestAppContext) {
+    let (view, _, cx) = open_past(cx);
+    click_on("range", cx);
+    choose("15 min", cx);
+    assert_eq!(range(&view, cx), Range::Minutes(15));
+    // A quarter of an hour, of which there are four minutes.
+    cx.simulate_resize(size(px(700.), px(700.)));
+    cx.run_until_parked();
+    click_on("range", cx);
+    choose("Auto", cx);
+    assert_eq!(range(&view, cx), Range::Auto);
+}
+
+#[gpui::test]
+fn settings_are_changed_saved_and_applied(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let file = SettingsFile::new(home.path().join("syswatch/settings.json"));
+    let (view, monitor, cx) = open_past(cx);
+    cx.update(|_, cx| {
+        let preferences = view.read(cx).preferences.clone();
+        preferences.update(cx, |preferences, cx| {
+            *preferences = Preferences::new(Some(file.clone()));
+            preferences.set_range(Range::Minutes(120), cx);
+        });
+        crate::command::bind(cx);
+    });
+    cx.simulate_keystrokes(crate::command::SETTINGS_KEYS);
+    cx.run_until_parked();
+    let segment = cx.debug_bounds("segment 30 s").expect("the choices");
+    cx.simulate_click(segment.center(), Modifiers::none());
+    cx.run_until_parked();
+    let segment = cx.debug_bounds("segment 30 min").expect("the choices");
+    cx.simulate_click(segment.center(), Modifiers::none());
+    cx.run_until_parked();
+    let history = HistorySettings {
+        every_secs: 30,
+        keep_secs: 30 * 60,
+    };
+    assert_eq!(file.load().unwrap(), Settings { history });
+    monitor.read_with(cx, |monitor, _| {
+        assert_eq!(monitor.recording.settings(), history);
+        assert_eq!(monitor.recording.step(at(0), 1), Some(at(30)), "thinned");
+    });
+    assert_eq!(range(&view, cx), Range::Auto, "two hours are not kept");
+    type_keys("escape", cx);
+    assert!(view.read_with(cx, |view, _| view.dialog.is_none()));
+}
+
+#[gpui::test]
+fn settings_are_in_the_machine_menu(cx: &mut TestAppContext) {
+    let (view, _, cx) = open_past(cx);
+    click_on("machines", cx);
+    assert!(item("Settings…", cx).is_some());
+    choose("Settings…", cx);
+    assert!(view.read_with(cx, |view, _| view.dialog.is_some()));
+}
+
+#[gpui::test]
+fn a_file_that_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("settings.json");
+    std::fs::write(&path, "{").unwrap();
+    let preferences = cx.new(|_| Preferences::new(Some(SettingsFile::new(&path))));
+    let history = HistorySettings {
+        every_secs: 1,
+        keep_secs: 900,
+    };
+    preferences.update(cx, |preferences, cx| {
+        assert!(preferences.broken().unwrap().starts_with("Cannot read "));
+        preferences.set_history(history, cx);
+        assert_eq!(preferences.history(), history, "it is used anyway");
+    });
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
+}
+
+#[gpui::test]
+fn what_cannot_be_saved_is_said_until_it_can_be(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path().join("syswatch");
+    std::fs::write(&directory, "in the way").unwrap();
+    let file = SettingsFile::new(directory.join("settings.json"));
+    let mut preferences = Preferences::new(None);
+    assert_eq!(preferences.path(), None);
+    // Nothing can be a directory under a file, so it is not read either.
+    std::fs::remove_file(&directory).unwrap();
+    preferences = Preferences::new(Some(file.clone()));
+    assert!(preferences.path().unwrap().ends_with("settings.json"));
+    if let Some(home) = dirs::home_dir() {
+        let file = SettingsFile::new(home.join(".config/syswatch/settings.json"));
+        let path = Preferences::new(Some(file)).path().unwrap();
+        assert_eq!(path, "~/.config/syswatch/settings.json");
+    }
+    std::fs::write(&directory, "in the way").unwrap();
+    let preferences = cx.new(|_| preferences);
+    preferences.update(cx, |preferences, cx| {
+        preferences.set_history(HistorySettings::default(), cx);
+        assert!(preferences.broken().unwrap().starts_with("Cannot write "));
+        std::fs::remove_file(&directory).unwrap();
+        preferences.set_history(HistorySettings::default(), cx);
+        assert_eq!(preferences.broken(), None);
+    });
+    assert_eq!(file.load().unwrap(), Settings::default());
+}

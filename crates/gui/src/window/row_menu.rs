@@ -23,14 +23,13 @@ pub enum Asked {
     Reveal(PathBuf),
 }
 
-/// Where the row's machine is.
+/// What can be done with a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Place {
+pub(super) struct Allowed {
     /// Its files are this machine's.
-    Here,
-    Elsewhere,
-    /// On a machine that cannot be told anything now.
-    Unreachable,
+    pub files: bool,
+    /// Its processes run, on a machine that can be told to end them.
+    pub end: bool,
 }
 
 /// The name of the system's file manager.
@@ -40,7 +39,7 @@ const FILES: &str = if cfg!(target_os = "macos") {
     "Files"
 };
 
-pub(super) fn menu(subject: &Subject, place: Place, view: &Entity<Processes>) -> Menu {
+pub(super) fn menu(subject: &Subject, allowed: Allowed, view: &Entity<Processes>) -> Menu {
     let mut menu = Menu::new();
     if let Some(open) = subject.open {
         let item = |label: &'static str, expanded: bool, all: bool| {
@@ -59,7 +58,7 @@ pub(super) fn menu(subject: &Subject, place: Place, view: &Entity<Processes>) ->
             .separator();
     }
     menu = menu.item(MenuItem::submenu("Copy", copies(subject)).icon(IconName::Copy));
-    if place == Place::Here {
+    if allowed.files {
         let item = |label: String, icon: IconName, asked: Asked| {
             let view = view.clone();
             MenuItem::new(label).icon(icon).on_click(move |_, cx| {
@@ -90,7 +89,7 @@ pub(super) fn menu(subject: &Subject, place: Place, view: &Entity<Processes>) ->
         let (view, subject) = (view.clone(), subject.clone());
         MenuItem::new(label)
             .icon(icon)
-            .disabled(place == Place::Unreachable)
+            .disabled(!allowed.end)
             .on_click(move |_, cx| {
                 let asked = Asked::End {
                     signal,

@@ -11,7 +11,7 @@ impl<T: Clone> Ring<T> {
     pub fn new(cap: usize) -> Self {
         Self {
             cap,
-            inner: VecDeque::with_capacity(cap),
+            inner: VecDeque::new(),
         }
     }
     pub fn push(&mut self, v: T) {
@@ -19,6 +19,12 @@ impl<T: Clone> Ring<T> {
             self.inner.pop_front();
         }
         self.inner.push_back(v);
+    }
+    /// Hold `cap` from now on, dropping the oldest of what no longer fits.
+    pub fn resize(&mut self, cap: usize) {
+        self.cap = cap;
+        let extra = self.inner.len().saturating_sub(cap);
+        self.inner.drain(..extra);
     }
     #[allow(dead_code)]
     pub fn iter(&self) -> impl Iterator<Item = &T> {

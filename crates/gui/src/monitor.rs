@@ -2,20 +2,34 @@
 
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::time::{Duration, SystemTime};
 
 use gpui::{Context, EventEmitter, Task};
 use syswatch_core::collect::{CollectorHandle, Probes, Snapshot};
-use syswatch_core::history::History;
-use syswatch_core::process_tree::ForestCache;
+use syswatch_core::config::HistorySettings;
+use syswatch_core::history::{History, Lens};
+use syswatch_core::panels::{recent, shares};
+use syswatch_core::process_tree::{ForestCache, GroupKey, GroupMode, GroupTotals};
+use syswatch_core::recording::Recording;
 use syswatch_core::remote::askpass::{Prompt, Question};
 use syswatch_core::remote::{Connection, Event, Measure, Request, Status};
+use syswatch_core::series::Series;
 use syswatch_core::signal::{self, Refusal, Signal, Target};
+
+use crate::preferences::kept_samples;
+use crate::TICK_MS;
+
+/// Samples in a group's CPU history.
+const RECENT_SAMPLES: usize = 60;
 
 #[derive(Default)]
 pub struct Monitor {
     pub history: History,
+    /// The moments that can be looked back at.
+    pub recording: Recording,
     /// The latest sample, once there is one.
-    pub snapshot: Option<Rc<Snapshot>>,
+    latest: Option<Rc<Snapshot>>,
+    look: Option<Look>,
     /// Process grouping for the displayed sample, shared by redraws.
     pub forests: ForestCache,
     paused: bool,
@@ -28,6 +42,19 @@ pub struct Monitor {
     prompts: VecDeque<(u64, Prompt)>,
     asked: u64,
     receive: Vec<Task<()>>,
+}
+
+/// The past, while it is shown.
+pub struct Look {
+    /// The moment shown.
+    pub at: SystemTime,
+    /// The last moment charts show. They stay as they were when it was picked.
+    until: SystemTime,
+    snapshot: Rc<Snapshot>,
+    /// What groups used in the moments up to it.
+    groups: Vec<GroupTotals>,
+    /// How many of those there could be.
+    most: usize,
 }
 
 #[derive(Default)]
@@ -113,8 +140,111 @@ impl Monitor {
 
     pub fn push(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         self.history.push(&snapshot);
-        self.snapshot = Some(Rc::new(snapshot));
+        self.recording.push(&snapshot);
+        self.latest = Some(Rc::new(snapshot));
         cx.notify();
+    }
+
+    /// Keep this much of the past from now on.
+    pub fn keep(&mut self, history: HistorySettings, cx: &mut Context<Self>) {
+        self.history.keep(kept_samples(history));
+        if self.recording.settings() != history {
+            self.recording.set(history);
+        }
+        cx.notify();
+    }
+
+    /// What views show: the latest sample, or a moment of the past.
+    pub fn shown(&self) -> Option<&Rc<Snapshot>> {
+        match &self.look {
+            Some(look) => Some(&look.snapshot),
+            None => self.latest.as_ref(),
+        }
+    }
+
+    /// The past, while it is shown.
+    pub fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
+    /// Show the moment nearest to `t`.
+    pub fn look_at(&mut self, t: SystemTime, cx: &mut Context<Self>) {
+        if let Some(at) = self.recording.nearest(t) {
+            self.show_moment(at, cx);
+        }
+    }
+
+    /// Show the moment `by` away from the one shown.
+    pub fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let from = match &self.look {
+            Some(look) => Some(look.at),
+            // The last moment kept is the present one, or nearly.
+            None => self.history.newest(),
+        };
+        let at = from.and_then(|from| self.recording.step(from, by));
+        // There is nothing later than the present.
+        if let Some(at) = at.filter(|_| by < 0 || self.look.is_some()) {
+            self.show_moment(at, cx);
+        }
+    }
+
+    fn show_moment(&mut self, at: SystemTime, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.recording.at(at) else {
+            return;
+        };
+        let newest = self.history.newest().unwrap_or(at);
+        let every = self.recording.settings().every_secs.max(1);
+        let most = (RECENT_SAMPLES as u64 / every).max(2) as usize;
+        let groups = self.recording.before(at, most);
+        self.look = Some(Look {
+            at,
+            until: match &self.look {
+                Some(look) => look.until.max(at),
+                None => newest.max(at),
+            },
+            snapshot: Rc::new(snapshot),
+            groups: groups.map(|snap| GroupTotals::new(&snap)).collect(),
+            most,
+        });
+        cx.notify();
+    }
+
+    /// Show the latest sample again.
+    pub fn look_at_now(&mut self, cx: &mut Context<Self>) {
+        self.look = None;
+        cx.notify();
+    }
+
+    /// The stretch a chart of `samples` shows.
+    pub fn lens(&self, samples: usize) -> Lens {
+        let Some(look) = &self.look else {
+            return samples.into();
+        };
+        let until = |until| Lens {
+            samples,
+            until: Some(until),
+        };
+        let picked = until(look.until);
+        match self.history.share_of(picked, look.at) {
+            Some(_) => picked,
+            // It is in the middle of what is shown, then.
+            None => {
+                let half = Duration::from_millis(TICK_MS) * (samples / 2) as u32;
+                until((look.at + half).min(look.until))
+            }
+        }
+    }
+
+    /// A group's CPU up to what is shown.
+    pub fn recent(&self, group: &GroupKey) -> Series {
+        let Some(look) = &self.look else {
+            return recent(&self.history, group, RECENT_SAMPLES);
+        };
+        let percentages = look
+            .groups
+            .iter()
+            .map(|totals| f64::from(totals.get(GroupMode::Project, group)));
+        shares(percentages.collect(), look.most)
     }
 
     /// Take in what a connection reports.

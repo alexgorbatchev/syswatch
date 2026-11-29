@@ -2,6 +2,7 @@
 //!
 //! - [`monitor`] owns a machine's sampled data, independent of any window, and
 //!   [`hosts`] the other machines,
+//! - [`preferences`] is what people set,
 //! - [`window`] is the window's view tree over it,
 //! - [`components`] are the pieces views are built from: panels, charts, bars
 //!   and readings,
@@ -26,12 +27,14 @@ pub mod components;
 pub mod hosts;
 pub mod layout;
 pub mod monitor;
+pub mod preferences;
 pub mod theme;
 pub mod window;
 
 use command::Quit;
 use hosts::Hosts;
 use monitor::Monitor;
+use preferences::Preferences;
 use window::MainWindow;
 
 /// The bundled font: Maple Mono, as in t3code-rust, with the Nerd Font icons
@@ -110,6 +113,7 @@ pub fn launch(cx: &mut App) -> anyhow::Result<()> {
     .detach();
     let monitor = cx.new(|cx| Monitor::live(TICK_MS, cx));
     let hosts = cx.new(|_| Hosts::of_user());
+    let preferences = cx.new(|_| Preferences::of_user());
     let bounds = match cx.primary_display() {
         Some(display) => opening_bounds(display.visible_bounds()),
         None => Bounds::centered(None, WINDOW_SIZE, cx),
@@ -136,7 +140,7 @@ pub fn launch(cx: &mut App) -> anyhow::Result<()> {
             app_id: Some("syswatch".into()),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| MainWindow::new(monitor, hosts, window, cx)),
+        |window, cx| cx.new(|cx| MainWindow::new(monitor, hosts, preferences, window, cx)),
     )
     .context("open the window")?;
     cx.activate(true);

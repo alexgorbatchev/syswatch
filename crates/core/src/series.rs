@@ -1,46 +1,110 @@
 //! Graph data: a visible window plus every statistic printed beside it.
 
+/// Points a graph draws at most. A longer stretch shows the highest sample of
+/// each step.
+const POINTS: usize = 400;
+
+/// Consecutive samples.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Samples {
+    pub values: Vec<f64>,
+    /// How many came before them, ever. Steps start at multiples of their
+    /// length, so a point keeps its samples as newer ones arrive.
+    pub first: usize,
+}
+
+impl<I: IntoIterator<Item = f64>> From<I> for Samples {
+    fn from(values: I) -> Self {
+        Self {
+            values: values.into_iter().collect(),
+            first: 0,
+        }
+    }
+}
+
+impl Samples {
+    pub fn map(mut self, change: impl Fn(f64) -> f64) -> Self {
+        for value in &mut self.values {
+            *value = change(*value);
+        }
+        self
+    }
+}
+
 /// The newest samples a graph can show, oldest first.
 ///
-/// The same value feeds the pixels and the labels, so a readout cannot
+/// The same samples feed the pixels and the labels, so a readout cannot
 /// disagree with its graph: `peak` is the peak you can see, never one hiding
 /// in history that has scrolled off.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Series {
+    /// The points drawn.
     pub values: Vec<f64>,
+    /// Points across the whole axis.
+    pub axis: usize,
     pub peak: f64,
+    /// Of every sample, not of the points.
     pub average: f64,
     pub current: f64,
     /// Top of the axis.
     pub ceiling: f64,
 }
 
+/// Samples in one point of an axis `columns` samples long.
+fn step(columns: usize) -> usize {
+    columns.div_ceil(POINTS).max(1)
+}
+
 impl Series {
     /// A series on a meaningful ceiling, such as 100% or installed memory.
     /// These never auto-scale: the empty space above the trace is the reading.
-    pub fn fixed(samples: impl IntoIterator<Item = f64>, columns: usize, ceiling: f64) -> Self {
-        let all: Vec<f64> = samples.into_iter().collect();
-        let values = all[all.len().saturating_sub(columns)..].to_vec();
+    pub fn fixed(samples: impl Into<Samples>, columns: usize, ceiling: f64) -> Self {
+        let Samples { mut values, first } = samples.into();
+        let extra = values.len().saturating_sub(columns);
+        values.drain(..extra);
+        let first = first + extra;
         let peak = values.iter().copied().fold(0.0, f64::max);
         let average = if values.is_empty() {
             0.0
         } else {
             values.iter().sum::<f64>() / values.len() as f64
         };
+        let current = values.last().copied().unwrap_or(0.0);
+        let step = step(columns);
+        let mut points: Vec<f64> = Vec::new();
+        let mut open = None;
+        for (at, value) in (first..).zip(values) {
+            let point = at / step;
+            match points.last_mut() {
+                Some(highest) if open == Some(point) => *highest = highest.max(value),
+                _ => points.push(value),
+            }
+            open = Some(point);
+        }
         Self {
             peak,
             average,
-            current: values.last().copied().unwrap_or(0.0),
+            current,
             ceiling,
-            values,
+            // Both ends of a stretch may be parts of a step.
+            axis: columns.div_ceil(step).max(points.len()).max(1),
+            values: points,
         }
     }
 
     /// A rate, scaled to its own visible peak.
-    pub fn rate(samples: impl IntoIterator<Item = f64>, columns: usize) -> Self {
-        let mut series = Self::fixed(samples.into_iter().map(|v| v.max(0.0)), columns, 0.0);
+    pub fn rate(samples: impl Into<Samples>, columns: usize) -> Self {
+        let mut series = Self::fixed(samples.into().map(|v| v.max(0.0)), columns, 0.0);
         series.ceiling = rate_ceiling(series.peak);
         series
+    }
+
+    /// What is drawn at a share of the axis, from its start, if anything is.
+    pub fn at(&self, share: f32) -> Option<f64> {
+        let last = self.axis.checked_sub(1)?;
+        let back = last - (last as f32 * share.clamp(0., 1.)).round() as usize;
+        let at = self.values.len().checked_sub(back + 1)?;
+        Some(self.values[at])
     }
 
     /// Two directions of one flow share a ceiling, or a small upload would
@@ -125,6 +189,37 @@ impl EasedCeiling {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_stretches_show_the_highest_of_each_step() {
+        let samples = |first, count: usize| Samples {
+            values: (0..count).map(|at| ((first + at) % 10) as f64).collect(),
+            first,
+        };
+        let series = Series::fixed(samples(0, 4000), 4000, 100.0);
+        assert_eq!((series.values.len(), series.axis), (400, 400));
+        assert!(series.values.iter().all(|value| *value == 9.0));
+        // The average is of what was measured.
+        assert_eq!(series.average, 4.5);
+        // A newer sample moves no other point.
+        let before = Series::fixed(samples(3, 4000), 4000, 100.0);
+        let after = Series::fixed(samples(4, 4000), 4000, 100.0);
+        assert_eq!(before.values[2..399], after.values[2..399]);
+        // A short stretch is drawn whole, on the same axis.
+        let short = Series::fixed(samples(0, 5), 60, 100.0);
+        assert_eq!((short.values.len(), short.axis), (5, 60));
+    }
+
+    #[test]
+    fn values_are_found_where_they_are_drawn() {
+        let series = Series::fixed([1.0, 2.0, 3.0], 5, 100.0);
+        assert_eq!(series.at(1.0), Some(3.0));
+        assert_eq!(series.at(0.5), Some(1.0));
+        assert_eq!(series.at(0.25), None);
+        assert_eq!(series.at(0.0), None);
+        assert_eq!(Series::default().at(1.0), None);
+        assert_eq!(Series::fixed([], 5, 1.0).at(1.0), None);
+    }
 
     #[test]
     fn statistics_cover_only_the_visible_window() {

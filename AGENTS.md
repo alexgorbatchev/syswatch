@@ -32,7 +32,8 @@ over SSH, with their own commands or with a copy of the CLI.
 ## Layout
 
 - `crates/core`: sampling, grouping and presentation models, `remote/` for other
-  machines and `signal.rs` for ending processes. No UI dependency.
+  machines, `recording.rs` for the past, `config.rs` for configuration files and
+  `signal.rs` for ending processes. No UI dependency.
 - `crates/gui`: the app. `components/` holds reusable drawing pieces, `window/`
   the views, `theme.rs` every colour, `layout.rs` shared sizes, `command.rs` every
   key and menu.
@@ -102,6 +103,11 @@ over SSH, with their own commands or with a copy of the CLI.
 - Carry emphasis as `Tone` and resolve it to colors in the frontend.
 - Keep grouping snapshot-based so it depends only on the displayed sample.
 - Sample only what a frontend shows: request it through `Probes`.
+- Keep the past in memory, within what the settings allow; never write it to disk.
+  Views read `Monitor::shown`, so that each of them shows the past too. Give a
+  measurement that changes often its place in `recording::Used` or `Rare`, and keep
+  the estimate near what is really taken.
+- Keep every configuration file in `config::directory()`, the same on each platform.
 - Keep process refreshes on their own sysinfo `System`. Sharing the aggregate
   CPU instance divides process time by the wrong interval.
 - Use Ely (`ely-core`, the component library of t3code-rust) for standard

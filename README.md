@@ -6,6 +6,7 @@
 - **Projects, not PIDs**: Processes group by repository, checkout, tool and helper, so a build and everything it spawned read as one row.
 - **Containers stay together**: Docker containers and their processes form their own group.
 - **Whole-machine numbers**: CPU percentages are shares of the machine, so rows compare directly.
+- **The last two hours**: Press a chart to see the whole window as it was at that moment, processes included.
 - **Other computers**: The same views show any Linux or Mac you reach over SSH, from your SSH config or from details you type.
 - **Scriptable**: `syswatch procs tree` prints the fully expanded tree, compactly when `AGENT=1`.
 - **Careful**: It only reads until you tell it to end a process, asks before it does, and needs no elevated privileges.
@@ -18,6 +19,7 @@
 - Right-click a row to expand it, copy what is known about it, open its folder or end its processes.
 - Pick a computer in the toolbar. Connecting uses your system's `ssh`, with its keys, agent and settings, and asks for passwords in the app.
 - Pick a view in the toolbar, press a card, or press `1`–`6`. `p` pauses and `?` lists every shortcut.
+- Point at a chart to read its values. Press it to look back to that moment, step with `[` and `]`, and return with `Esc`.
 - The command measures CPU use for a second, prints the tree and exits.
 
 # How it Really Works
@@ -29,7 +31,8 @@
 - Rows sort by 5% CPU bands, then repositories first, then name, so small changes do not reorder them.
 - Reading other users' processes depends on your permissions. Missing details stay blank rather than estimated.
 - Hosts need nothing installed: the commands they already have measure them, over the one SSH connection. For temperatures, fans and power, and full detail on a Mac, the app can install its own copy in `~/.cache/syswatch` there, and keeps it the same as the app.
-- Saved hosts are in `syswatch/hosts.json` in your configuration directory. Passwords and passphrases are never saved.
+- The past is kept in memory alone and never written to disk. The settings choose how much of it, and estimate the memory that takes.
+- Configuration is in `~/.config/syswatch`, or `$XDG_CONFIG_HOME/syswatch`, on every platform: `settings.json` and `hosts.json`. Passwords and passphrases are never saved.
 - `syswatch` writes results to stdout and errors to stderr. It exits `0` on success, `1` on failure and `2` on invalid arguments.
 
 # Installation

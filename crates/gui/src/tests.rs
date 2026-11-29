@@ -32,7 +32,7 @@ fn the_menu_bar_quits_and_shows_views(cx: &mut TestAppContext) {
         assert_eq!(names, ["SysWatch", "View", "Hosts", "Window", "Help"]);
         assert!(matches!(
             &menus[0].items[..],
-            [gpui::OwnedMenuItem::Action { name, action, .. }]
+            [.., gpui::OwnedMenuItem::Action { name, action, .. }]
                 if name == "Quit SysWatch" && action.partial_eq(&Quit)
         ));
         assert!(cx.is_action_available(&Quit));

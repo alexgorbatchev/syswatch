@@ -220,7 +220,7 @@ pub enum ProcessScope {
     Unknown,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ProcTick {
     pub pid: u32,
     pub ppid: u32,

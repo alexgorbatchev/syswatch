@@ -13,12 +13,11 @@ use gpui::{
     UniformListScrollHandle, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, TreeRow};
-use syswatch_core::panels::recent;
 use syswatch_core::process_tree::{RowKey, Step, TreeState};
 use syswatch_core::procs::{branches_below, ProcessRow, ProcessTable, Subject};
 use syswatch_core::tone::Tone;
 
-use super::row_menu::{self, Asked, Place};
+use super::row_menu::{self, Allowed, Asked};
 use crate::command::{Command, View};
 use crate::components::{chart, Panel, Trace};
 use crate::layout::ROW;
@@ -37,8 +36,6 @@ const RECENT: usize = 5;
 const ICON: Pixels = px(18.);
 const ICON_GAP: Pixels = px(6.);
 const RECENT_WIDTH: Pixels = px(160.);
-/// Samples in a row's CPU history.
-const RECENT_SAMPLES: usize = 60;
 /// Narrower windows leave out the history.
 const ROOM_FOR_RECENT: Pixels = px(900.);
 
@@ -81,7 +78,7 @@ impl Processes {
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let monitor = self.monitor.read(cx);
-        if let Some(snap) = &monitor.snapshot {
+        if let Some(snap) = monitor.shown() {
             let forest = monitor.forests.get(snap);
             self.table = Rc::new(ProcessTable::navigable(snap, &forest, &mut self.tree));
         }
@@ -137,7 +134,7 @@ impl Processes {
         cx: &mut Context<Self>,
     ) {
         let monitor = self.monitor.read(cx);
-        let Some(snap) = &monitor.snapshot else {
+        let Some(snap) = monitor.shown() else {
             return;
         };
         let below = match all {
@@ -182,12 +179,12 @@ impl Processes {
             return Menu::new();
         };
         let monitor = self.monitor.read(cx);
-        let place = match (monitor.status(), monitor.is_live()) {
-            (None, _) => Place::Here,
-            (Some(_), true) => Place::Elsewhere,
-            (Some(_), false) => Place::Unreachable,
+        let allowed = Allowed {
+            files: monitor.status().is_none(),
+            // What was there then may be something else now.
+            end: monitor.is_live() && monitor.look().is_none(),
         };
-        row_menu::menu(&menu.subject, place, &cx.entity())
+        row_menu::menu(&menu.subject, allowed, &cx.entity())
     }
 
     fn visible_rows(&self) -> usize {
@@ -342,8 +339,7 @@ impl Painter {
         if row.depth > 0 {
             return div().into_any_element();
         }
-        let history = &self.monitor.read(cx).history;
-        let samples = recent(history, &row.group, RECENT_SAMPLES);
+        let samples = self.monitor.read(cx).recent(&row.group);
         // Idle groups stay quiet, as their labels do.
         let color = match row.tone() {
             Tone::Muted if selected => self.colors.fg_subtle,
@@ -353,7 +349,7 @@ impl Painter {
         div()
             .w_full()
             .h(ROW - px(8.))
-            .child(chart([Trace::up(samples, color)], RECENT_SAMPLES, None))
+            .child(chart([Trace::up(samples, color)], None))
             .into_any_element()
     }
 }

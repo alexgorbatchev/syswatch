@@ -8,6 +8,7 @@ use syswatch_core::panels::{
 };
 use syswatch_core::tone::Tone;
 
+use super::cursor::Cursor;
 use super::dashboard::OnShow;
 use super::readings::{
     core_color, degrees, duplex, each_way, framed, level, percent, rate, Frame, FULL_MEMORY,
@@ -15,7 +16,6 @@ use super::readings::{
 };
 use crate::command::View;
 use crate::components::{bars, headline, meter, pair, quiet, Panel, Trace};
-use crate::layout::CARD_SAMPLES;
 use crate::theme::{tone, Hue};
 
 /// Volumes an overview card has room for.
@@ -56,7 +56,13 @@ fn entry(label: &'static str, value: String, cx: &App) -> Div {
     pair(label, value, color, cx).justify_between()
 }
 
-pub(super) fn cpu(data: &CpuPanel, cores: &CoresPanel, on_show: OnShow, cx: &App) -> Panel {
+pub(super) fn cpu(
+    data: &CpuPanel,
+    cores: &CoresPanel,
+    cursor: &Cursor,
+    on_show: OnShow,
+    cx: &App,
+) -> Panel {
     let colors = &cx.theme().colors;
     let hue = Hue::Cpu.color(colors);
     let vitals = &data.vitals;
@@ -91,13 +97,16 @@ pub(super) fn cpu(data: &CpuPanel, cores: &CoresPanel, on_show: OnShow, cx: &App
             cx,
         )))
         .child(framed(
-            [Trace::up(data.graph.clone(), hue)],
-            CARD_SAMPLES,
+            vec![Trace::up(data.graph.clone(), hue)],
             Frame {
+                name: "cpu-chart",
                 label: format!("peak {:.0}%", data.graph.peak),
                 ceiling: "100%".into(),
                 span: data.span,
+                value: |value| percent(value as f32),
+                tight: true,
             },
+            cursor,
             cx,
         ))
         .child(
@@ -129,7 +138,7 @@ pub(super) fn cpu(data: &CpuPanel, cores: &CoresPanel, on_show: OnShow, cx: &App
         )
 }
 
-pub(super) fn memory(data: &MemPanel, on_show: OnShow, cx: &App) -> Panel {
+pub(super) fn memory(data: &MemPanel, cursor: &Cursor, on_show: OnShow, cx: &App) -> Panel {
     let colors = &cx.theme().colors;
     let hue = Hue::Memory.color(colors);
     let [used, free, swap] = &data.meters;
@@ -141,13 +150,16 @@ pub(super) fn memory(data: &MemPanel, on_show: OnShow, cx: &App) -> Panel {
             cx,
         )))
         .child(framed(
-            [Trace::up(data.resident.clone(), hue)],
-            CARD_SAMPLES,
+            vec![Trace::up(data.resident.clone(), hue)],
             Frame {
+                name: "memory-chart",
                 label: format!("average {}", format::bytes(data.resident.average as u64)),
                 ceiling: format::bytes(data.total),
                 span: data.span,
+                value: |value| format::bytes(value as u64),
+                tight: true,
             },
+            cursor,
             cx,
         ))
         .child(
@@ -175,7 +187,7 @@ pub(super) fn memory(data: &MemPanel, on_show: OnShow, cx: &App) -> Panel {
     }
 }
 
-pub(super) fn network(data: &NetPanel, on_show: OnShow, cx: &App) -> Panel {
+pub(super) fn network(data: &NetPanel, cursor: &Cursor, on_show: OnShow, cx: &App) -> Panel {
     let colors = &cx.theme().colors;
     let (down, up) = (Hue::Down.color(colors), Hue::Up.color(colors));
     card(View::Network, down, on_show)
@@ -185,16 +197,19 @@ pub(super) fn network(data: &NetPanel, on_show: OnShow, cx: &App) -> Panel {
             cx,
         )))
         .child(framed(
-            [
+            vec![
                 Trace::up(data.down.clone(), down),
                 Trace::down(data.up.clone(), up),
             ],
-            CARD_SAMPLES,
             Frame {
+                name: "network-chart",
                 label: String::new(),
                 ceiling: each_way(data.down.ceiling),
                 span: data.span,
+                value: rate,
+                tight: true,
             },
+            cursor,
             cx,
         ))
         .child(
@@ -205,7 +220,7 @@ pub(super) fn network(data: &NetPanel, on_show: OnShow, cx: &App) -> Panel {
         )
 }
 
-pub(super) fn disk(data: &DiskPanel, on_show: OnShow, cx: &App) -> Panel {
+pub(super) fn disk(data: &DiskPanel, cursor: &Cursor, on_show: OnShow, cx: &App) -> Panel {
     let colors = &cx.theme().colors;
     let (read, write) = (Hue::Read.color(colors), Hue::Write.color(colors));
     card(View::Disk, read, on_show)
@@ -215,16 +230,19 @@ pub(super) fn disk(data: &DiskPanel, on_show: OnShow, cx: &App) -> Panel {
             cx,
         )))
         .child(framed(
-            [
+            vec![
                 Trace::up(data.read.clone(), read),
                 Trace::down(data.write.clone(), write),
             ],
-            CARD_SAMPLES,
             Frame {
+                name: "disk-chart",
                 label: String::new(),
                 ceiling: each_way(data.read.ceiling),
                 span: data.span,
+                value: rate,
+                tight: true,
             },
+            cursor,
             cx,
         ))
         .child(

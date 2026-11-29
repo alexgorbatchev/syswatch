@@ -14,7 +14,8 @@ actions!(
         ShowShortcuts,
         Minimize,
         AddHost,
-        ManageHosts
+        ManageHosts,
+        ShowSettings
     ]
 );
 
@@ -85,8 +86,11 @@ impl View {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Show(View),
-    /// Leave the shortcut list, else go back to the overview.
+    /// Leave the shortcut list, else the past, else go back to the overview.
     Back,
+    /// Show an earlier moment.
+    Earlier,
+    Later,
     Pause,
     Shortcuts,
     Move(Step),
@@ -100,6 +104,7 @@ pub enum Command {
     /// Add a machine reached over SSH.
     AddHost,
     ManageHosts,
+    Settings,
 }
 
 /// Shortcuts shown to people: the keystrokes and what they do.
@@ -108,7 +113,8 @@ pub const SHORTCUTS: &[(&[&str], &str)] = &[
         &["1", "2", "3", "4", "5", "6"],
         "Show a view, in toolbar order",
     ),
-    (&["escape"], "Back to the overview"),
+    (&["escape"], "Back to now, then to the overview"),
+    (&["[", "]"], "Look at an earlier or later moment"),
     (&["p"], "Pause or resume"),
     (&["up", "down"], "Select a process"),
     (&["pageup", "pagedown"], "Select a screenful away"),
@@ -118,6 +124,7 @@ pub const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["left"], "Collapse"),
     (&["shift-f10"], "Open the row's menu"),
     (&["secondary-n"], "Add a host"),
+    (&["secondary-,"], "Settings"),
     (&["?"], "Show these shortcuts"),
     (&["secondary-w"], "Close the window"),
     (&["secondary-q"], "Quit"),
@@ -137,6 +144,8 @@ pub fn command(keystroke: &Keystroke) -> Option<Command> {
     Some(match keystroke.key.as_str() {
         "escape" => Command::Back,
         "p" => Command::Pause,
+        "[" => Command::Earlier,
+        "]" => Command::Later,
         "?" => Command::Shortcuts,
         "/" if modifiers.shift => Command::Shortcuts,
         "up" | "k" => Command::Move(Step::Previous(1)),
@@ -167,6 +176,8 @@ macro_rules! secondary {
 
 /// The keys that add a host.
 pub const ADD_HOST_KEYS: &str = secondary!("n");
+/// The keys that show the settings.
+pub const SETTINGS_KEYS: &str = secondary!(",");
 
 /// Bind the shortcuts menus show.
 pub fn bind(cx: &mut App) {
@@ -176,6 +187,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new(secondary!("w"), CloseWindow, None),
         KeyBinding::new(secondary!("m"), Minimize, None),
         KeyBinding::new(ADD_HOST_KEYS, AddHost, None),
+        KeyBinding::new(SETTINGS_KEYS, ShowSettings, None),
         show(secondary!("1"), View::Overview),
         show(secondary!("2"), View::Cpu),
         show(secondary!("3"), View::Memory),
@@ -188,7 +200,11 @@ pub fn bind(cx: &mut App) {
 /// The menu bar. macOS names the first menu after the application.
 pub fn menus() -> Vec<Menu> {
     vec![
-        Menu::new("SysWatch").items([MenuItem::action("Quit SysWatch", Quit)]),
+        Menu::new("SysWatch").items([
+            MenuItem::action("Settings…", ShowSettings),
+            MenuItem::separator(),
+            MenuItem::action("Quit SysWatch", Quit),
+        ]),
         Menu::new("View").items(
             View::ALL
                 .map(|view| MenuItem::action(view.title(), Show(view)))
@@ -223,6 +239,8 @@ mod tests {
         let cases = [
             ("escape", Command::Back),
             ("p", Command::Pause),
+            ("[", Command::Earlier),
+            ("]", Command::Later),
             ("shift-/", Command::Shortcuts),
             ("?", Command::Shortcuts),
             ("up", Command::Move(Step::Previous(1))),

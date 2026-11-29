@@ -1,23 +1,19 @@
 //! The app's panels as data.
 //!
-//! Each panel is built from a snapshot, the history and the number of
-//! samples its frontend draws. The process panel lives in
+//! Each panel is built from the snapshot shown, the history and the stretch of
+//! it its frontend draws. The process panel lives in
 //! [`crate::procs`], which the CLI shares.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use crate::collect::{MemPressureLevel, PowerTick, PressureTick, Ring, Snapshot};
+use crate::collect::{MemPressureLevel, PowerTick, PressureTick, Snapshot};
 use crate::format;
-use crate::history::History;
+use crate::history::{History, Lens};
 use crate::series::{perceptual, Series};
 
 /// Near where processors start to throttle.
 const HOT: f32 = 85.0;
-
-fn window(ring: &Ring<f64>) -> impl Iterator<Item = f64> + '_ {
-    ring.iter().copied()
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CpuPanel {
@@ -33,7 +29,9 @@ pub struct CpuPanel {
 }
 
 impl CpuPanel {
-    pub fn new(snap: &Snapshot, history: &History, columns: usize) -> Self {
+    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
+        let lens = lens.into();
+        let columns = lens.samples;
         let model = format::cpu_model(&snap.host.cpu_model);
         Self {
             subtitle: match snap.cpu.per_core.len() {
@@ -45,11 +43,13 @@ impl CpuPanel {
             usage: snap.cpu.usage_pct,
             load: [snap.cpu.load_1, snap.cpu.load_5, snap.cpu.load_15],
             graph: Series::fixed(
-                window(&history.cpu).map(|v| v.clamp(0.0, 100.0)),
+                history
+                    .samples(&history.cpu, lens)
+                    .map(|v| v.clamp(0.0, 100.0)),
                 columns,
                 100.0,
             ),
-            span: history.span(columns),
+            span: history.span(lens),
             vitals: Vitals::new(&snap.power, snap.pressure.as_ref()),
         }
     }
@@ -130,7 +130,9 @@ pub struct MemPanel {
 }
 
 impl MemPanel {
-    pub fn new(snap: &Snapshot, history: &History, columns: usize) -> Self {
+    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
+        let lens = lens.into();
+        let columns = lens.samples;
         let mem = &snap.mem;
         let total = mem.total_bytes;
         // Derived: macOS reports available memory as ~0 because spare pages
@@ -159,10 +161,14 @@ impl MemPanel {
                     MeterKind::Load,
                 ),
             ],
-            resident: Series::fixed(window(&history.memory), columns, total.max(1) as f64),
+            resident: Series::fixed(
+                history.samples(&history.memory, lens),
+                columns,
+                total.max(1) as f64,
+            ),
             pressure: snap.pressure,
             level: mem.pressure_level,
-            span: history.span(columns),
+            span: history.span(lens),
         }
     }
 }
@@ -177,11 +183,16 @@ pub struct NetPanel {
 }
 
 impl NetPanel {
-    pub fn new(snap: &Snapshot, history: &History, columns: usize) -> Self {
+    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
+        let lens = lens.into();
+        let columns = lens.samples;
         let up = || snap.net.iter().filter(|i| i.is_up);
-        let mut down_series = Series::rate(window(&history.net_down), columns);
-        let mut up_series = Series::rate(window(&history.net_up), columns);
+        let mut down_series = Series::rate(history.samples(&history.net_down, lens), columns);
+        let mut up_series = Series::rate(history.samples(&history.net_up, lens), columns);
         Series::share_ceiling(&mut down_series, &mut up_series);
+        // The moment shown, which is not always the last of the graph.
+        down_series.current = snap.net.iter().map(|i| i.rx_rate).sum();
+        up_series.current = snap.net.iter().map(|i| i.tx_rate).sum();
         Self {
             interface: up()
                 // Idle links tie on rate; the one that carried most stays named.
@@ -194,7 +205,7 @@ impl NetPanel {
             interfaces_up: up().count(),
             down: down_series,
             up: up_series,
-            span: history.span(columns),
+            span: history.span(lens),
         }
     }
 }
@@ -216,10 +227,12 @@ pub struct CoresPanel {
 }
 
 impl CoresPanel {
-    pub fn new(snap: &Snapshot, history: &History, columns: usize) -> Self {
+    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
+        let lens = lens.into();
+        let columns = lens.samples;
         Self {
             usage: snap.cpu.usage_pct,
-            span: history.span(columns),
+            span: history.span(lens),
             cores: snap
                 .cpu
                 .per_core
@@ -232,8 +245,8 @@ impl CoresPanel {
                         history
                             .cores
                             .get(index)
-                            .into_iter()
-                            .flat_map(window)
+                            .map(|core| history.samples(core, lens))
+                            .unwrap_or_default()
                             .map(|pct| perceptual(pct / 100.0)),
                         columns,
                         1.0,
@@ -263,10 +276,14 @@ pub struct DiskPanel {
 }
 
 impl DiskPanel {
-    pub fn new(snap: &Snapshot, history: &History, columns: usize) -> Self {
-        let mut read = Series::rate(window(&history.disk_read), columns);
-        let mut write = Series::rate(window(&history.disk_write), columns);
+    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
+        let lens = lens.into();
+        let columns = lens.samples;
+        let mut read = Series::rate(history.samples(&history.disk_read, lens), columns);
+        let mut write = Series::rate(history.samples(&history.disk_write, lens), columns);
         Series::share_ceiling(&mut read, &mut write);
+        read.current = snap.disk_io.read_rate;
+        write.current = snap.disk_io.write_rate;
         // A mount can cover another at the same path, as a filesystem covers
         // its automount; both report the one that shows.
         let mut mounts = BTreeSet::new();
@@ -278,7 +295,7 @@ impl DiskPanel {
                 .map_or_else(|| "disk".into(), |d| d.device.clone()),
             read,
             write,
-            span: history.span(columns),
+            span: history.span(lens),
             volumes: snap
                 .disks
                 .iter()
@@ -296,14 +313,13 @@ impl DiskPanel {
 
 /// A group's recent share of the machine, perceptually scaled to 0..=1.
 pub fn recent(history: &History, group: &crate::process_tree::GroupKey, columns: usize) -> Series {
-    Series::fixed(
-        history
-            .group(group, columns)
-            .into_iter()
-            .map(|pct| perceptual(pct / 100.0)),
-        columns,
-        1.0,
-    )
+    shares(history.group(group, columns), columns)
+}
+
+/// Whole-machine percentages, perceptually scaled to 0..=1.
+pub fn shares(percentages: Vec<f64>, columns: usize) -> Series {
+    let shares = percentages.into_iter().map(|pct| perceptual(pct / 100.0));
+    Series::fixed(shares, columns, 1.0)
 }
 
 #[cfg(test)]

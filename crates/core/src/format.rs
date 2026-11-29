@@ -18,13 +18,16 @@ pub fn bytes(value: u64) -> String {
     }
 }
 
-/// A graph's time span: `72s`, `12m`, `3h`, or `--` while unknown.
+/// A graph's time span, rounded: `72s`, `12m`, `3h`, or `--` while unknown.
 pub fn span(span: Option<Duration>) -> String {
     match span.map(|span| span.as_secs_f64().round() as u64) {
         None | Some(0) => "--".into(),
-        Some(s) if s < 600 => format!("{s}s"),
-        Some(s) if s < 5400 => format!("{}m", s / 60),
-        Some(s) => format!("{}h", s / 3600),
+        Some(s) if s < 120 => format!("{s}s"),
+        // A range of fifteen minutes has samples for a second less.
+        Some(s) => match (s + 30) / 60 {
+            minutes if minutes < 120 => format!("{minutes}m"),
+            minutes => format!("{}h", minutes / 60),
+        },
     }
 }
 
@@ -69,6 +72,25 @@ pub fn command(cmd: &str) -> String {
     out
 }
 
+/// The local time of day, to the second.
+pub fn clock(t: std::time::SystemTime) -> String {
+    let seconds = t
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let seconds = libc::time_t::try_from(seconds).unwrap_or_default();
+    let mut local = std::mem::MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: both pointers are valid for the call, which writes only `local`;
+    // all of its fields are valid when zeroed, so it is initialized either way.
+    let local = unsafe {
+        libc::localtime_r(&seconds, local.as_mut_ptr());
+        local.assume_init()
+    };
+    format!(
+        "{:02}:{:02}:{:02}",
+        local.tm_hour, local.tm_min, local.tm_sec
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,8 +114,12 @@ mod tests {
         assert_eq!(span(None), "--");
         assert_eq!(span(secs(0)), "--");
         assert_eq!(span(secs(72)), "72s");
-        assert_eq!(span(secs(176)), "176s");
+        assert_eq!(span(secs(176)), "3m");
+        assert_eq!(span(secs(299)), "5m");
         assert_eq!(span(secs(600)), "10m");
+        assert_eq!(span(secs(899)), "15m");
+        assert_eq!(span(secs(5400)), "90m");
+        assert_eq!(span(secs(7199)), "2h");
         assert_eq!(span(secs(7200)), "2h");
         assert_eq!(uptime(3660), "01:01");
         assert_eq!(uptime(39 * 86_400 + 8 * 3600 + 51 * 60), "39d 08:51");
@@ -116,5 +142,18 @@ mod tests {
             "node server.js --port 1"
         );
         assert_eq!(command(""), "");
+    }
+
+    #[test]
+    fn clocks_show_seconds() {
+        use std::time::{Duration, SystemTime};
+        let at = |secs| clock(SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
+        let (first, later) = (at(1_800_000_005), at(1_800_000_065));
+        assert_eq!(first.len(), 8);
+        assert!(
+            first.ends_with(":05") && later.ends_with(":05"),
+            "{first} {later}"
+        );
+        assert_ne!(first, later);
     }
 }

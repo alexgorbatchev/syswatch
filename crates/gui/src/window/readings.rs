@@ -9,7 +9,9 @@ use syswatch_core::format;
 use syswatch_core::series::Series;
 use syswatch_core::tone::Tone;
 
-use crate::components::{chart, quiet, swatch, Trace};
+use super::cursor::Cursor;
+use crate::components::{quiet, swatch, Trace};
+use crate::layout::PANEL_PADDING;
 use crate::theme::Hue;
 
 /// The widest rate, so the one beside it holds still.
@@ -58,53 +60,105 @@ pub(super) fn level(level: MemPressureLevel) -> (&'static str, Tone) {
 
 /// What is written around a chart.
 pub(super) struct Frame {
+    /// Its name among the window's.
+    pub name: &'static str,
     pub label: String,
     /// The top of the value axis.
     pub ceiling: String,
     /// The time the whole axis covers.
     pub span: Option<Duration>,
+    /// How a value is written.
+    pub value: fn(f64) -> String,
+    /// Whether two values leave no room for the ceiling.
+    pub tight: bool,
 }
 
+/// The share of an axis that a time at one end may take.
+const END: f32 = 0.35;
+
 /// A chart and its axes, filling the space it is given.
-pub(super) fn framed(
-    traces: impl IntoIterator<Item = Trace>,
-    samples: usize,
-    frame: Frame,
-    cx: &App,
-) -> Div {
-    let ends = |start: String, end: String| {
+pub(super) fn framed(traces: Vec<Trace>, frame: Frame, cursor: &Cursor, cx: &App) -> Div {
+    let fg = cx.theme().colors.fg;
+    let line = || div().flex().flex_none().justify_between();
+    let reading = cursor.place().map(|place| {
+        let several = traces.len() > 1;
         div()
             .flex()
-            .flex_none()
-            .justify_between()
-            .child(quiet(start, cx))
-            .child(quiet(end, cx))
+            .min_w_0()
+            .gap_3()
+            .children(traces.iter().filter_map(|trace| {
+                let value = quiet((frame.value)(trace.value(place)?), cx).text_color(fg);
+                Some(match several {
+                    true => div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(swatch(trace.color()))
+                        .child(value),
+                    false => value,
+                })
+            }))
+    });
+    let ceiling = match frame.tight && reading.is_some() && traces.len() > 1 {
+        true => String::new(),
+        false => frame.ceiling,
     };
-    let started = match format::span(frame.span).as_str() {
-        "--" => String::new(),
-        span => format!("{span} ago"),
-    };
+    let (from, until) = cursor.ends(frame.span);
+    let grid = cx.theme().colors.border.opacity(GRID);
     div()
         .flex()
         .flex_col()
         .flex_1()
         .min_h_0()
         .gap_1()
-        .child(ends(frame.label, frame.ceiling))
+        .child(
+            line()
+                .child(reading.unwrap_or_else(|| quiet(frame.label, cx)))
+                .child(quiet(ceiling, cx)),
+        )
         .child(
             // Out of the flow: a chart takes the height it is given, and a page's
             // is known only once its panels are laid out.
             div().relative().flex_1().min_h_0().child(
-                chart(
-                    traces,
-                    samples,
-                    Some(cx.theme().colors.border.opacity(GRID)),
-                )
-                .absolute()
-                .inset_0(),
+                cursor
+                    .plot(frame.name, traces, Some(grid), cx)
+                    .absolute()
+                    .inset_0(),
             ),
         )
-        .child(ends(started, "now".into()))
+        .child(axis((from, until), cursor.time(), cx))
+}
+
+/// The ends of a time axis and a time on it, which takes the place of an end it
+/// would be over.
+fn axis(ends: (String, String), time: Option<(f32, String)>, cx: &App) -> Div {
+    let (from, until) = ends;
+    let place = time.as_ref().map(|(place, _)| *place);
+    let end = |text: String, covered: bool| quiet(if covered { String::new() } else { text }, cx);
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .justify_between()
+        .child(end(from, place.is_some_and(|place| place < END)))
+        .child(end(until, place.is_some_and(|place| place > 1. - END)))
+        .children(time.map(|(place, time)| {
+            let before = |share: f32| {
+                let mut space = div();
+                space.style().flex_grow = Some(share);
+                space
+            };
+            div()
+                .absolute()
+                .inset_0()
+                // To be under its place also near the ends.
+                .left(-PANEL_PADDING)
+                .right(-PANEL_PADDING)
+                .flex()
+                .child(before(place))
+                .child(quiet(time, cx).flex_none().text_color(cx.theme().colors.fg))
+                .child(before(1. - place))
+        }))
 }
 
 /// Two directions of one flow, keyed to their chart colours.

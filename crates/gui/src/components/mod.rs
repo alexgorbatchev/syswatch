@@ -6,6 +6,7 @@ mod marked;
 mod message;
 mod meter;
 mod panel;
+mod plot;
 mod scrolled;
 mod stat;
 
@@ -15,5 +16,6 @@ pub use marked::marked;
 pub use message::message;
 pub use meter::meter;
 pub use panel::Panel;
+pub use plot::{plot, Marks, OnPlace, OnPoint};
 pub use scrolled::scrolled;
 pub use stat::{headline, note, pair, quiet, stat, swatch};

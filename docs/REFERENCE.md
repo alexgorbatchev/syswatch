@@ -11,8 +11,8 @@ rules behind what is shown. [Back to the README](../README.md).
 
 ## The window
 
-The toolbar switches between six views. Pressing an overview card also shows its
-view, and every view is in the View menu on macOS.
+The toolbar switches between six views. Pressing an overview card anywhere but on its
+chart also shows its view, and every view is in the View menu on macOS.
 
 | View | Shows |
 | :--- | :--- |
@@ -30,12 +30,14 @@ labels do not fit.
 
 Colours follow the system's light or dark appearance. The toolbar is the window's
 title bar on macOS and on Linux where the app may draw its own; other Linux window
-managers add theirs above it. Windows under 1000 pixels wide leave out the uptime.
+managers add theirs above it. Windows under 1120 pixels wide leave out
+the uptime, and under 900 the range of the charts shows as an icon.
 
 | Shortcut | Action |
 | :--- | :--- |
 | `1`–`6`, with or without `Ctrl`/`Cmd` | Show a view, in toolbar order |
-| `Esc` | Close the shortcut list, else show the overview |
+| `Esc` | Close the shortcut list, else leave the past, else show the overview |
+| `[` `]` | Look at an earlier, a later moment |
 | `p` | Pause or resume sampling |
 | `?` | Show or hide the shortcuts |
 | `↑` `↓` or `k` `j` | Select a process row |
@@ -45,6 +47,7 @@ managers add theirs above it. Windows under 1000 pixels wide leave out the uptim
 | `→` `←` | Expand, collapse the row |
 | `Shift` with `F10`, or the menu key | Open the row's menu |
 | `Ctrl`/`Cmd` with `N` | Add a host |
+| `Ctrl`/`Cmd` with `,` | Show the settings |
 | `Ctrl`/`Cmd` with `M` | Minimize the window |
 | `Ctrl`/`Cmd` with `W` | Close the window |
 | `Ctrl`/`Cmd` with `Q` | Quit |
@@ -91,9 +94,7 @@ keeps its own history, selection and pause.
 
 Values that `ssh` or a shell could read as anything but that detail are refused.
 Manage Hosts changes and removes saved hosts; changing one disconnects it. They are
-saved in `syswatch/hosts.json` in the configuration directory (`~/.config` on Linux,
-`~/Library/Application Support` on macOS). A file that cannot be read is never
-written over.
+saved in a [configuration file](#configuration).
 
 ### Connecting
 
@@ -138,9 +139,11 @@ script's.
 
 ## Charts
 
-Cards and core charts hold the last 60 samples and pages the last 300, with the
-newest at the right edge. Lines curve through every sample and never past one, so a
-peak on the chart was measured. Peaks and averages cover exactly the visible samples. The
+Cards and core charts show the last 60 samples and pages the last 300, with the
+newest at the right edge. The range in the toolbar, Auto unless chosen, shows the last
+5 minutes to 2 hours in all of them instead, as far as [history](#history) is kept. Lines curve through
+every sample and never past one, so a peak on the chart was measured. Ranges longer
+than 400 samples draw the highest sample of each of at most 400 steps. Peaks and averages cover exactly the visible samples. The
 time under a chart is the span its whole axis covers, from measured sample times,
 and is blank before two samples exist.
 
@@ -157,6 +160,58 @@ Volumes mounted over each other at one path count once.
 Pressure is Linux pressure stall information averaged over ten seconds: time at
 least some tasks waited, not a percentage of slowdown. It turns red at 10% and is
 left out where the platform has none.
+
+Point at a chart to read its values at a moment. Every chart of the view marks it.
+
+## History
+
+Press a chart to see the computer as it was then: every view, the processes with
+their tree, and the details of each. A strip under the toolbar names the moment, with
+buttons to earlier and later ones and back to the present; `[`, `]` and `Esc` do the
+same. `[` also looks back from the present.
+
+Charts stay where they were when the moment was picked and mark it. Measuring and
+recording go on meanwhile, each computer on its own, and a host that was lost can still
+be looked back at. Processes of the past cannot be ended, as they may be others by now.
+The CPU history column shows the minute up to the moment.
+
+The settings, in the computer menu and in the SysWatch menu on macOS, choose how close
+moments are and how long they are kept:
+
+| Setting | Choices | Default |
+| :--- | :--- | :--- |
+| Record every | 1, 2, 5, 10 or 30 seconds | 5 seconds |
+| Keep | 15 or 30 minutes, 1 or 2 hours | 2 hours |
+
+Pressing a chart shows the last moment by then. The settings also tell roughly how much
+memory that takes, from the computers measured: about 30 MB with 340 processes and the
+defaults, 50 MB with a moment every second. Charts themselves always have every sample.
+
+The past is only ever in memory. It is never written to disk and ends with the app;
+samples taken while sampling is paused do not exist.
+
+## Configuration
+
+Configuration files are in `syswatch` in `$XDG_CONFIG_HOME`, which is `~/.config`
+unless set to an absolute path, on Linux and on macOS alike:
+
+| File | Holds |
+| :--- | :--- |
+| `~/.config/syswatch/settings.json` | The settings |
+| `~/.config/syswatch/hosts.json` | Saved hosts; never a password or passphrase |
+
+Both are written only when you change something in the app, and are readable only by
+you. A file that cannot be read is never written over. A value in `settings.json` that
+is not offered counts as the nearest one that is:
+
+```json
+{
+  "history": {
+    "every_secs": 5,
+    "keep_secs": 7200
+  }
+}
+```
 
 ## Process tree
 

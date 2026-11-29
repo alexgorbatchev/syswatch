@@ -9,6 +9,7 @@ use syswatch_core::remote::{HostFile, Ssh};
 use super::*;
 use crate::layout::ROW;
 
+mod history;
 mod hosts;
 mod menu;
 
@@ -117,7 +118,9 @@ fn open_with(
     if let Some(snapshot) = snapshot {
         monitor.update(cx, |monitor, cx| monitor.push(snapshot, cx));
     }
-    let (view, cx) = cx.add_window_view(|window, cx| MainWindow::new(monitor, hosts, window, cx));
+    let preferences = cx.new(|_| Preferences::new(None));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| MainWindow::new(monitor, hosts, preferences, window, cx));
     cx.simulate_resize(size(px(1400.), px(940.)));
     cx.run_until_parked();
     (view, cx)
@@ -245,7 +248,10 @@ fn pressing_a_card_shows_its_view(cx: &mut TestAppContext) {
         (View::Network, "panel-Network"),
         (View::Disk, "panel-Disk"),
     ] {
-        click_on(card, cx);
+        // Its chart is pressed for something else.
+        let bounds = cx.debug_bounds(card).expect(card);
+        let head = point(bounds.center().x, bounds.top() + px(24.));
+        cx.simulate_click(head, Modifiers::none());
         assert_eq!(shown(&view, cx), expected);
         cx.simulate_keystrokes("escape");
     }

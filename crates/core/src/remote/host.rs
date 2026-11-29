@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -230,7 +230,7 @@ impl HostFile {
 
     /// Where this user's saved hosts are.
     pub fn of_user() -> Option<Self> {
-        Some(Self(dirs::config_dir()?.join("syswatch/hosts.json")))
+        Some(Self(crate::config::directory()?.join("hosts.json")))
     }
 
     pub fn path(&self) -> &Path {
@@ -259,19 +259,12 @@ impl HostFile {
 
     /// Replace the saved hosts as a whole, or leave them as they were.
     pub fn save(&self, hosts: &[Host]) -> io::Result<()> {
-        let directory = self.0.parent().unwrap_or(Path::new("."));
-        std::fs::create_dir_all(directory)?;
         let saved = Saved {
             hosts: hosts.to_vec(),
         };
         let mut text = serde_json::to_vec_pretty(&saved)?;
         text.push(b'\n');
-        // Created readable by its owner alone.
-        let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        file.write_all(&text)?;
-        file.as_file().sync_all()?;
-        file.persist(&self.0)?;
-        Ok(())
+        crate::config::write(&self.0, &text)
     }
 }
 

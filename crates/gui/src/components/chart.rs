@@ -43,15 +43,37 @@ impl Trace {
             ..Self::up(series, color)
         }
     }
+
+    pub fn color(&self) -> Hsla {
+        self.color
+    }
+
+    pub fn growth(&self) -> Growth {
+        self.growth
+    }
+
+    /// Its value at a place.
+    pub fn value(&self, place: f32) -> Option<f64> {
+        self.series.at(place)
+    }
+
+    /// How far down its part of a chart it is drawn at a place, as a share.
+    pub fn height(&self, place: f32) -> Option<f32> {
+        let value = self.series.at(place)?;
+        let share = match self.series.ceiling {
+            ceiling if ceiling > 0. => (value / ceiling).clamp(0., 1.) as f32,
+            _ => 0.,
+        };
+        Some(match self.growth {
+            Growth::Up => 1. - share,
+            Growth::Down => share,
+        })
+    }
 }
 
-/// `traces` over an axis `samples` long. The newest sample is at the right edge;
-/// a short history leaves the left side empty. Grid lines need a colour.
-pub fn chart(
-    traces: impl IntoIterator<Item = Trace>,
-    samples: usize,
-    grid: Option<Hsla>,
-) -> Canvas<()> {
+/// `traces` over the axis of each. The newest sample is at the right edge; a
+/// short history leaves the left side empty. Grid lines need a colour.
+pub fn chart(traces: impl IntoIterator<Item = Trace>, grid: Option<Hsla>) -> Canvas<()> {
     let traces: Vec<Trace> = traces.into_iter().collect();
     canvas(
         |_, _, _| (),
@@ -61,7 +83,7 @@ pub fn chart(
                 paint_grid(bounds, color, window);
             }
             for trace in &traces {
-                trace.paint(half(bounds, trace.growth, mirrored), samples, window);
+                trace.paint(half(bounds, trace.growth, mirrored), window);
             }
         },
     )
@@ -82,19 +104,12 @@ fn half(bounds: Bounds<Pixels>, growth: Growth, mirrored: bool) -> Bounds<Pixels
 }
 
 /// The trace's points, oldest first, kept a line's width inside `bounds`.
-fn points(
-    series: &Series,
-    samples: usize,
-    growth: Growth,
-    bounds: Bounds<Pixels>,
-) -> Vec<Point<Pixels>> {
-    let step = bounds.size.width / samples.saturating_sub(1).max(1) as f32;
+fn points(series: &Series, growth: Growth, bounds: Bounds<Pixels>) -> Vec<Point<Pixels>> {
+    let step = bounds.size.width / series.axis.saturating_sub(1).max(1) as f32;
     let reach = (bounds.size.height - LINE).max(px(0.));
-    let skip = series.values.len().saturating_sub(samples);
-    let newest = series.values.len().saturating_sub(skip + 1);
+    let newest = series.values.len().saturating_sub(1);
     series
         .shares()
-        .skip(skip)
         .enumerate()
         .map(|(index, share)| {
             let rise = LINE / 2. + reach * share as f32;
@@ -149,8 +164,8 @@ fn curves(points: &[Point<Pixels>]) -> Vec<Curve> {
 }
 
 impl Trace {
-    fn paint(&self, bounds: Bounds<Pixels>, samples: usize, window: &mut Window) {
-        let points = points(&self.series, samples, self.growth, bounds);
+    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
+        let points = points(&self.series, self.growth, bounds);
         let [first, .., last] = points[..] else {
             return;
         };
@@ -205,27 +220,39 @@ mod tests {
         Bounds::new(point(px(10.), px(20.)), size(px(90.), px(41.5)))
     }
 
-    fn series(values: &[f64]) -> Series {
-        Series::fixed(values.iter().copied(), usize::MAX, 8.0)
+    fn series(values: &[f64], columns: usize) -> Series {
+        Series::fixed(values.iter().copied(), columns, 8.0)
+    }
+
+    #[test]
+    fn a_place_on_a_chart_is_at_its_value() {
+        let values = [2.0, 8.0];
+        let up = Trace::up(series(&values, 2), gpui::red());
+        assert_eq!((up.height(0.), up.height(1.)), (Some(0.75), Some(0.)));
+        let down = Trace::down(series(&values, 2), gpui::red());
+        assert_eq!(down.height(0.), Some(0.25));
+        assert_eq!(Trace::up(series(&[], 2), gpui::red()).height(1.), None);
+        let flat = Trace::up(Series::fixed([1.0], 1, 0.0), gpui::red());
+        assert_eq!(flat.height(1.), Some(1.));
     }
 
     #[test]
     fn the_newest_sample_is_at_the_right_edge() {
-        let short = points(&series(&[8.0, 4.0]), 10, Growth::Up, bounds());
+        let short = points(&series(&[8.0, 4.0], 10), Growth::Up, bounds());
         assert_eq!(short[1].x, px(100.));
         assert_eq!(short[0].x, px(90.));
-        let long = points(&series(&[8.0, 1.0, 2.0, 3.0]), 3, Growth::Up, bounds());
+        let long = points(&series(&[8.0, 1.0, 2.0, 3.0], 3), Growth::Up, bounds());
         assert_eq!(long.len(), 3);
         assert_eq!(long[0].x, px(10.));
-        assert!(points(&series(&[]), 10, Growth::Up, bounds()).is_empty());
+        assert!(points(&series(&[], 10), Growth::Up, bounds()).is_empty());
     }
 
     #[test]
     fn height_follows_the_value_from_its_baseline() {
-        let up = points(&series(&[0.0, 4.0, 8.0]), 3, Growth::Up, bounds());
+        let up = points(&series(&[0.0, 4.0, 8.0], 3), Growth::Up, bounds());
         let heights: Vec<_> = up.iter().map(|at| bounds().bottom() - at.y).collect();
         assert_eq!(heights, [px(0.75), px(20.75), px(40.75)]);
-        let down = points(&series(&[0.0, 99.0]), 2, Growth::Down, bounds());
+        let down = points(&series(&[0.0, 99.0], 2), Growth::Down, bounds());
         let depths: Vec<_> = down.iter().map(|at| at.y - bounds().top()).collect();
         assert_eq!(depths, [px(0.75), px(40.75)]);
     }

@@ -1,0 +1,175 @@
+//! Where configuration is kept, and what it holds besides hosts.
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+/// The directory of every configuration file: `syswatch` in
+/// `$XDG_CONFIG_HOME`, which is `~/.config` unless set, on every platform.
+pub fn directory() -> Option<PathBuf> {
+    directory_in(std::env::var_os("XDG_CONFIG_HOME"), dirs::home_dir())
+}
+
+fn directory_in(config: Option<std::ffi::OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let config = config
+        .map(PathBuf::from)
+        // The specification ignores relative paths.
+        .filter(|path| path.is_absolute())
+        .or_else(|| Some(home?.join(".config")))?;
+    Some(config.join("syswatch"))
+}
+
+/// Replace `path` as a whole, readable by its owner alone, or leave it as it was.
+pub(crate) fn write(path: &Path, text: &[u8]) -> io::Result<()> {
+    let directory = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(text)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+/// How much of the past is kept in memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistorySettings {
+    /// Seconds between the moments that can be looked back at.
+    pub every_secs: u64,
+    /// Seconds of the past that are kept.
+    pub keep_secs: u64,
+}
+
+impl HistorySettings {
+    pub const EVERY: [u64; 5] = [1, 2, 5, 10, 30];
+    pub const KEEP: [u64; 4] = [15 * 60, 30 * 60, 60 * 60, 2 * 60 * 60];
+
+    pub fn every(self) -> Duration {
+        Duration::from_secs(self.every_secs)
+    }
+
+    pub fn keep(self) -> Duration {
+        Duration::from_secs(self.keep_secs)
+    }
+
+    /// What was asked for, within what is offered: a file may hold anything.
+    fn within_limits(self) -> Self {
+        let nearest = |offered: &[u64], wanted: u64| {
+            let distance = |value: &u64| value.abs_diff(wanted);
+            offered.iter().copied().min_by_key(distance)
+        };
+        Self {
+            every_secs: nearest(&Self::EVERY, self.every_secs).unwrap_or(5),
+            keep_secs: nearest(&Self::KEEP, self.keep_secs).unwrap_or(3600),
+        }
+    }
+}
+
+impl Default for HistorySettings {
+    fn default() -> Self {
+        Self {
+            every_secs: 5,
+            keep_secs: 2 * 60 * 60,
+        }
+    }
+}
+
+/// What people set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub history: HistorySettings,
+}
+
+/// The file that keeps settings.
+#[derive(Debug, Clone)]
+pub struct SettingsFile(PathBuf);
+
+impl SettingsFile {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self(path.into())
+    }
+
+    /// This user's.
+    pub fn of_user() -> Option<Self> {
+        Some(Self(directory()?.join("settings.json")))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// The settings; the defaults where the file does not exist.
+    pub fn load(&self) -> io::Result<Settings> {
+        let text = match std::fs::read(&self.0) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
+            Err(error) => return Err(error),
+        };
+        let settings: Settings = serde_json::from_slice(&text)?;
+        Ok(Settings {
+            history: settings.history.within_limits(),
+        })
+    }
+
+    pub fn save(&self, settings: &Settings) -> io::Result<()> {
+        let mut text = serde_json::to_vec_pretty(settings)?;
+        text.push(b'\n');
+        write(&self.0, &text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configuration_is_where_xdg_puts_it() {
+        let home = || Some(PathBuf::from("/home/me"));
+        let at = |config: Option<&str>, home| directory_in(config.map(Into::into), home);
+        let path = |text| Some(PathBuf::from(text));
+        assert_eq!(at(None, home()), path("/home/me/.config/syswatch"));
+        assert_eq!(at(Some("/etc/me"), home()), path("/etc/me/syswatch"));
+        assert_eq!(at(Some("/etc/me"), None), path("/etc/me/syswatch"));
+        for ignored in ["", "relative"] {
+            assert_eq!(at(Some(ignored), home()), path("/home/me/.config/syswatch"));
+        }
+        assert_eq!(at(None, None), None);
+        assert!(directory().is_none_or(|path| path.ends_with("syswatch")));
+    }
+
+    #[test]
+    fn settings_are_kept_between_runs() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = SettingsFile::new(directory.path().join("new/settings.json"));
+        assert_eq!(file.load().unwrap(), Settings::default());
+        let settings = Settings {
+            history: HistorySettings {
+                every_secs: 10,
+                keep_secs: 900,
+            },
+        };
+        file.save(&settings).unwrap();
+        assert_eq!(file.load().unwrap(), settings);
+        assert!(SettingsFile::of_user()
+            .is_none_or(|file| file.path().ends_with("syswatch/settings.json")));
+    }
+
+    #[test]
+    fn a_file_cannot_ask_for_more_than_is_offered() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = SettingsFile::new(directory.path().join("settings.json"));
+        std::fs::write(
+            file.path(),
+            r#"{"history":{"every_secs":0,"keep_secs":999999999},"other":1}"#,
+        )
+        .unwrap();
+        let history = file.load().unwrap().history;
+        assert_eq!((history.every_secs, history.keep_secs), (1, 7200));
+        std::fs::write(file.path(), "{").unwrap();
+        assert!(file.load().is_err());
+        assert!(SettingsFile::new(directory.path()).load().is_err());
+    }
+}
