@@ -1,5 +1,5 @@
 use super::*;
-use gpui::TestAppContext;
+use gpui::{point, TestAppContext};
 use std::time::{Duration, Instant};
 
 #[gpui::test]
@@ -50,14 +50,21 @@ fn a_live_monitor_pauses_its_collector(cx: &mut TestAppContext) {
 #[test]
 fn the_window_opens_within_the_display() {
     for (display, expected) in [
-        ((2560., 1440.), (1400., 940.)),
-        ((1400., 980.), (1400., 940.)),
-        ((1024., 668.), (1024., 628.)),
-        ((320., 240.), (640., 400.)),
+        ((2560., 1440.), (580., 230., 1400., 940.)),
+        ((1400., 980.), (0., 0., 1400., 940.)),
+        ((1024., 668.), (0., 0., 1024., 628.)),
     ] {
-        let opened = opening_size(size(px(display.0), px(display.1)));
-        assert_eq!(opened, size(px(expected.0), px(expected.1)), "{display:?}");
+        let menu_bar = point(px(0.), px(30.));
+        let visible = Bounds::new(menu_bar, size(px(display.0), px(display.1)));
+        let (x, y, width, height) = expected;
+        assert_eq!(
+            opening_bounds(visible),
+            Bounds::new(menu_bar + point(px(x), px(y)), size(px(width), px(height))),
+            "{display:?}"
+        );
     }
+    let tiny = Bounds::new(Default::default(), size(px(320.), px(240.)));
+    assert_eq!(opening_bounds(tiny).size, WINDOW_MIN_SIZE);
 }
 
 #[test]

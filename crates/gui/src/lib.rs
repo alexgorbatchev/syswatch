@@ -71,11 +71,14 @@ fn init_ely(cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The window opens at its preferred size where the display has room for it
-/// and its title bar.
-fn opening_size(display: Size<Pixels>) -> Size<Pixels> {
-    let room = size(display.width, display.height - TITLE_BAR);
-    WINDOW_SIZE.min(&room).max(&WINDOW_MIN_SIZE)
+/// Where the window opens: centered, at its preferred size where the display has
+/// room for it and its title bar. The origin is the title bar's, the size is not.
+fn opening_bounds(visible: Bounds<Pixels>) -> Bounds<Pixels> {
+    let room = size(visible.size.width, visible.size.height - TITLE_BAR);
+    let opened = WINDOW_SIZE.min(&room).max(&WINDOW_MIN_SIZE);
+    let mut bounds = Bounds::centered_at(visible.center(), opened);
+    bounds.origin.y -= TITLE_BAR / 2.;
+    bounds
 }
 
 /// Open the app's window over live samples.
@@ -95,12 +98,7 @@ pub fn launch(cx: &mut App) -> anyhow::Result<()> {
     // The title bar and borders match the window, whatever the system theme.
     cx.set_window_appearance(Some(WindowAppearance::Dark));
     let bounds = match cx.primary_display() {
-        // Only the size of the visible area is used: its position is wrong on
-        // macOS when the Dock and the menu bar differ in height.
-        Some(display) => Bounds::centered_at(
-            display.bounds().center(),
-            opening_size(display.visible_bounds().size),
-        ),
+        Some(display) => opening_bounds(display.visible_bounds()),
         None => Bounds::centered(None, WINDOW_SIZE, cx),
     };
     cx.open_window(
