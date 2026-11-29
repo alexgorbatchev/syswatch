@@ -14,6 +14,7 @@
 
 pub mod collect;
 pub mod config;
+pub mod fleet;
 pub mod format;
 pub mod history;
 pub mod panels;

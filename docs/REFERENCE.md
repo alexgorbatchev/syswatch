@@ -11,7 +11,7 @@ rules behind what is shown. [Back to the README](../README.md).
 
 ## The window
 
-The toolbar switches between six views. Pressing an overview card anywhere but on its
+The toolbar switches between six views, and [all hosts](#all-hosts) once there are any. Pressing an overview card anywhere but on its
 chart also shows its view, and every view is in the View menu on macOS.
 
 | View | Shows |
@@ -35,7 +35,8 @@ the uptime, and under 900 the range of the charts shows as an icon.
 
 | Shortcut | Action |
 | :--- | :--- |
-| `1`–`6`, with or without `Ctrl`/`Cmd` | Show a view, in toolbar order |
+| `1`–`6`, with or without `Ctrl`/`Cmd` | Show a view of one computer, in toolbar order |
+| `0`, with or without `Ctrl`/`Cmd` | Show all hosts |
 | `Esc` | Close the shortcut list, else leave the past, else show the overview |
 | `[` `]` | Look at an earlier, a later moment |
 | `p` | Pause or resume sampling |
@@ -136,6 +137,29 @@ The connecting user's permissions on the host decide what can be read and ended 
 Host names, process names and everything else a host reports are cleaned as local
 ones are, and lines its processes put in their names or arguments cannot pass for the
 script's.
+
+### All Hosts
+
+All Hosts, in the toolbar and the computer menu, shows this computer and every saved
+host at once: a tile for each, over the processes of them all.
+
+Opening it connects to the hosts it is not connected to, without asking anything. A
+host that needs a password, a passphrase or a new host key says why on its tile and
+waits for its Connect button; opening the host itself asks as well. Tiles fill rows
+of equal length, as many as the window's width needs.
+
+A tile has CPU, memory and network over the range of the charts, download above and
+upload below the line, and the fullest volume as a bar. Press it to show that computer.
+All Hosts shows the present, also of a computer that is being looked back at, and `p`
+pauses every one of them.
+
+The list puts a repository, container host or application that is on several computers
+in one row, with a row for each computer under it and that computer's own tree under
+that. Local repositories match by name and directories by how they are written from the
+home directory. CPU is each computer's share of itself, so every computer has a column
+and none are added up; rows rank by the busiest. Where the columns do not fit, the
+busiest computer and its CPU are shown instead. Computers that are not connected are
+left out of the list. A row's menu shows its computer, where its processes can be ended.
 
 ## Charts
 

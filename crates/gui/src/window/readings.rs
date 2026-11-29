@@ -19,7 +19,7 @@ const DIRECTION: Pixels = px(112.);
 /// A core at or above this utilisation stands out.
 const BUSY: f32 = 80.0;
 /// Grid lines stay behind the data.
-const GRID: f32 = 0.6;
+pub(super) const GRID: f32 = 0.6;
 /// Where memory and volumes turn amber, then red.
 pub(super) const FULL_MEMORY: (f32, f32) = (0.8, 0.95);
 pub(super) const FULL_VOLUME: (f32, f32) = (0.85, 0.95);

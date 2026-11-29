@@ -7,6 +7,9 @@ pub const GAP: Pixels = px(12.);
 pub const PANEL_PADDING: Pixels = px(14.);
 /// A panel of the overview: header, value, chart and its footer.
 pub const CARD: Pixels = px(280.);
+/// A machine among all: its name, three charts and a bar.
+pub const TILE: Pixels = px(272.);
+const TILE_WIDTH: Pixels = px(210.);
 /// The least a page gives its main panel.
 pub const PAGE_CHART: Pixels = px(260.);
 /// The title bar.
@@ -45,6 +48,21 @@ pub fn cards_height(width: Pixels) -> Pixels {
     CARD * rows as f32 + GAP * (rows - 1) as f32
 }
 
+/// So many machines side by side in a window `width` wide, in rows as full as
+/// each other.
+pub fn tiles_across(machines: usize, width: Pixels) -> usize {
+    let inner = width - GAP * 2.;
+    let most = (((inner + GAP) / (TILE_WIDTH + GAP)).floor() as usize).max(1);
+    let rows = machines.div_ceil(most).max(1);
+    machines.div_ceil(rows).max(1)
+}
+
+/// The tiles of so many machines.
+pub fn tiles_height(machines: usize, width: Pixels) -> Pixels {
+    let rows = machines.div_ceil(tiles_across(machines, width)).max(1);
+    TILE * rows as f32 + GAP * (rows - 1) as f32
+}
+
 /// Columns of at least `least` that fit, with a gap between them.
 fn fit(width: Pixels, least: Pixels, most: usize) -> usize {
     let inner = width - (GAP + PANEL_PADDING) * 2.;
@@ -71,6 +89,19 @@ mod tests {
         assert_eq!(cards_height(px(1400.)), CARD);
         assert_eq!(cards_height(px(800.)), CARD * 2. + GAP);
         assert_eq!(cards_height(px(400.)), CARD * 4. + GAP * 3.);
+    }
+
+    #[test]
+    fn tiles_wrap_into_rows() {
+        assert_eq!(tiles_across(6, px(1400.)), 6);
+        assert_eq!(tiles_across(7, px(1400.)), 4, "four and three");
+        assert_eq!(tiles_across(2, px(1400.)), 2);
+        assert_eq!(tiles_across(7, px(640.)), 2);
+        assert_eq!(tiles_across(3, px(100.)), 1);
+        assert_eq!(tiles_across(0, px(1400.)), 1);
+        assert_eq!(tiles_height(6, px(1400.)), TILE);
+        assert_eq!(tiles_height(7, px(1400.)), TILE * 2. + GAP);
+        assert_eq!(tiles_height(0, px(1400.)), TILE);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use super::*;
 use ely_core::theme::TextSize;
 
 /// A helper that greets and sends one sample of a machine called `far`.
-fn helper() -> String {
+pub(super) fn helper() -> String {
     let mut snap = machine(2);
     snap.host.hostname = "far.example".into();
     snap.host.home = Some("/work".into());
@@ -23,10 +23,10 @@ fn helper() -> String {
 }
 
 /// A home with an SSH configuration, and the far end `ssh` reaches from it.
-struct Lab(tempfile::TempDir);
+pub(super) struct Lab(tempfile::TempDir);
 
 impl Lab {
-    fn new(config: &str) -> Self {
+    pub(super) fn new(config: &str) -> Self {
         let lab = Self(tempfile::tempdir().unwrap());
         let ssh =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/src/remote/connection/fake-ssh.sh");
@@ -36,11 +36,11 @@ impl Lab {
         lab
     }
 
-    fn path(&self, path: &str) -> PathBuf {
+    pub(super) fn path(&self, path: &str) -> PathBuf {
         self.0.path().join(path)
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(super) fn write(&self, path: &str, text: &str) {
         let path = self.path(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, text).unwrap();
@@ -60,7 +60,7 @@ impl Lab {
         )
     }
 
-    fn open<'a>(
+    pub(super) fn open<'a>(
         &self,
         cx: &'a mut TestAppContext,
     ) -> (Entity<MainWindow>, Entity<Hosts>, &'a mut VisualTestContext) {
@@ -80,7 +80,7 @@ impl Lab {
 
 const HELPED: Status = Status::Live(Measure::Helper);
 
-const CONFIG: &str = "Host web\n HostName 10.0.0.1\nHost db\nHost *\n User me\n";
+pub(super) const CONFIG: &str = "Host web\n HostName 10.0.0.1\nHost db\nHost *\n User me\n";
 
 /// GPUI paints a layer over the window with its own line height, whatever the
 /// layer was laid out with, so any other sets labels off their middle.

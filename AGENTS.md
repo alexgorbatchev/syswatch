@@ -119,6 +119,9 @@ over SSH, with their own commands or with a copy of the CLI.
 - Never require anything on a host. `remote/shell/` measures it with commands any
   POSIX system has, and its tests compare the result with the local collector's;
   installing the CLI only adds detail, and the copy is kept identical to the app's.
+- Combine machines only in `crates/core/src/fleet.rs`, on top of each machine's own
+  tree. Never add up CPU shares of different machines. Connect without asking unless
+  the person asked for that host.
 - Show another machine through the same `Snapshot`, so every view works on it.
   Nothing in presentation may read this machine's files, users or environment:
   carry it in the snapshot. Raise `remote::PROTOCOL` with any change that an

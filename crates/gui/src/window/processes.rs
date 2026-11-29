@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui_components::{Align, Column, ColumnTree, TreeRow};
 use syswatch_core::process_tree::{RowKey, Step, TreeState};
-use syswatch_core::procs::{branches_below, ProcessRow, ProcessTable, Subject};
+use syswatch_core::procs::{branches_below, Details, ProcessRow, ProcessTable, Span, Subject};
 use syswatch_core::tone::Tone;
 
 use super::row_menu::{self, Allowed, Asked};
@@ -50,9 +50,17 @@ pub struct Processes {
 /// A row's menu: what it was opened on, even when rows move meanwhile.
 struct RowMenu {
     subject: Subject,
-    /// Counts openings, so each one is heard once.
+    /// Counts openings.
     number: u64,
-    at: Point<Pixels>,
+    /// Where it is to open. Told once: a list that comes back on screen would open
+    /// its menu again.
+    at: Option<Point<Pixels>>,
+}
+
+impl RowMenu {
+    fn request(&mut self) -> Option<(u64, Point<Pixels>)> {
+        Some((self.number, self.at.take()?))
+    }
 }
 
 impl EventEmitter<Asked> for Processes {}
@@ -152,7 +160,7 @@ impl Processes {
         self.menu = self.table.subject.clone().map(|subject| RowMenu {
             subject,
             number,
-            at,
+            at: Some(at),
         });
         cx.notify();
     }
@@ -164,13 +172,7 @@ impl Processes {
         };
         self.scroll
             .scroll_to_item(selected, ScrollStrategy::Nearest);
-        let at = {
-            let list = &self.scroll.0.borrow().base_handle;
-            let (bounds, offset) = (list.bounds(), list.offset());
-            let below = ROW * (selected + 1) as f32 + offset.y;
-            let y = below.clamp(ROW, bounds.size.height.max(ROW));
-            bounds.origin + point(ICON + ICON_GAP, y)
-        };
+        let at = key_menu_place(selected, &self.scroll);
         self.open_menu(selected, at, cx);
     }
 
@@ -229,34 +231,78 @@ impl Processes {
             // Clear of the scrollbar.
             .pr(px(14.))
     }
+}
 
-    /// What the selected row is made of.
-    fn details(&self, cx: &App) -> Div {
-        let theme = cx.theme();
-        let colors = &theme.colors;
-        let details = &self.table.details;
-        let line = |id: &'static str, content: &str, color: Hsla| {
-            let content = SharedString::from(content.to_owned());
-            div()
-                .id(id)
-                .min_w_0()
-                .text_color(color)
-                .child(Ellipsis::new(content.clone()))
-                .when(!content.is_empty(), |line| {
-                    line.tooltip(Tooltip::text(content))
-                })
-        };
+/// What the selected row is made of.
+pub(super) fn details(details: &Details, cx: &App) -> Div {
+    let theme = cx.theme();
+    let colors = &theme.colors;
+    let line = |id: &'static str, content: &str, color: Hsla| {
+        let content = SharedString::from(content.to_owned());
         div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .pt_2()
-            .border_t_1()
-            .border_color(colors.border)
-            .text_size(theme.text_size(TextSize::Sm))
-            .child(line("details-summary", &details.summary, colors.fg))
-            .child(line("details-context", &details.context, colors.fg_subtle))
-    }
+            .id(id)
+            .min_w_0()
+            .text_color(color)
+            .child(Ellipsis::new(content.clone()))
+            .when(!content.is_empty(), |line| {
+                line.tooltip(Tooltip::text(content))
+            })
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .pt_2()
+        .border_t_1()
+        .border_color(colors.border)
+        .text_size(theme.text_size(TextSize::Sm))
+        .child(line("details-summary", &details.summary, colors.fg))
+        .child(line("details-context", &details.context, colors.fg_subtle))
+}
+
+/// The icon in its own slot and the label as one run of text, so a long name is
+/// shortened as a whole.
+pub(super) fn row_label(icon: char, label: &[Span], color: impl Fn(Tone) -> Hsla) -> AnyElement {
+    let runs = label
+        .iter()
+        .map(|span| TextRun {
+            len: span.text.len(),
+            font: gpui::font(FONT),
+            color: color(span.tone),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        })
+        .collect();
+    let text: String = label.iter().map(|span| span.text.as_str()).collect();
+    let main = label.first().map_or(Tone::Muted, |span| span.tone);
+    div()
+        .flex()
+        .child(
+            div()
+                .flex_none()
+                .w(ICON)
+                .mr(ICON_GAP)
+                .text_center()
+                .text_color(color(main))
+                .child(icon.to_string()),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(StyledText::new(SharedString::from(text)).with_runs(runs)),
+        )
+        .into_any_element()
+}
+
+/// Where a row's menu opens by key: under its label.
+pub(super) fn key_menu_place(row: usize, scroll: &UniformListScrollHandle) -> Point<Pixels> {
+    let list = &scroll.0.borrow().base_handle;
+    let (bounds, offset) = (list.bounds(), list.offset());
+    let below = ROW * (row + 1) as f32 + offset.y;
+    let y = below.clamp(ROW, bounds.size.height.max(ROW));
+    bounds.origin + point(ICON + ICON_GAP, y)
 }
 
 /// Draws the tree's labels and cells.
@@ -275,40 +321,9 @@ impl Painter {
         }
     }
 
-    /// The icon in its own slot and the label as one run of text, so a long
-    /// name is shortened as a whole.
     fn label(&self, at: usize) -> AnyElement {
         let row = &self.table.rows[at];
-        let runs = row
-            .label
-            .iter()
-            .map(|span| TextRun {
-                len: span.text.len(),
-                font: gpui::font(FONT),
-                color: self.color(at, span.tone),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            })
-            .collect();
-        div()
-            .flex()
-            .child(
-                div()
-                    .flex_none()
-                    .w(ICON)
-                    .mr(ICON_GAP)
-                    .text_center()
-                    .text_color(self.color(at, row.tone()))
-                    .child(row.icon.to_string()),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(StyledText::new(SharedString::from(row.text())).with_runs(runs)),
-            )
-            .into_any_element()
+        row_label(row.icon, &row.label, |on| self.color(at, on))
     }
 
     fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
@@ -389,7 +404,7 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<Column> {
 impl Render for Processes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tree = self.tree(window.viewport_size().width, cx);
-        let request = self.menu.as_ref().map(|menu| (menu.number, menu.at));
+        let request = self.menu.as_mut().and_then(RowMenu::request);
         let tree = ContextMenu::new("row-menu", self.menu(cx))
             .manual(request)
             .size_full()
@@ -410,6 +425,6 @@ impl Render for Processes {
                 // Beside the rows, not their titles.
                 div().absolute().top(ROW).bottom_0().right_0().child(bar),
             ))
-            .child(self.details(cx))
+            .child(details(&self.table.details, cx))
     }
 }

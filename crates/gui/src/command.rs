@@ -35,9 +35,12 @@ pub enum View {
     Network,
     Disk,
     Processes,
+    /// Every machine at once.
+    AllHosts,
 }
 
 impl View {
+    /// The views of one machine.
     pub const ALL: [Self; 6] = [
         Self::Overview,
         Self::Cpu,
@@ -55,6 +58,7 @@ impl View {
             Self::Network => "Network",
             Self::Disk => "Disk",
             Self::Processes => "Processes",
+            Self::AllHosts => "All Hosts",
         }
     }
 
@@ -66,20 +70,28 @@ impl View {
             Self::Network => IconName::Network,
             Self::Disk => IconName::HardDrive,
             Self::Processes => IconName::List,
+            Self::AllHosts => IconName::Server,
         }
     }
 
     /// The number key that shows it.
     pub fn digit(self) -> usize {
-        self as usize + 1
+        match self {
+            Self::AllHosts => 0,
+            view => view as usize + 1,
+        }
+    }
+
+    fn every() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().chain([Self::AllHosts])
     }
 
     pub fn from_digit(digit: usize) -> Option<Self> {
-        Self::ALL.into_iter().find(|view| view.digit() == digit)
+        Self::every().find(|view| view.digit() == digit)
     }
 
     pub fn from_title(title: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|view| view.title() == title)
+        Self::every().find(|view| view.title() == title)
     }
 }
 
@@ -111,8 +123,9 @@ pub enum Command {
 pub const SHORTCUTS: &[(&[&str], &str)] = &[
     (
         &["1", "2", "3", "4", "5", "6"],
-        "Show a view, in toolbar order",
+        "Show a view of one computer",
     ),
+    (&["0"], "Show all hosts"),
     (&["escape"], "Back to now, then to the overview"),
     (&["[", "]"], "Look at an earlier or later moment"),
     (&["p"], "Pause or resume"),
@@ -188,6 +201,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new(secondary!("m"), Minimize, None),
         KeyBinding::new(ADD_HOST_KEYS, AddHost, None),
         KeyBinding::new(SETTINGS_KEYS, ShowSettings, None),
+        show(secondary!("0"), View::AllHosts),
         show(secondary!("1"), View::Overview),
         show(secondary!("2"), View::Cpu),
         show(secondary!("3"), View::Memory),
@@ -206,9 +220,8 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Quit SysWatch", Quit),
         ]),
         Menu::new("View").items(
-            View::ALL
+            View::every()
                 .map(|view| MenuItem::action(view.title(), Show(view)))
-                .into_iter()
                 .chain([
                     MenuItem::separator(),
                     MenuItem::action("Pause or Resume", TogglePause),
@@ -257,6 +270,7 @@ mod tests {
             ("menu", Command::Menu),
             ("1", Command::Show(View::Overview)),
             ("6", Command::Show(View::Processes)),
+            ("0", Command::Show(View::AllHosts)),
         ];
         for (key, expected) in cases {
             assert_eq!(parsed(key), Some(expected), "{key}");
@@ -265,7 +279,7 @@ mod tests {
 
     #[test]
     fn other_keys_do_nothing() {
-        for key in ["x", "q", "7", "0", "alt-p", "ctrl-p", "cmd-1", "/", "f10"] {
+        for key in ["x", "q", "7", "8", "alt-p", "ctrl-p", "cmd-1", "/", "f10"] {
             assert_eq!(parsed(key), None, "{key}");
         }
     }
@@ -279,8 +293,9 @@ mod tests {
 
     #[test]
     fn views_are_found_by_their_title() {
-        for view in View::ALL {
+        for view in View::every() {
             assert_eq!(View::from_title(view.title()), Some(view));
+            assert_eq!(View::from_digit(view.digit()), Some(view));
         }
         assert_eq!(View::from_title("Settings"), None);
     }

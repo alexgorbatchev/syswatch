@@ -159,7 +159,7 @@ impl Render for Dashboard {
         let app: &App = cx;
         let range = self.preferences.read(app).range();
         let samples = range.samples(match self.view {
-            View::Overview | View::Processes => CARD_SAMPLES,
+            View::Overview | View::Processes | View::AllHosts => CARD_SAMPLES,
             _ => PAGE_SAMPLES,
         });
         let cores = range.samples(CARD_SAMPLES);
@@ -198,7 +198,7 @@ impl Render for Dashboard {
                 let disk = self.disk(&snap, history, lens);
                 pages::disk(&disk, cursor, width, app).into_any_element()
             }
-            View::Overview | View::Processes => {
+            View::Overview | View::Processes | View::AllHosts => {
                 self.overview(&snap, history, cursor, width, &this, app)
             }
         };

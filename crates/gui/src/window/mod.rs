@@ -9,6 +9,7 @@ mod connection;
 mod cursor;
 mod dashboard;
 mod desktop;
+mod fleet;
 mod host_form;
 mod host_list;
 mod look;
@@ -47,6 +48,7 @@ use crate::monitor::{Monitor, NotInstalled, Signalled};
 use crate::preferences::Preferences;
 use crate::{theme, FONT};
 use dashboard::Dashboard;
+use fleet::{Fleet, Member};
 use host_form::{HostForm, Saved};
 pub use processes::Processes;
 use row_menu::Asked;
@@ -60,6 +62,7 @@ pub struct MainWindow {
     shown: usize,
     hosts: Entity<Hosts>,
     preferences: Entity<Preferences>,
+    fleet: Entity<Fleet>,
     view: View,
     scroll: ScrollHandle,
     dialog: Option<Dialog>,
@@ -78,6 +81,8 @@ struct Machine {
     monitor: Entity<Monitor>,
     dashboard: Entity<Dashboard>,
     processes: Entity<Processes>,
+    /// Whether it was last connected to without asking anything.
+    quiet: bool,
 }
 
 impl Machine {
@@ -118,6 +123,8 @@ struct Shown {
     can_install: bool,
     /// The saved hosts, and whether each is shown.
     hosts: Vec<(String, bool)>,
+    /// Every machine is shown: how many there are and how many are measured.
+    all: Option<(usize, usize)>,
 }
 
 impl MainWindow {
@@ -132,8 +139,22 @@ impl MainWindow {
             theme::follow(window.appearance(), cx);
         })
         .detach();
-        cx.observe(&hosts, |this, _, cx| this.forget_removed(cx))
-            .detach();
+        cx.observe(&hosts, |this, _, cx| {
+            this.forget_removed(cx);
+            this.show_fleet(cx);
+        })
+        .detach();
+        let fleet = cx.new(|cx| Fleet::new(preferences.clone(), cx));
+        cx.subscribe(&fleet, |this, _, asked: &fleet::Asked, cx| match asked {
+            fleet::Asked::Show(id) if id.is_empty() => this.show_this_computer(cx),
+            fleet::Asked::Show(id) => this.show_host(id, cx),
+            fleet::Asked::Connect(id) => {
+                if let Some(at) = this.machines.iter().position(|machine| machine.is(id)) {
+                    this.connect(at, true, cx);
+                }
+            }
+        })
+        .detach();
         cx.observe(&preferences, |this, _, cx| {
             let history = this.preferences.read(cx).history();
             for machine in &this.machines {
@@ -168,6 +189,7 @@ impl MainWindow {
             shown: 0,
             hosts,
             preferences,
+            fleet,
             view: View::default(),
             scroll: ScrollHandle::new(),
             dialog: None,
@@ -215,6 +237,7 @@ impl MainWindow {
             monitor,
             dashboard,
             processes,
+            quiet: false,
         }
     }
 
@@ -242,7 +265,47 @@ impl MainWindow {
                 .dashboard
                 .update(cx, |dashboard, cx| dashboard.show(view, cx));
         }
+        self.show_fleet(cx);
         cx.notify();
+    }
+
+    /// Have every machine on screen, or none of them.
+    fn show_fleet(&mut self, cx: &mut Context<Self>) {
+        let members = (self.view == View::AllHosts).then(|| self.members(cx));
+        self.fleet.update(cx, |fleet, cx| fleet.show(members, cx));
+    }
+
+    /// This machine and every saved host, connected to where it was not before.
+    fn members(&mut self, cx: &mut Context<Self>) -> Vec<Member> {
+        for host in self.hosts.read(cx).saved().to_vec() {
+            if !self.machines.iter().any(|machine| machine.is(&host.name)) {
+                let at = self.add_machine(host, cx);
+                // What there is to ask is asked when people want to.
+                self.connect(at, false, cx);
+            }
+        }
+        let hosts = self.hosts.read(cx).saved().iter();
+        std::iter::once("")
+            .chain(hosts.map(|host| host.name.as_str()))
+            .filter_map(|id| {
+                let machine = self.machines.iter().find(|machine| machine.name() == id)?;
+                Some(Member {
+                    id: id.to_owned(),
+                    monitor: machine.monitor.clone(),
+                })
+            })
+            .collect()
+    }
+
+    fn add_machine(&mut self, host: Host, cx: &mut Context<Self>) -> usize {
+        let monitor = cx.new(|_| Monitor::default());
+        let machine = Self::machine(Some(host), monitor, &self.preferences, cx);
+        let view = self.view;
+        machine
+            .dashboard
+            .update(cx, |dashboard, cx| dashboard.show(view, cx));
+        self.machines.push(machine);
+        self.machines.len() - 1
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -263,14 +326,14 @@ impl MainWindow {
         match command {
             Command::Show(view) => self.show(view, cx),
             Command::Back if self.dialog.is_some() => self.close_dialog(cx),
+            Command::Back if self.view == View::AllHosts => self.show(View::Overview, cx),
             Command::Back if self.monitor().read(cx).look().is_some() => self.look_at_now(cx),
             Command::Back => self.show(View::Overview, cx),
+            // Every machine is shown as it is now.
+            Command::Earlier | Command::Later if self.view == View::AllHosts => {}
             Command::Earlier => self.step(-1, cx),
             Command::Later => self.step(1, cx),
-            Command::Pause => self
-                .monitor()
-                .clone()
-                .update(cx, |monitor, cx| monitor.toggle_pause(cx)),
+            Command::Pause => self.toggle_pause(cx),
             Command::Shortcuts if self.shortcuts_shown() => self.close_dialog(cx),
             Command::Shortcuts => self.open(Dialog::Shortcuts, cx),
             Command::ManageHosts => self.open(Dialog::Hosts, cx),
@@ -279,6 +342,16 @@ impl MainWindow {
                 let hosts = self.hosts.clone();
                 let form = cx.new(|cx| HostForm::add(&hosts, window, cx));
                 self.open_form(form, cx);
+            }
+            Command::Move(_)
+            | Command::PageUp
+            | Command::PageDown
+            | Command::Expand
+            | Command::Collapse
+            | Command::Menu
+                if self.view == View::AllHosts =>
+            {
+                self.fleet.update(cx, |fleet, cx| fleet.run(command, cx));
             }
             Command::Move(_)
             | Command::PageUp
@@ -329,39 +402,82 @@ impl MainWindow {
 
     pub fn show_this_computer(&mut self, cx: &mut Context<Self>) {
         self.shown = 0;
+        self.leave_fleet(cx);
         cx.notify();
+    }
+
+    /// Show one machine.
+    fn leave_fleet(&mut self, cx: &mut Context<Self>) {
+        if self.view == View::AllHosts {
+            self.show(View::Overview, cx);
+        }
+    }
+
+    /// Pause every machine on screen, or resume them.
+    fn toggle_pause(&mut self, cx: &mut Context<Self>) {
+        let paused = self.paused(cx);
+        let machines = match self.view {
+            View::AllHosts => &self.machines[..],
+            _ => std::slice::from_ref(&self.machines[self.shown]),
+        };
+        for machine in machines {
+            machine.monitor.update(cx, |monitor, cx| {
+                if monitor.paused() == paused {
+                    monitor.toggle_pause(cx);
+                }
+            });
+        }
+    }
+
+    /// Whether every machine on screen is paused.
+    fn paused(&self, cx: &App) -> bool {
+        match self.view {
+            View::AllHosts => {
+                let mut monitors = self.machines.iter().map(|machine| &machine.monitor);
+                monitors.all(|monitor| monitor.read(cx).paused())
+            }
+            _ => self.monitor().read(cx).paused(),
+        }
     }
 
     /// Show a saved host, connecting to it the first time.
     pub fn show_host(&mut self, name: &str, cx: &mut Context<Self>) {
         self.dialog = None;
         match self.machines.iter().position(|machine| machine.is(name)) {
-            Some(at) => self.shown = at,
+            Some(at) => {
+                self.shown = at;
+                let machine = &self.machines[at];
+                let ended = matches!(machine.monitor.read(cx).status(), Some(Status::Ended(_)));
+                // It may only have had something to ask.
+                if machine.quiet && ended {
+                    self.reconnect(cx);
+                }
+            }
             None => {
                 let Some(host) = self.hosts.read(cx).get(name).cloned() else {
                     return;
                 };
-                let monitor = cx.new(|_| Monitor::default());
-                let machine = Self::machine(Some(host), monitor, &self.preferences, cx);
-                let view = self.view;
-                machine
-                    .dashboard
-                    .update(cx, |dashboard, cx| dashboard.show(view, cx));
-                self.machines.push(machine);
-                self.shown = self.machines.len() - 1;
+                self.shown = self.add_machine(host, cx);
                 self.reconnect(cx);
             }
         }
+        self.leave_fleet(cx);
         cx.notify();
     }
 
     /// Connect to the host shown.
     pub(crate) fn reconnect(&mut self, cx: &mut Context<Self>) {
-        let machine = &self.machines[self.shown];
+        self.connect(self.shown, true, cx);
+    }
+
+    /// Connect to a host, asking what there is to ask or not at all.
+    fn connect(&mut self, at: usize, ask: bool, cx: &mut Context<Self>) {
+        let machine = &mut self.machines[at];
         let Some(host) = &machine.host else {
             return;
         };
-        let connection = self.hosts.read(cx).connect(host);
+        machine.quiet = !ask;
+        let connection = self.hosts.read(cx).connect(host, ask);
         machine
             .monitor
             .update(cx, |monitor, cx| monitor.connect(connection, cx));
@@ -656,6 +772,11 @@ impl MainWindow {
             remote: machine.host.is_some(),
             can_install: monitor.can_install(),
             connected: !matches!(monitor.status(), Some(Status::Ended(_))),
+            all: (self.view == View::AllHosts).then(|| {
+                let monitors = self.machines.iter().map(|machine| machine.monitor.read(cx));
+                let live = monitors.filter(|monitor| monitor.is_live());
+                (self.machines.len(), live.count())
+            }),
             hosts: self
                 .hosts
                 .read(cx)
@@ -668,6 +789,13 @@ impl MainWindow {
 
     /// The views, or what stands in for them until samples arrive.
     fn content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.view == View::AllHosts {
+            let fill = StyleRefinement::default().size_full();
+            let content = div().flex_1().min_h_0();
+            return content
+                .child(self.fleet.clone().cached(fill))
+                .into_any_element();
+        }
         let machine = &self.machines[self.shown];
         let monitor = machine.monitor.read(cx);
         let content = div().flex_1().min_h_0();
@@ -745,7 +873,7 @@ impl Focusable for MainWindow {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main = cx.entity();
-        let paused = self.monitor().read(cx).paused();
+        let paused = self.paused(cx);
         let toolbar = {
             let (shown, preferences) = (self.shown(cx), &self.preferences);
             toolbar::toolbar(self.view, paused, shown, &main, preferences, window, cx)

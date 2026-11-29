@@ -162,6 +162,11 @@ impl Monitor {
         }
     }
 
+    /// The latest sample, whatever views show.
+    pub fn latest(&self) -> Option<&Rc<Snapshot>> {
+        self.latest.as_ref()
+    }
+
     /// The past, while it is shown.
     pub fn look(&self) -> Option<&Look> {
         self.look.as_ref()

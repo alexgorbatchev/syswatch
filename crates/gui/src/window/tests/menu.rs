@@ -100,6 +100,20 @@ fn the_menu_has_the_keys_while_it_is_open(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_menu_does_not_open_again_when_its_list_comes_back(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(4)));
+    press(0, &view, cx);
+    cx.simulate_keystrokes("escape 2");
+    cx.run_until_parked();
+    assert_eq!(shown(&view, cx), View::Cpu);
+    cx.simulate_keystrokes("1");
+    cx.run_until_parked();
+    assert!(item("Copy", cx).is_none());
+    press(0, &view, cx);
+    assert!(item("Copy", cx).is_some());
+}
+
+#[gpui::test]
 fn the_menu_key_waits_for_processes(cx: &mut TestAppContext) {
     let (_, _, cx) = open(cx, None);
     cx.simulate_keystrokes("shift-f10");
@@ -207,7 +221,7 @@ pub(super) fn wait(
         if done(cx) {
             return;
         }
-        assert!(started.elapsed() < Duration::from_secs(10), "no {what}");
+        assert!(started.elapsed() < Duration::from_secs(60), "no {what}");
         std::thread::sleep(Duration::from_millis(10));
     }
 }

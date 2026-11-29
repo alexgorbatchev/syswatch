@@ -7,6 +7,7 @@
 - **Containers stay together**: Docker containers and their processes form their own group.
 - **Whole-machine numbers**: CPU percentages are shares of the machine, so rows compare directly.
 - **The last two hours**: Press a chart to see the whole window as it was at that moment, processes included.
+- **All hosts at once**: One view has a tile for every computer and the work of them all, so a repository building on three of them is one row.
 - **Other computers**: The same views show any Linux or Mac you reach over SSH, from your SSH config or from details you type.
 - **Scriptable**: `syswatch procs tree` prints the fully expanded tree, compactly when `AGENT=1`.
 - **Careful**: It only reads until you tell it to end a process, asks before it does, and needs no elevated privileges.
@@ -18,7 +19,7 @@
 - Select a row to see its owners, executables, working directory, owning tool and command. Expand it to see what it is made of.
 - Right-click a row to expand it, copy what is known about it, open its folder or end its processes.
 - Pick a computer in the toolbar. Connecting uses your system's `ssh`, with its keys, agent and settings, and asks for passwords in the app.
-- Pick a view in the toolbar, press a card, or press `1`–`6`. `p` pauses and `?` lists every shortcut.
+- Pick a view in the toolbar, press a card, or press `1`–`6`, and `0` for all hosts. `p` pauses and `?` lists every shortcut.
 - Point at a chart to read its values. Press it to look back to that moment, step with `[` and `]`, and return with `Esc`.
 - The command measures CPU use for a second, prints the tree and exits.
 

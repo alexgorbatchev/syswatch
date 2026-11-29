@@ -210,3 +210,25 @@ fn recent_history_is_perceptually_scaled() {
     assert_eq!(series.values, [0.0, 0.0, 0.0]);
     assert_eq!(series.ceiling, 1.0);
 }
+
+#[test]
+fn a_host_is_its_readings_and_its_fullest_volume() {
+    let mut snap = snap(3);
+    let volume = |mount: &str, usage| DiskUsageTick {
+        mount_point: mount.into(),
+        total_bytes: 100,
+        used_bytes: usage as u64,
+        usage_pct: usage,
+        ..Default::default()
+    };
+    snap.disks = vec![volume("/", 40.), volume("/data", 91.), volume("/old", 60.)];
+    let history = history(3);
+    let panel = HostPanel::new(&snap, &history, 10);
+    assert_eq!(panel.fullest.unwrap().mount, "/data");
+    assert_eq!(panel.usage, snap.cpu.usage_pct);
+    assert_eq!(panel.used, snap.mem.used_bytes);
+    assert_eq!(panel.cpu, CpuPanel::new(&snap, &history, 10).graph);
+    assert_eq!(panel.up, NetPanel::new(&snap, &history, 10).up);
+    snap.disks.clear();
+    assert_eq!(HostPanel::new(&snap, &history, 10).fullest, None);
+}

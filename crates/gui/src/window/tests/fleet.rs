@@ -1,0 +1,266 @@
+use syswatch_core::fleet::Table;
+use syswatch_core::remote::{Event, Measure, Status};
+
+use super::hosts::{helper, Lab, CONFIG};
+use super::menu::{choose, item, wait};
+use super::*;
+
+const LIVE: Status = Status::Live(Measure::Helper);
+
+fn table(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Table {
+    view.read_with(cx, |view, cx| view.fleet.read(cx).table().clone())
+}
+
+fn rows(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<String> {
+    let table = table(view, cx);
+    table.rows.iter().map(|row| row.text()).collect()
+}
+
+fn monitor(name: &str, view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Entity<Monitor> {
+    view.read_with(cx, |view, _| {
+        let machine = view.machines.iter().find(|machine| machine.is(name));
+        machine.expect(name).monitor.clone()
+    })
+}
+
+fn status(name: &str, view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Option<Status> {
+    let monitor = monitor(name, view, cx);
+    monitor.read_with(cx, |monitor, _| monitor.status().cloned())
+}
+
+/// A window over this machine and two hosts, none of which can be reached.
+fn open_hosts(cx: &mut TestAppContext) -> (Entity<MainWindow>, &mut VisualTestContext) {
+    let hosts = cx.new(|_| no_hosts());
+    let (view, cx) = open_with(cx, Some(machine(2)), hosts.clone());
+    hosts.update(cx, |hosts, cx| {
+        let saved = ["web", "db"].map(Host::alias).to_vec();
+        hosts.add(saved, cx).unwrap();
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+/// Show all hosts, `web` being measured.
+fn open_all(cx: &mut TestAppContext) -> (Entity<MainWindow>, &mut VisualTestContext) {
+    let (view, cx) = open_hosts(cx);
+    cx.simulate_keystrokes("0");
+    cx.run_until_parked();
+    let mut far = machine(1);
+    far.procs[0].cpu_pct = 640.;
+    far.host.hostname = "far.example".into();
+    monitor("web", &view, cx).update(cx, |monitor, cx| {
+        monitor.take(Event::Status(LIVE), cx);
+        monitor.push(far, cx);
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+#[gpui::test]
+fn every_host_has_a_tile_and_shares_the_list(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    assert_eq!(shown(&view, cx), View::AllHosts);
+    for tile in ["panel-box", "panel-web", "panel-db"] {
+        assert!(cx.debug_bounds(tile).is_some(), "{tile}");
+    }
+    // The repository of both machines, then this one's own.
+    assert_eq!(rows(&view, cx), ["owner/repo00", "owner/repo01"]);
+    let both = &table(&view, cx).rows[0];
+    let cpu: Vec<_> = both.cpu.iter().flatten().map(|cpu| &*cpu.text).collect();
+    assert_eq!(cpu, ["0%", "20%"]);
+    // A machine that went away is nobody's work, but keeps its tile.
+    monitor("web", &view, cx).update(cx, |monitor, cx| {
+        monitor.take(Event::Status(Status::Ended("lost".into())), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(table(&view, cx).rows[0].cpu.len(), 1);
+    assert!(cx.debug_bounds("tile-connect-web").is_some());
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&view, cx), View::Overview);
+}
+
+#[gpui::test]
+fn a_tile_shows_its_machine(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    click_on("panel-web", cx);
+    assert_eq!(shown(&view, cx), View::Overview);
+    assert_eq!(view.read_with(cx, |view, cx| view.name(cx)), "web");
+    cx.simulate_keystrokes("0");
+    cx.run_until_parked();
+    click_on("panel-box", cx);
+    assert_eq!(view.read_with(cx, |view, cx| view.name(cx)), "box");
+    assert_eq!(shown(&view, cx), View::Overview);
+}
+
+#[gpui::test]
+fn keys_move_through_the_work_and_open_it(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    cx.simulate_keystrokes("right down");
+    cx.run_until_parked();
+    let shown = rows(&view, cx);
+    assert_eq!(shown.len(), 4);
+    assert_eq!(shown[1], "web  /work/repo00", "the busier first");
+    assert_eq!(table(&view, cx).selected, Some(1));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(rows(&view, cx).len(), 5);
+    cx.simulate_keystrokes("left left");
+    assert_eq!(rows(&view, cx).len(), 4, "it was closed already");
+    cx.simulate_keystrokes("end");
+    assert_eq!(table(&view, cx).selected, Some(3));
+    cx.simulate_keystrokes("pageup");
+    assert_eq!(table(&view, cx).selected, Some(0));
+    cx.simulate_keystrokes("pagedown [ ]");
+    assert_eq!(table(&view, cx).selected, Some(3));
+    let local = view.read_with(cx, |view, _| view.machines[0].monitor.clone());
+    assert!(local.read_with(cx, |monitor, _| monitor.look().is_none()));
+}
+
+#[gpui::test]
+fn rows_are_pressed_and_have_a_menu(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    let chevron = |row: usize, cx: &mut VisualTestContext| {
+        let key = format!("{:?}", table(&view, cx).rows[row].key);
+        let selector = format!("column-tree-chevron-{key}");
+        let bounds = cx.debug_bounds(selector.leak()).expect("a drawn row");
+        bounds.center()
+    };
+    let aside = point(px(120.), px(0.));
+    let at = chevron(1, cx) + aside;
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(table(&view, cx).selected, Some(1));
+    let at = chevron(1, cx);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(rows(&view, cx).len(), 5);
+    let at = chevron(1, cx) + aside;
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    choose("Collapse", cx);
+    assert_eq!(rows(&view, cx).len(), 4);
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    choose("Copy Name", cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("web"));
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    choose("Show web", cx);
+    assert_eq!(view.read_with(cx, |view, cx| view.name(cx)), "web");
+    // Work is on several machines.
+    cx.simulate_keystrokes("0 home shift-f10");
+    cx.run_until_parked();
+    assert!(item("Copy Name", cx).is_some());
+    assert!(item("Show web", cx).is_none());
+}
+
+#[gpui::test]
+fn the_toolbar_shows_all_hosts_once_there_are_any(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(1)));
+    assert!(cx.debug_bounds("segment All Hosts").is_none());
+    click_on("machines", cx);
+    assert!(item("All Hosts", cx).is_none());
+    cx.simulate_keystrokes("escape");
+    let hosts = view.read_with(cx, |view, _| view.hosts.clone());
+    hosts.update(cx, |hosts, cx| {
+        hosts.add(vec![Host::alias("web")], cx).unwrap()
+    });
+    cx.run_until_parked();
+    click_on("segment All Hosts", cx);
+    assert_eq!(shown(&view, cx), View::AllHosts);
+    click_on("machines", cx);
+    assert!(item("Connect", cx).is_none(), "of which one");
+    choose("This Computer", cx);
+    assert_eq!(shown(&view, cx), View::Overview);
+    click_on("machines", cx);
+    choose("All Hosts", cx);
+    assert_eq!(shown(&view, cx), View::AllHosts);
+    assert_eq!(
+        view.read_with(cx, |view, cx| view.shown(cx).all),
+        Some((2, 1)),
+        "the host cannot be reached"
+    );
+    // Hosts come and go while they are shown.
+    hosts.update(cx, |hosts, cx| {
+        hosts.add(vec![Host::alias("db")], cx).unwrap();
+        hosts.remove("web", cx).unwrap();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-db").is_some());
+    assert!(cx.debug_bounds("panel-web").is_none());
+}
+
+#[gpui::test]
+fn everything_shown_is_paused(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    let paused = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let monitors = view.machines.iter().map(|machine| &machine.monitor);
+            let paused = monitors.map(|monitor| monitor.read(cx).paused());
+            (view.paused(cx), paused.collect::<Vec<_>>())
+        })
+    };
+    monitor("web", &view, cx).update(cx, |monitor, cx| monitor.toggle_pause(cx));
+    assert!(!paused(cx).0, "some of them go on");
+    cx.simulate_keystrokes("p");
+    assert_eq!(paused(cx), (true, vec![true; 3]));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("p");
+    assert_eq!(paused(cx), (false, vec![false; 3]));
+    cx.simulate_keystrokes("1 p");
+    assert_eq!(paused(cx), (true, vec![true, false, false]));
+}
+
+#[gpui::test]
+fn the_list_fits_narrow_windows(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    for width in [1400., 820., 640.] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("panel-Processes").expect("the list");
+        assert!(panel.right() <= px(width), "{width}");
+        assert!(panel.size.height >= px(250.), "{width}");
+    }
+    assert_eq!(rows(&view, cx).len(), 2);
+}
+
+#[gpui::test]
+fn questions_wait_for_a_press(cx: &mut TestAppContext) {
+    let lab = Lab::new(CONFIG);
+    lab.write("bin/syswatch", &helper());
+    // It lets in only those who can be asked.
+    lab.write(
+        "login",
+        "#!/bin/sh\ntest -n \"$SSH_ASKPASS\" || { echo 'Permission denied' >&2; exit 1; }\n",
+    );
+    let (view, hosts, cx) = lab.open(cx);
+    hosts.update(cx, |hosts, cx| {
+        hosts.ask_with(lab.path("askpass"));
+        hosts
+            .add(["web", "db"].map(Host::alias).to_vec(), cx)
+            .unwrap();
+    });
+    cx.simulate_keystrokes("0");
+    let denied = |name: &str, view: &Entity<MainWindow>, cx: &mut VisualTestContext| {
+        let status = status(name, view, cx);
+        matches!(status, Some(Status::Ended(reason)) if reason.contains("Permission denied"))
+    };
+    wait("refusals", cx, |cx| {
+        denied("web", &view, cx) && denied("db", &view, cx)
+    });
+    assert_eq!(shown(&view, cx), View::AllHosts, "nothing is asked");
+    click_on("tile-connect-web", cx);
+    assert_eq!(shown(&view, cx), View::AllHosts, "the tile is not pressed");
+    wait("connection", cx, |cx| {
+        status("web", &view, cx) == Some(LIVE)
+    });
+    wait("sample", cx, |cx| table(&view, cx).rows[0].cpu.len() == 2);
+    assert!(denied("db", &view, cx), "it was not pressed");
+    // Showing one asks as well.
+    cx.run_until_parked();
+    click_on("panel-db", cx);
+    wait("connection", cx, |cx| status("db", &view, cx) == Some(LIVE));
+}

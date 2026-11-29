@@ -31,6 +31,8 @@ enum Do {
     Host(&'static str, Status, bool),
     /// Have `ssh` ask something about the host shown.
     Ask(&'static str),
+    /// Show a host measured for a minute, as the one with this number.
+    Measured(&'static str, usize),
     /// Offer to install on the host shown.
     Offer,
     /// Show this much of a past of quarter of an hour.
@@ -83,6 +85,21 @@ fn main() -> anyhow::Result<()> {
     let empty = example_hosts(&home.join("empty"))?;
     let hosts = cx.update(|cx| cx.new(|_| saved));
     let no_hosts = cx.update(|cx| cx.new(|_| empty));
+    let fleet = example_hosts(&home.join("fleet"))?;
+    let fleet = cx.update(|cx| cx.new(|_| fleet));
+    cx.update(|cx| {
+        let names = [
+            "web",
+            "db",
+            "build-mac",
+            "ci-runner-long-name",
+            "gpu",
+            "nas",
+        ];
+        let saved = names.map(Host::alias).to_vec();
+        fleet.update(cx, |fleet, cx| fleet.add(saved, cx))
+    })
+    .map_err(anyhow::Error::msg)?;
     cx.update(|cx| {
         hosts.update(cx, |hosts, cx| {
             let custom = Host::typed(|field| match field {
@@ -101,6 +118,7 @@ fn main() -> anyhow::Result<()> {
         let root = monitor.clone();
         let hosts = match name {
             "hosts-none" | "add-host-none" => no_hosts.clone(),
+            name if name.starts_with("all-hosts") => fleet.clone(),
             _ => hosts.clone(),
         };
         let preferences = cx.update(|cx| cx.new(|_| Preferences::new(Some(settings.clone()))));
@@ -140,6 +158,20 @@ fn main() -> anyhow::Result<()> {
                 }
                 Do::Point(x, y) => point_at((x, y), false, handle, &mut cx)?,
                 Do::Pick(x, y) => point_at((x, y), true, handle, &mut cx)?,
+                Do::Measured(name, number) => {
+                    let monitor: Entity<Monitor> = cx.update(|cx| {
+                        window.update(cx, |view, _, cx| {
+                            view.show_host(name, cx);
+                            view.monitor().clone()
+                        })
+                    })?;
+                    cx.run_until_parked();
+                    cx.update(|cx| {
+                        monitor.update(cx, |monitor, cx| {
+                            example_minute(&taken, name, number, monitor, cx);
+                        })
+                    });
+                }
                 Do::Offer => {
                     cx.update(|cx| window.update(cx, |view, _, cx| view.offer_install(cx)))?
                 }
@@ -203,7 +235,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn states() -> Vec<State> {
-    use Do::{Ask, Host, Offer, Past, Pick, Point, Press, Run};
+    use Do::{Ask, Host, Measured, Offer, Past, Pick, Point, Press, Run};
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
     let toggle = || Run(Command::Move(Step::Toggle));
     let next = || Run(Command::Move(Step::Next(1)));
@@ -213,6 +245,21 @@ fn states() -> Vec<State> {
     let custom = || vec![Run(Command::AddHost), Press("shift-tab enter")];
     let live = |installable| Status::Live(Measure::Shell { installable });
     let refused = || Status::Ended("deploy@10.0.0.1: Permission denied (publickey).".into());
+    let all_hosts = |more: Vec<Do>| {
+        let refused = "deploy@10.0.0.4: Permission denied (publickey,password).";
+        let mut steps = vec![
+            Measured("web", 1),
+            Measured("db", 2),
+            Measured("build-mac", 3),
+            Host("ci-runner-long-name", Status::Ended(refused.into()), false),
+            Host("gpu", Status::Connecting, false),
+            Measured("nas", 5),
+            Run(Command::Show(View::AllHosts)),
+            Run(Command::Move(Step::First)),
+        ];
+        steps.extend(more);
+        steps
+    };
     vec![
         ("overview", dark, LARGE, vec![]),
         ("expanded", dark, LARGE, expand()),
@@ -235,6 +282,24 @@ fn states() -> Vec<State> {
                 next(),
                 toggle(),
             ],
+        ),
+        ("all-hosts", dark, LARGE, all_hosts(vec![toggle(), next(), toggle()])),
+        ("all-hosts-light", light, LARGE, all_hosts(vec![])),
+        (
+            "all-hosts-menu",
+            dark,
+            LARGE,
+            all_hosts(vec![toggle(), next(), Run(Command::Menu)]),
+        ),
+        ("all-hosts-wide", dark, (2400., 1400.), all_hosts(vec![])),
+        ("all-hosts-narrow", light, (820., 820.), all_hosts(vec![])),
+        ("all-hosts-smallest", dark, (640., 400.), all_hosts(vec![])),
+        ("all-hosts-medium", dark, (1120., 900.), all_hosts(vec![])),
+        (
+            "all-hosts-machines",
+            dark,
+            LARGE,
+            all_hosts(vec![Pick(1300., 22.)]),
         ),
         ("shortcuts", dark, LARGE, vec![Run(Command::Shortcuts)]),
         ("settings", dark, LARGE, vec![Run(Command::Settings)]),
@@ -445,6 +510,47 @@ fn example_past(taken: &[Snapshot], past: &mut Monitor, cx: &mut gpui::Context<M
         }
         past.push(sample, cx);
     }
+}
+
+/// A minute of another machine, made of samples of this one.
+fn example_minute(
+    taken: &[Snapshot],
+    name: &str,
+    number: usize,
+    monitor: &mut Monitor,
+    cx: &mut gpui::Context<Monitor>,
+) {
+    let start = SystemTime::now() - Duration::from_secs(60);
+    for second in 0..60 {
+        let Some(sample) = taken.get(second % taken.len().max(1)) else {
+            return;
+        };
+        let mut sample = sample.clone();
+        let wave = (second as f32 / (3. + number as f32)).sin();
+        sample.t = start + Duration::from_secs(second as u64);
+        sample.host.hostname = name.into();
+        sample.cpu.usage_pct = (number as f32 * 17. + wave * 6.).clamp(1., 97.);
+        sample.mem.total_bytes = [16, 32, 64, 128][number % 4] << 30;
+        sample.mem.used_bytes = sample.mem.total_bytes / 8 * (number as u64 + 1);
+        for link in &mut sample.net {
+            link.rx_rate = f64::from(wave.abs() * 9e6) / number as f64;
+        }
+        for disk in &mut sample.disks {
+            disk.usage_pct = (number as f32 * 17. + 8.).min(97.);
+            disk.used_bytes = (disk.total_bytes as f64 * f64::from(disk.usage_pct) / 100.) as u64;
+        }
+        let mut at = 0;
+        sample.procs.retain(|process| {
+            at += 1;
+            process.ppid <= 2 || at % (number + 1) == 0
+        });
+        for process in &mut sample.procs {
+            process.cpu_pct *= 1. + number as f32;
+        }
+        monitor.push(sample, cx);
+    }
+    let live = Measure::Shell { installable: false };
+    monitor.take(Event::Status(Status::Live(live)), cx);
 }
 
 fn point_at(

@@ -228,7 +228,7 @@ fn present(rows: &[TreeRow<'_>], expanded: impl Fn(&RowKey) -> bool) -> Vec<Proc
 
 /// The label toned by the row's CPU, with container IDs, `(deleted)` and
 /// `[system]` receding at every CPU level.
-fn label(row: &TreeRow<'_>) -> Vec<Span> {
+pub(crate) fn label(row: &TreeRow<'_>) -> Vec<Span> {
     let tone = Tone::label(row.totals.cpu_pct);
     let quiet = |text: &str| Span::new(text, Tone::Muted);
     let mut spans =
@@ -250,7 +250,7 @@ fn label(row: &TreeRow<'_>) -> Vec<Span> {
     spans
 }
 
-fn details(row: &TreeRow<'_>, home: Option<&str>) -> Details {
+pub(crate) fn details(row: &TreeRow<'_>, home: Option<&str>) -> Details {
     let container = match &row.key {
         RowKey::Container(id) => Some(id.as_str()),
         _ => row.process.and_then(|p| p.docker_container.as_deref()),

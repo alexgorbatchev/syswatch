@@ -36,25 +36,33 @@ fn machines(shown: &Shown, main: &Entity<MainWindow>) -> Menu {
     let host = |host: &(String, bool)| {
         let (name, selected) = host.clone();
         let main = main.clone();
-        MenuItem::radio(name.clone(), selected)
+        MenuItem::radio(name.clone(), selected && shown.all.is_none())
             .on_click(move |_, cx| main.update(cx, |main, cx| main.show_host(&name, cx)))
     };
-    let mut menu = Menu::new().item(item(
-        MenuItem::radio("This Computer", !shown.remote),
+    let all = shown.all.is_some();
+    let mut menu = Menu::new();
+    if !shown.hosts.is_empty() {
+        menu = menu.item(item(
+            MenuItem::radio(View::AllHosts.title(), all),
+            |main, window, cx| main.run(Command::Show(View::AllHosts), window, cx),
+        ));
+    }
+    menu = menu.item(item(
+        MenuItem::radio("This Computer", !shown.remote && !all),
         |main, _, cx| main.show_this_computer(cx),
     ));
     if !shown.hosts.is_empty() {
         menu = menu.group("Hosts", shown.hosts.iter().map(host));
     }
     menu = menu.separator();
-    if shown.can_install {
+    if shown.can_install && !all {
         let label = format!("Install SysWatch on {}…", shown.name);
         menu = menu.item(item(
             MenuItem::new(label).icon(IconName::Download),
             |main, _, cx| main.offer_install(cx),
         ));
     }
-    if shown.remote {
+    if shown.remote && !all {
         menu = menu.item(match shown.connected {
             true => item(MenuItem::new("Disconnect"), |main, _, cx| {
                 main.disconnect(cx)
@@ -114,8 +122,12 @@ pub(super) fn toolbar(
         }
     };
     let show = main.clone();
-    let views = View::ALL
+    // One machine is all there is otherwise.
+    let several = shown.all.is_some() || !shown.hosts.is_empty();
+    let views = several
+        .then_some(View::AllHosts)
         .into_iter()
+        .chain(View::ALL)
         .fold(
             SegmentedControl::new("views", view.title()),
             |views, view| views.segment(view.title(), view.title(), Some(view.icon())),
@@ -126,12 +138,16 @@ pub(super) fn toolbar(
             }
         });
     let width = window.viewport_size().width;
+    let shown_name = match shown.all {
+        Some(_) => View::AllHosts.title().to_owned(),
+        None => shown.name.clone(),
+    };
     let name = match NAMES.iter().find(|(room, _)| width >= *room) {
-        Some((_, most)) => cut(&shown.name, *most),
-        None => cut(&shown.name, SHORTEST_NAME),
+        Some((_, most)) => cut(&shown_name, *most),
+        None => cut(&shown_name, SHORTEST_NAME),
     };
     let machine = DropdownMenu::new("machines", name, machines(&shown, main))
-        .icon(match shown.remote {
+        .icon(match shown.remote || shown.all.is_some() {
             false => IconName::Monitor,
             true => IconName::Server,
         })
@@ -151,7 +167,11 @@ pub(super) fn toolbar(
             .into_any_element(),
     };
     // The name matters more.
-    let uptime = shown.uptime.filter(|_| width >= ROOM_FOR_UPTIME);
+    let said = match shown.all {
+        Some((machines, live)) => Some(format!("{live} of {machines} connected")),
+        None => shown.uptime,
+    };
+    let uptime = said.filter(|_| width >= ROOM_FOR_UPTIME);
     let (icon, tip) = if paused {
         (IconName::Play, "Resume (P)")
     } else {

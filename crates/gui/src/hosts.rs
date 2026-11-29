@@ -117,7 +117,18 @@ impl Hosts {
         Ok(())
     }
 
-    pub fn connect(&self, host: &Host) -> Connection {
-        Connection::open(&self.ssh, host)
+    #[cfg(test)]
+    pub fn ask_with(&mut self, program: PathBuf) {
+        self.ssh.askpass = Some(program);
+    }
+
+    /// Connect to a host, asking people what `ssh` asks, or failing where it
+    /// would ask.
+    pub fn connect(&self, host: &Host, ask: bool) -> Connection {
+        let quiet = Ssh {
+            askpass: None,
+            ..self.ssh.clone()
+        };
+        Connection::open(if ask { &self.ssh } else { &quiet }, host)
     }
 }

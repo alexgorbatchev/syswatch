@@ -76,6 +76,12 @@ const MIB: f64 = 1024.0 * 1024.0;
 const GIB: f64 = 1024.0 * MIB;
 
 impl Metric {
+    /// The band a total is in, larger for more.
+    pub(crate) fn band(self, totals: &Totals) -> f64 {
+        let (value, band) = self.measure(totals);
+        (value / band).floor()
+    }
+
     /// The measured value and the width of one band, in the same unit.
     fn measure(self, totals: &Totals) -> (f64, f64) {
         let positive = |value: Option<f32>| f64::from(value.unwrap_or(0.0).max(0.0));
@@ -114,11 +120,10 @@ struct Order {
 
 impl Order {
     fn key(self, totals: &Totals) -> f64 {
-        let (value, band) = self.metric.measure(totals);
         if self.exact {
-            value
+            self.metric.measure(totals).0
         } else {
-            (value / band).floor()
+            self.metric.band(totals)
         }
     }
 }
@@ -507,7 +512,7 @@ fn usage_order(
         .then_with(|| name_order(a_name, b_name))
 }
 
-fn name_order(a_name: &str, b_name: &str) -> std::cmp::Ordering {
+pub(crate) fn name_order(a_name: &str, b_name: &str) -> std::cmp::Ordering {
     b_name
         .starts_with('~')
         .cmp(&a_name.starts_with('~'))

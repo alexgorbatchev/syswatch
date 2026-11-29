@@ -311,6 +311,43 @@ impl DiskPanel {
     }
 }
 
+/// A machine among others.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostPanel {
+    /// Aggregate CPU, 0..=100.
+    pub usage: f32,
+    pub cpu: Series,
+    pub used: u64,
+    pub total: u64,
+    pub memory: Series,
+    pub down: Series,
+    pub up: Series,
+    /// The volume with the least room, by share.
+    pub fullest: Option<Volume>,
+}
+
+impl HostPanel {
+    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
+        let lens = lens.into();
+        let cpu = CpuPanel::new(snap, history, lens);
+        let memory = MemPanel::new(snap, history, lens);
+        let net = NetPanel::new(snap, history, lens);
+        let volumes = DiskPanel::new(snap, history, lens).volumes;
+        Self {
+            usage: cpu.usage,
+            cpu: cpu.graph,
+            used: memory.meters[0].bytes,
+            total: memory.total,
+            memory: memory.resident,
+            down: net.down,
+            up: net.up,
+            fullest: volumes
+                .into_iter()
+                .max_by(|a, b| a.usage.total_cmp(&b.usage)),
+        }
+    }
+}
+
 /// A group's recent share of the machine, perceptually scaled to 0..=1.
 pub fn recent(history: &History, group: &crate::process_tree::GroupKey, columns: usize) -> Series {
     shares(history.group(group, columns), columns)
