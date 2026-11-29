@@ -119,8 +119,8 @@ dropped. Network file systems are left out, because one that went away would sto
 the script.
 
 Temperatures, fans and power are not measured this way. On macOS neither is the use
-of each core or, for other users' processes, their working directory; a reading takes
-a second there. Other systems are not measured.
+of each core or, for other users' processes, their working directory; programs go
+by the name they were started with, and a reading takes a second there. Other systems are not measured.
 
 **Install SysWatch** in the computer menu adds what is missing. It puts this
 package's copy at `~/.cache/syswatch/syswatch` on the host, readable by that user

@@ -163,10 +163,8 @@ fn commands_tell_what_the_collector_does() {
         found.expect("the busy process").clone()
     };
     let (there, here_too) = (find(&shell), find(&local));
-    assert_eq!(there.name, here_too.name);
     assert_eq!(there.ppid, here_too.ppid);
     assert_eq!(there.user, here_too.user);
-    assert_eq!(there.exe, here_too.exe);
     assert_eq!(there.cwd, here_too.cwd);
     assert_eq!(there.scope, here_too.scope);
     assert_eq!(there.start_time, here_too.start_time);
@@ -179,7 +177,12 @@ fn commands_tell_what_the_collector_does() {
     assert!(!format!("{shell:?}").contains("secret"));
     assert!(there.cpu_pct > 20., "{}", there.cpu_pct);
     assert!(there.mem_rss > 0);
-    if system() == System::Linux {
+    if system() == System::Darwin {
+        // ps names a program as it was started; `sh` there becomes another.
+        assert_eq!(there.name, "sh");
+    } else {
+        assert_eq!(there.name, here_too.name);
+        assert_eq!(there.exe, here_too.exe);
         // It only cut itself short, where it made up a header.
         assert!(here_too.cmd.starts_with(&there.cmd) && there.cmd.len() > 10);
         let first = shell.procs.iter().find(|p| p.pid == 1);
