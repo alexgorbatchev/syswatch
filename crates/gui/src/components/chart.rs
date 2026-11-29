@@ -1,0 +1,292 @@
+//! Area charts.
+
+use gpui::{
+    canvas, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, Bounds, Canvas,
+    Hsla, PathBuilder, Pixels, Point, Window,
+};
+use syswatch_core::series::Series;
+
+const LINE: Pixels = px(1.5);
+const HAIRLINE: Pixels = px(1.);
+/// The area's opacity at its line and at its baseline.
+const AREA: (f32, f32) = (0.32, 0.04);
+/// Grid lines, as shares of the height. The middle is a mirrored chart's baseline.
+const GRID: [f32; 3] = [0., 0.5, 1.];
+
+/// Which way a trace grows from its baseline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Growth {
+    Up,
+    Down,
+}
+
+/// One series of a chart.
+#[derive(Debug, Clone)]
+pub struct Trace {
+    series: Series,
+    color: Hsla,
+    growth: Growth,
+}
+
+impl Trace {
+    pub fn up(series: Series, color: Hsla) -> Self {
+        Self {
+            series,
+            color,
+            growth: Growth::Up,
+        }
+    }
+
+    pub fn down(series: Series, color: Hsla) -> Self {
+        Self {
+            growth: Growth::Down,
+            ..Self::up(series, color)
+        }
+    }
+}
+
+/// `traces` over an axis `samples` long. The newest sample is at the right edge;
+/// a short history leaves the left side empty. Grid lines need a colour.
+pub fn chart(
+    traces: impl IntoIterator<Item = Trace>,
+    samples: usize,
+    grid: Option<Hsla>,
+) -> Canvas<()> {
+    let traces: Vec<Trace> = traces.into_iter().collect();
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let mirrored = traces.iter().any(|trace| trace.growth == Growth::Down);
+            if let Some(color) = grid {
+                paint_grid(bounds, color, window);
+            }
+            for trace in &traces {
+                trace.paint(half(bounds, trace.growth, mirrored), samples, window);
+            }
+        },
+    )
+    .size_full()
+}
+
+/// Where a trace is drawn: the whole chart, or its half of a mirrored one.
+fn half(bounds: Bounds<Pixels>, growth: Growth, mirrored: bool) -> Bounds<Pixels> {
+    if !mirrored {
+        return bounds;
+    }
+    let height = bounds.size.height / 2.;
+    let top = match growth {
+        Growth::Up => bounds.top(),
+        Growth::Down => bounds.top() + height,
+    };
+    Bounds::new(point(bounds.left(), top), size(bounds.size.width, height))
+}
+
+/// The trace's points, oldest first, kept a line's width inside `bounds`.
+fn points(
+    series: &Series,
+    samples: usize,
+    growth: Growth,
+    bounds: Bounds<Pixels>,
+) -> Vec<Point<Pixels>> {
+    let step = bounds.size.width / samples.saturating_sub(1).max(1) as f32;
+    let reach = (bounds.size.height - LINE).max(px(0.));
+    let skip = series.values.len().saturating_sub(samples);
+    let newest = series.values.len().saturating_sub(skip + 1);
+    series
+        .shares()
+        .skip(skip)
+        .enumerate()
+        .map(|(index, share)| {
+            let rise = LINE / 2. + reach * share as f32;
+            let y = match growth {
+                Growth::Up => bounds.bottom() - rise,
+                Growth::Down => bounds.top() + rise,
+            };
+            point(bounds.right() - step * (newest - index) as f32, y)
+        })
+        .collect()
+}
+
+/// A cubic from the point before it.
+#[derive(Debug, Clone, Copy)]
+struct Curve {
+    leaving: Point<Pixels>,
+    arriving: Point<Pixels>,
+    to: Point<Pixels>,
+}
+
+/// Curves through `points`, smooth where they meet. They are monotone between
+/// samples, so a curve never dips below zero or rises past a peak nobody measured.
+/// Slopes are the Fritsch-Carlson harmonic means.
+fn curves(points: &[Point<Pixels>]) -> Vec<Curve> {
+    let secants: Vec<f32> = points
+        .windows(2)
+        .map(|pair| (pair[1].y - pair[0].y) / (pair[1].x - pair[0].x))
+        .collect();
+    let slope = |index: usize| -> f32 {
+        let before = index.checked_sub(1).and_then(|at| secants.get(at));
+        match (before, secants.get(index)) {
+            // A turn is level: anything else would overshoot it.
+            (Some(before), Some(after)) if before * after <= 0. => 0.,
+            (Some(before), Some(after)) => 2. * before * after / (before + after),
+            (Some(only), None) | (None, Some(only)) => *only,
+            (None, None) => 0.,
+        }
+    };
+    points
+        .windows(2)
+        .enumerate()
+        .map(|(index, pair)| {
+            let (from, to) = (pair[0], pair[1]);
+            let third = (to.x - from.x) / 3.;
+            Curve {
+                leaving: point(from.x + third, from.y + third * slope(index)),
+                arriving: point(to.x - third, to.y - third * slope(index + 1)),
+                to,
+            }
+        })
+        .collect()
+}
+
+impl Trace {
+    fn paint(&self, bounds: Bounds<Pixels>, samples: usize, window: &mut Window) {
+        let points = points(&self.series, samples, self.growth, bounds);
+        let [first, .., last] = points[..] else {
+            return;
+        };
+        let (baseline, angle) = match self.growth {
+            Growth::Up => (bounds.bottom(), 180.),
+            Growth::Down => (bounds.top(), 0.),
+        };
+        let mut area = PathBuilder::fill();
+        let mut line = PathBuilder::stroke(LINE);
+        area.move_to(point(first.x, baseline));
+        line.move_to(first);
+        area.line_to(first);
+        for curve in curves(&points) {
+            area.cubic_bezier_to(curve.to, curve.leaving, curve.arriving);
+            line.cubic_bezier_to(curve.to, curve.leaving, curve.arriving);
+        }
+        area.line_to(point(last.x, baseline));
+        area.close();
+        let (strong, faint) = AREA;
+        if let Ok(area) = area.build() {
+            let gradient = linear_gradient(
+                angle,
+                linear_color_stop(self.color.opacity(strong), 0.),
+                linear_color_stop(self.color.opacity(faint), 1.),
+            );
+            window.paint_path(area, gradient);
+        }
+        if let Ok(line) = line.build() {
+            window.paint_path(line, self.color);
+        }
+    }
+}
+
+fn paint_grid(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+    let scale = window.scale_factor();
+    for share in GRID {
+        let y = bounds.top() + (bounds.size.height - HAIRLINE) * share;
+        // A line between device pixels can vanish.
+        let y = (y * scale).floor() / scale;
+        window.paint_quad(fill(
+            Bounds::new(point(bounds.left(), y), size(bounds.size.width, HAIRLINE)),
+            color,
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bounds() -> Bounds<Pixels> {
+        Bounds::new(point(px(10.), px(20.)), size(px(90.), px(41.5)))
+    }
+
+    fn series(values: &[f64]) -> Series {
+        Series::fixed(values.iter().copied(), usize::MAX, 8.0)
+    }
+
+    #[test]
+    fn the_newest_sample_is_at_the_right_edge() {
+        let short = points(&series(&[8.0, 4.0]), 10, Growth::Up, bounds());
+        assert_eq!(short[1].x, px(100.));
+        assert_eq!(short[0].x, px(90.));
+        let long = points(&series(&[8.0, 1.0, 2.0, 3.0]), 3, Growth::Up, bounds());
+        assert_eq!(long.len(), 3);
+        assert_eq!(long[0].x, px(10.));
+        assert!(points(&series(&[]), 10, Growth::Up, bounds()).is_empty());
+    }
+
+    #[test]
+    fn height_follows_the_value_from_its_baseline() {
+        let up = points(&series(&[0.0, 4.0, 8.0]), 3, Growth::Up, bounds());
+        let heights: Vec<_> = up.iter().map(|at| bounds().bottom() - at.y).collect();
+        assert_eq!(heights, [px(0.75), px(20.75), px(40.75)]);
+        let down = points(&series(&[0.0, 99.0]), 2, Growth::Down, bounds());
+        let depths: Vec<_> = down.iter().map(|at| at.y - bounds().top()).collect();
+        assert_eq!(depths, [px(0.75), px(40.75)]);
+    }
+
+    #[test]
+    fn mirrored_traces_share_the_chart_around_its_middle() {
+        assert_eq!(half(bounds(), Growth::Up, false), bounds());
+        let up = half(bounds(), Growth::Up, true);
+        let down = half(bounds(), Growth::Down, true);
+        assert_eq!(up.bottom(), down.top());
+        assert_eq!(
+            (up.top(), down.bottom()),
+            (bounds().top(), bounds().bottom())
+        );
+    }
+
+    fn at(heights: &[f32]) -> Vec<Point<Pixels>> {
+        let spaced = heights.iter().enumerate();
+        spaced
+            .map(|(index, &y)| point(px(index as f32 * 9.), px(y)))
+            .collect()
+    }
+
+    #[test]
+    fn curves_pass_through_every_sample() {
+        let points = at(&[10., 40., 5., 5., 80.]);
+        let curves = curves(&points);
+        let ends: Vec<_> = curves.iter().map(|curve| curve.to).collect();
+        assert_eq!(ends, points[1..]);
+        assert!(super::curves(&at(&[4.])).is_empty());
+    }
+
+    #[test]
+    fn curves_never_overshoot_their_samples() {
+        for heights in [
+            &[0., 0., 100., 0., 0.][..],
+            &[0., 1., 2., 90., 91., 91., 3.],
+            &[50., 20., 20., 70.],
+        ] {
+            let points = at(heights);
+            for (from, curve) in points.iter().zip(curves(&points)) {
+                let (low, high) = (from.y.min(curve.to.y), from.y.max(curve.to.y));
+                for control in [curve.leaving, curve.arriving] {
+                    assert!(
+                        control.y >= low - px(0.01) && control.y <= high + px(0.01),
+                        "{heights:?}: {control:?} outside {low:?}..{high:?}"
+                    );
+                    assert!(control.x > from.x && control.x < curve.to.x);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn curves_meet_without_corners() {
+        let points = at(&[10., 40., 60., 75., 20.]);
+        let curves = curves(&points);
+        for pair in curves.windows(2) {
+            let into = (pair[0].to - pair[0].arriving).y;
+            let out = (pair[1].leaving - pair[0].to).y;
+            assert!((into - out).abs() < px(0.01), "{into:?} {out:?}");
+        }
+    }
+}

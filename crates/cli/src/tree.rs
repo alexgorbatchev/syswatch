@@ -1,4 +1,4 @@
-//! `procs tree`: the Dense process table with every branch open.
+//! `procs tree`: the process table with every branch open.
 
 use std::io::{self, Write};
 
@@ -54,7 +54,7 @@ fn compact(quantity: &str) -> String {
     quantity.replace(' ', "")
 }
 
-/// The Dense panel's columns. Column widths follow the content rather than the
+/// The app's columns. Column widths follow the content rather than the
 /// terminal, so a narrow terminal wraps a line instead of losing part of it.
 fn human(
     snap: &Snapshot,

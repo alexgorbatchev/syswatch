@@ -1,6 +1,6 @@
 //! Graph data: a visible window plus every statistic printed beside it.
 
-/// The newest samples a graph can show, oldest first, one per column.
+/// The newest samples a graph can show, oldest first.
 ///
 /// The same value feeds the pixels and the labels, so a readout cannot
 /// disagree with its graph: `peak` is the peak you can see, never one hiding
@@ -39,7 +39,7 @@ impl Series {
     /// A rate, scaled to its own visible peak.
     pub fn rate(samples: impl IntoIterator<Item = f64>, columns: usize) -> Self {
         let mut series = Self::fixed(samples.into_iter().map(|v| v.max(0.0)), columns, 0.0);
-        series.ceiling = nice_ceiling(series.peak);
+        series.ceiling = rate_ceiling(series.peak);
         series
     }
 
@@ -51,17 +51,15 @@ impl Series {
         b.ceiling = ceiling;
     }
 
-    /// Dot height of every sample on a grid `dots` tall. A zero still draws its
-    /// baseline dot: a hole would read as "no data" rather than "quiet".
-    pub fn dot_heights(&self, dots: usize) -> impl Iterator<Item = usize> + '_ {
+    /// Every sample's share of the axis, 0..=1.
+    pub fn shares(&self) -> impl Iterator<Item = f64> + '_ {
         let ceiling = self.ceiling;
         self.values.iter().map(move |&value| {
-            let share = if ceiling > 0.0 {
+            if ceiling > 0.0 {
                 (value / ceiling).clamp(0.0, 1.0)
             } else {
                 0.0
-            };
-            ((share * dots as f64).round() as usize).max(1)
+            }
         })
     }
 }
@@ -83,7 +81,16 @@ pub fn nice_ceiling(value: f64) -> f64 {
         .unwrap_or(10.0 * scale)
 }
 
-/// Spread a 0..=1 share so the low end stays distinguishable in a few dots.
+/// A nice ceiling in the 1024-based unit the rate is read in.
+fn rate_ceiling(peak: f64) -> f64 {
+    let mut unit = 1.0;
+    while peak / unit >= 1024.0 {
+        unit *= 1024.0;
+    }
+    nice_ceiling(peak / unit).min(1024.0) * unit
+}
+
+/// Spread a 0..=1 share so the low end stays distinguishable in a short graph.
 /// The square root is monotonic: a busier row never draws shorter.
 pub fn perceptual(share: f64) -> f64 {
     share.clamp(0.0, 1.0).sqrt()
@@ -138,6 +145,18 @@ mod tests {
     }
 
     #[test]
+    fn rate_ceilings_are_round_in_the_units_rates_are_read_in() {
+        for (peak, ceiling) in [
+            (0.0, 1.0),
+            (240.0 * 1024.0, 250.0 * 1024.0),
+            (1.9 * 1024.0, 2.0 * 1024.0),
+            (1010.0, 1024.0),
+        ] {
+            assert_eq!(Series::rate([peak], 4).ceiling, ceiling, "{peak}");
+        }
+    }
+
+    #[test]
     fn mirrored_series_share_the_larger_ceiling() {
         let (mut a, mut b) = (Series::rate([9.0], 4), Series::rate([190.0], 4));
         Series::share_ceiling(&mut a, &mut b);
@@ -155,11 +174,11 @@ mod tests {
     }
 
     #[test]
-    fn quiet_samples_keep_a_baseline_dot() {
-        let series = Series::fixed([0.0, 50.0, 100.0, 400.0], 4, 100.0);
-        assert_eq!(series.dot_heights(8).collect::<Vec<_>>(), [1, 4, 8, 8]);
-        let flat = Series::fixed([0.0], 1, 0.0);
-        assert_eq!(flat.dot_heights(8).collect::<Vec<_>>(), [1]);
+    fn shares_stay_on_the_axis() {
+        let series = Series::fixed([-5.0, 50.0, 400.0], 4, 100.0);
+        assert_eq!(series.shares().collect::<Vec<_>>(), [0.0, 0.5, 1.0]);
+        let flat = Series::fixed([3.0], 1, 0.0);
+        assert_eq!(flat.shares().collect::<Vec<_>>(), [0.0]);
     }
 
     #[test]

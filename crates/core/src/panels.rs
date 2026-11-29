@@ -1,9 +1,10 @@
-//! The Dense view's panels as data.
+//! The app's panels as data.
 //!
-//! Each panel is built from a snapshot, the history and the number of graph
-//! columns its frontend has room for. The process panel lives in
+//! Each panel is built from a snapshot, the history and the number of
+//! samples its frontend draws. The process panel lives in
 //! [`crate::procs`], which the CLI shares.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use crate::collect::{MemPressureLevel, PowerTick, PressureTick, Ring, Snapshot};
@@ -11,9 +12,7 @@ use crate::format;
 use crate::history::History;
 use crate::series::{perceptual, Series};
 
-/// Temperatures worth a meter: nothing happens below 30°C and the machine has
-/// already throttled by 100°C.
-const THERMAL_RANGE: (f32, f32) = (30.0, 100.0);
+/// Near where processors start to throttle.
 const HOT: f32 = 85.0;
 
 fn window(ring: &Ring<f64>) -> impl Iterator<Item = f64> + '_ {
@@ -22,8 +21,10 @@ fn window(ring: &Ring<f64>) -> impl Iterator<Item = f64> + '_ {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CpuPanel {
+    /// The processor and its core count.
     pub subtitle: String,
-    pub host: String,
+    pub hostname: String,
+    pub uptime: String,
     pub usage: f32,
     pub load: [f32; 3],
     pub graph: Series,
@@ -37,13 +38,10 @@ impl CpuPanel {
         Self {
             subtitle: match snap.cpu.per_core.len() {
                 0 => model.into(),
-                cores => format!("{model} · {cores} cores"),
+                cores => format!("{model} · {cores} threads"),
             },
-            host: format!(
-                "syswatch  {}  up {}",
-                snap.host.hostname,
-                format::uptime(snap.host.uptime_secs)
-            ),
+            hostname: snap.host.hostname.clone(),
+            uptime: format::uptime(snap.host.uptime_secs),
             usage: snap.cpu.usage_pct,
             load: [snap.cpu.load_1, snap.cpu.load_5, snap.cpu.load_15],
             graph: Series::fixed(
@@ -71,8 +69,6 @@ pub struct Vitals {
 pub struct Temperature {
     pub celsius: f32,
     pub hot: bool,
-    /// Position within the range worth watching, 0..=1.
-    pub share: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +80,6 @@ pub enum Throttle {
 
 impl Vitals {
     fn new(power: &PowerTick, pressure: Option<&PressureTick>) -> Self {
-        let (cool, throttled) = THERMAL_RANGE;
         Self {
             temperature: power
                 .thermal_zones
@@ -95,7 +90,6 @@ impl Vitals {
                 .map(|celsius| Temperature {
                     celsius,
                     hot: celsius >= HOT,
-                    share: ((celsius - cool) / (throttled - cool)).clamp(0.0, 1.0),
                 }),
             fan_rpm: power.fans.iter().map(|fan| fan.rpm).max(),
             power_w: power.system_power_w,
@@ -132,7 +126,7 @@ pub struct MemPanel {
     pub resident: Series,
     pub pressure: Option<PressureTick>,
     pub level: Option<MemPressureLevel>,
-    pub footer: String,
+    pub span: Option<Duration>,
 }
 
 impl MemPanel {
@@ -168,15 +162,7 @@ impl MemPanel {
             resident: Series::fixed(window(&history.memory), columns, total.max(1) as f64),
             pressure: snap.pressure,
             level: mem.pressure_level,
-            footer: if mem.swap_total_bytes > 0 {
-                format!(
-                    "swap {} / {}",
-                    format::bytes(mem.swap_used_bytes),
-                    format::bytes(mem.swap_total_bytes)
-                )
-            } else {
-                format!("{} free", format::bytes(free))
-            },
+            span: history.span(columns),
         }
     }
 }
@@ -272,6 +258,7 @@ pub struct DiskPanel {
     pub device: String,
     pub read: Series,
     pub write: Series,
+    pub span: Option<Duration>,
     pub volumes: Vec<Volume>,
 }
 
@@ -280,6 +267,9 @@ impl DiskPanel {
         let mut read = Series::rate(window(&history.disk_read), columns);
         let mut write = Series::rate(window(&history.disk_write), columns);
         Series::share_ceiling(&mut read, &mut write);
+        // A mount can cover another at the same path, as a filesystem covers
+        // its automount; both report the one that shows.
+        let mut mounts = BTreeSet::new();
         Self {
             device: snap
                 .disks
@@ -288,10 +278,11 @@ impl DiskPanel {
                 .map_or_else(|| "disk".into(), |d| d.device.clone()),
             read,
             write,
+            span: history.span(columns),
             volumes: snap
                 .disks
                 .iter()
-                .filter(|d| d.total_bytes > 0)
+                .filter(|d| d.total_bytes > 0 && mounts.insert(&d.mount_point))
                 .map(|d| Volume {
                     mount: d.mount_point.clone(),
                     used: d.used_bytes,

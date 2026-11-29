@@ -4,7 +4,7 @@ description: Use when finding which projects, tools, containers or processes are
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-28 13:40
-  last_modified: 2026-11-28 16:40
+  last_modified: 2026-11-28 23:45
   status: current
 ---
 
@@ -31,7 +31,7 @@ Running programs, grouped by project. Holds `syswatch procs tree`.
 
 ## syswatch procs tree
 
-Prints the process tree of the app's Dense view with every branch expanded, after measuring CPU use for the interval.
+Prints the app's process tree with every branch expanded, after measuring CPU use for the interval.
 
 - `--interval` (uint64, default: 1000): how long to measure CPU use, in milliseconds, from 100 to 5000. Longer intervals smooth out bursts.
 - `--help`, `-h` (bool, default: false): print help.

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "syswatch desktop app: the Dense view built in GPUI"
+description = "syswatch desktop app"
 publish = false
 
 [lib]

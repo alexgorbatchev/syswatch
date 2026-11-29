@@ -47,7 +47,7 @@ pub fn help_options() -> HelpOptions {
     options.catalog.insert(
         "syswatch procs tree".into(),
         TechInfo {
-            summary: "Print the Dense process tree with every branch expanded".into(),
+            summary: "Print the process tree with every branch expanded".into(),
             description:
                 "Rows are repository or directory, checkout, tool, helper and PID. CPU is \
                           a share of the whole machine measured over the interval; memory is \

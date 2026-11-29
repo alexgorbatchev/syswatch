@@ -176,6 +176,12 @@ fn group_details_list_owners_and_executables() {
     snap.procs[2].user.clear();
     let found = details_for(&snap, |row| row.depth == 0 && row.count == 3);
     assert_eq!(found.summary, "owner/repo · 3 processes · owners ?, alex");
+    let single = details_for(&snap, |row| row.process.is_none() && row.count == 1);
+    assert!(
+        single.summary.contains(" · 1 process · "),
+        "{}",
+        single.summary
+    );
     assert_eq!(
         found.context,
         "executables /usr/bin/rust-analyzer, /usr/bin/zed"

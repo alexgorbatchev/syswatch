@@ -22,7 +22,7 @@ pub struct Monitor {
 impl Monitor {
     /// Sample this machine every `tick_ms` until dropped.
     pub fn live(tick_ms: u64, cx: &mut Context<Self>) -> Self {
-        let collector = CollectorHandle::spawn(tick_ms, Probes::DENSE);
+        let collector = CollectorHandle::spawn(tick_ms, Probes::APP);
         let snapshots = collector.snapshots();
         let receive = cx.spawn(async move |this, cx| {
             while let Ok(snapshot) = snapshots.recv().await {

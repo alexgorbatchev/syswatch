@@ -2,7 +2,7 @@
 
 # What It Does
 
-- **One dense window**: CPU, memory, network, cores, disks and processes share one screen of dotted graphs.
+- **One window**: CPU, memory, network, disks and processes share an overview, and each has a page of its own.
 - **Projects, not PIDs**: Processes group by repository, checkout, tool and helper, so a build and everything it spawned read as one row.
 - **Containers stay together**: Docker containers and their processes form their own group.
 - **Whole-machine numbers**: CPU percentages are shares of the machine, so rows compare directly.
@@ -11,16 +11,16 @@
 
 # How It Works
 
-- The app samples the machine every second and draws the newest sample at the right edge of every graph.
+- The app samples the machine every second and draws the newest sample at the right edge of every chart. It follows the system's light or dark appearance.
 - Each process belongs to the repository its working directory is in. A helper working in another project counts toward that project.
 - Select a row to see its owners, executables, working directory, owning tool and command. Expand it to see what it is made of.
-- Press `1`–`6` to zoom a panel, `p` to pause, and `?` for every key.
+- Pick a view in the toolbar, press a card, or press `1`–`6`. `p` pauses and `?` lists every shortcut.
 - The command measures CPU use for a second, prints the tree and exits.
 
 # How it Really Works
 
 - Repositories are identified from the local `origin` remote without contacting it. Repositories without a network remote combine by directory name, with a row for each checkout.
-- Graph statistics cover exactly what is visible: a peak that has scrolled off is not reported. Time labels come from measured sample times.
+- Chart statistics cover exactly what is visible: a peak that has scrolled off is not reported. Time labels come from measured sample times.
 - Process CPU and memory refresh every three seconds, aggregate readings every second, so the two can differ within a frame.
 - Processes without a known working directory group by application. `[system]` marks groups made only of operating system helpers, which sort last.
 - Rows sort by 5% CPU bands, then repositories first, then name, so small changes do not reorder them.

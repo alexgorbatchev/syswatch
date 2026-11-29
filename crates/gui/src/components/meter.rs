@@ -1,45 +1,67 @@
-//! Bounded horizontal meters.
+//! How full something is.
 
-use gpui::{canvas, fill, point, prelude::*, px, size, Bounds, Canvas, Hsla, Pixels};
+use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
+use ely_core::typography::Ellipsis;
+use gpui::{div, prelude::*, px, relative, App, Div, Hsla, SharedString};
 
-use crate::metrics::Metrics;
-use crate::theme::Ramp;
-
-const GAP: Pixels = px(1.);
-const EMPTY: Pixels = px(2.);
-
-/// Filled segments of a meter.
-fn filled(share: f32, segments: usize) -> usize {
-    (share.clamp(0.0, 1.0) * segments as f32).round() as usize
+/// The bar's colour: `calm`, then amber and red from the limits.
+fn fill(share: f32, (warn, danger): (f32, f32), calm: Hsla, colors: &Palette) -> Hsla {
+    if share >= danger {
+        colors.danger
+    } else if share >= warn {
+        colors.warning
+    } else {
+        calm
+    }
 }
 
-/// A meter `segments` characters wide. The ramp follows position, so the far
-/// end shows its alarm colour only once the value reaches it.
-pub fn meter(share: f32, segments: usize, ramp: Ramp, empty: Hsla, metrics: Metrics) -> Canvas<()> {
-    let on = filled(share, segments);
-    canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let last = segments.saturating_sub(1).max(1) as f32;
-            let height = metrics.line * 0.6;
-            let top = bounds.center().y - height / 2.;
-            for segment in 0..segments {
-                let x = bounds.left() + metrics.cells(segment);
-                window.paint_quad(if segment < on {
-                    fill(
-                        Bounds::new(point(x, top), size(metrics.cell - GAP, height)),
-                        ramp.at(segment as f32 / last),
-                    )
-                } else {
-                    let center = point(x + metrics.cell / 2. - EMPTY / 2., bounds.center().y);
-                    fill(Bounds::new(center, size(EMPTY, EMPTY)), empty)
-                });
-            }
-        },
-    )
-    .flex_none()
-    .w(metrics.cells(segments))
-    .h(metrics.line)
+/// A label and a reading over a bar filled to `share`, 0..=1. Without limits the
+/// bar keeps its colour however full it is.
+pub fn meter(
+    label: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    share: f32,
+    limits: Option<(f32, f32)>,
+    calm: Hsla,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let colors = &theme.colors;
+    let share = share.clamp(0., 1.);
+    let limits = limits.unwrap_or((f32::INFINITY, f32::INFINITY));
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1()
+        .text_size(theme.text_size(TextSize::Xs))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .gap_3()
+                .child(div().flex_1().min_w_0().child(Ellipsis::new(label)))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(colors.fg_subtle)
+                        .child(detail.into()),
+                ),
+        )
+        .child(
+            div()
+                .h(px(6.))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(colors.border)
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(share))
+                        .rounded_full()
+                        .bg(fill(share, limits, calm, colors)),
+                ),
+        )
 }
 
 #[cfg(test)]
@@ -47,10 +69,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn segments_round_and_clamp() {
-        assert_eq!(filled(-1.0, 10), 0);
-        assert_eq!(filled(0.44, 10), 4);
-        assert_eq!(filled(0.45, 10), 5);
-        assert_eq!(filled(2.0, 10), 10);
+    fn bars_warn_at_their_limits() {
+        let colors = Palette::dark(false);
+        let at = |share| fill(share, (0.8, 0.95), colors.info, &colors);
+        assert_eq!(at(0.79), colors.info);
+        assert_eq!(at(0.8), colors.warning);
+        assert_eq!(at(0.95), colors.danger);
     }
 }

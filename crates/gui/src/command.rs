@@ -1,18 +1,86 @@
-//! What keys do. One table drives both key handling and the key list.
+//! What the app can be asked to do. One table drives both key handling and the
+//! shortcut list; menus and the toolbar send the same commands.
 
-use gpui::Keystroke;
+use ely_core::primitives::IconName;
+use gpui::{actions, Action, App, KeyBinding, Keystroke, Menu, MenuItem};
 use syswatch_core::process_tree::Step;
 
-use crate::metrics::PanelId;
+actions!(
+    syswatch,
+    [Quit, CloseWindow, TogglePause, ShowShortcuts, Minimize]
+);
+
+/// Show a view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Action)]
+#[action(namespace = syswatch, no_json)]
+pub struct Show(pub View);
+
+/// What fills the window under the toolbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum View {
+    /// Every subsystem and the processes.
+    #[default]
+    Overview,
+    Cpu,
+    Memory,
+    Network,
+    Disk,
+    Processes,
+}
+
+impl View {
+    pub const ALL: [Self; 6] = [
+        Self::Overview,
+        Self::Cpu,
+        Self::Memory,
+        Self::Network,
+        Self::Disk,
+        Self::Processes,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Cpu => "CPU",
+            Self::Memory => "Memory",
+            Self::Network => "Network",
+            Self::Disk => "Disk",
+            Self::Processes => "Processes",
+        }
+    }
+
+    pub fn icon(self) -> IconName {
+        match self {
+            Self::Overview => IconName::LayoutDashboard,
+            Self::Cpu => IconName::Cpu,
+            Self::Memory => IconName::MemoryStick,
+            Self::Network => IconName::Network,
+            Self::Disk => IconName::HardDrive,
+            Self::Processes => IconName::List,
+        }
+    }
+
+    /// The number key that shows it.
+    pub fn digit(self) -> usize {
+        self as usize + 1
+    }
+
+    pub fn from_digit(digit: usize) -> Option<Self> {
+        Self::ALL.into_iter().find(|view| view.digit() == digit)
+    }
+
+    pub fn from_title(title: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|view| view.title() == title)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
-    Quit,
-    Zoom(PanelId),
-    /// Leave the key list, else the zoomed panel.
+    Show(View),
+    /// Leave the shortcut list, else go back to the overview.
     Back,
     Pause,
-    Keys,
+    Shortcuts,
     Move(Step),
     /// Move by a screenful.
     PageUp,
@@ -21,39 +89,41 @@ pub enum Command {
     Collapse,
 }
 
-/// Keys shown to people: what to press and what it does.
-pub const KEYS: &[(&str, &str)] = &[
-    ("↑ ↓ / k j", "select a process row"),
-    ("PgUp PgDn", "select a screenful away"),
-    ("Home End", "select the first or last row"),
-    ("Enter / Space", "expand or collapse the row"),
-    ("→ ←", "expand, collapse the row"),
-    ("1-6", "zoom a panel, again to leave it"),
-    ("Esc", "leave the zoomed panel"),
-    ("p", "pause or resume sampling"),
-    ("?", "show or hide these keys"),
-    ("q", "quit"),
+/// Shortcuts shown to people: the keystrokes and what they do.
+pub const SHORTCUTS: &[(&[&str], &str)] = &[
+    (
+        &["1", "2", "3", "4", "5", "6"],
+        "Show a view, in toolbar order",
+    ),
+    (&["escape"], "Back to the overview"),
+    (&["p"], "Pause or resume"),
+    (&["up", "down"], "Select a process"),
+    (&["pageup", "pagedown"], "Select a screenful away"),
+    (&["home", "end"], "Select the first or last"),
+    (&["enter"], "Expand or collapse"),
+    (&["right"], "Expand"),
+    (&["left"], "Collapse"),
+    (&["?"], "Show these shortcuts"),
+    (&["secondary-w"], "Close the window"),
+    (&["secondary-q"], "Quit"),
 ];
 
-/// The command a keystroke asks for.
+/// The command a plain keystroke asks for. Shortcuts with a modifier are
+/// [`bind`]ings.
 pub fn command(keystroke: &Keystroke) -> Option<Command> {
     let modifiers = &keystroke.modifiers;
-    if modifiers.platform || modifiers.control {
-        return matches!(keystroke.key.as_str(), "q" | "w" | "c").then_some(Command::Quit);
-    }
-    if modifiers.alt {
+    if modifiers.platform || modifiers.control || modifiers.alt {
         return None;
     }
     // Layouts reach `?` through different physical keys, so match what was typed.
     if keystroke.key_char.as_deref() == Some("?") {
-        return Some(Command::Keys);
+        return Some(Command::Shortcuts);
     }
     Some(match keystroke.key.as_str() {
-        "q" => Command::Quit,
         "escape" => Command::Back,
         "p" => Command::Pause,
-        "?" => Command::Keys,
-        "/" if modifiers.shift => Command::Keys,
+        "?" => Command::Shortcuts,
+        "/" if modifiers.shift => Command::Shortcuts,
         "up" | "k" => Command::Move(Step::Previous(1)),
         "down" | "j" => Command::Move(Step::Next(1)),
         "pageup" => Command::PageUp,
@@ -63,8 +133,56 @@ pub fn command(keystroke: &Keystroke) -> Option<Command> {
         "enter" | "space" => Command::Move(Step::Toggle),
         "right" => Command::Expand,
         "left" => Command::Collapse,
-        key => Command::Zoom(PanelId::from_digit(key.parse().ok()?)?),
+        key => Command::Show(View::from_digit(key.parse().ok()?)?),
     })
+}
+
+/// A key with the platform's command key.
+macro_rules! secondary {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
+/// Bind the shortcuts menus show.
+pub fn bind(cx: &mut App) {
+    let show = |keys, view| KeyBinding::new(keys, Show(view), None);
+    cx.bind_keys([
+        KeyBinding::new(secondary!("q"), Quit, None),
+        KeyBinding::new(secondary!("w"), CloseWindow, None),
+        KeyBinding::new(secondary!("m"), Minimize, None),
+        show(secondary!("1"), View::Overview),
+        show(secondary!("2"), View::Cpu),
+        show(secondary!("3"), View::Memory),
+        show(secondary!("4"), View::Network),
+        show(secondary!("5"), View::Disk),
+        show(secondary!("6"), View::Processes),
+    ]);
+}
+
+/// The menu bar. macOS names the first menu after the application.
+pub fn menus() -> Vec<Menu> {
+    vec![
+        Menu::new("SysWatch").items([MenuItem::action("Quit SysWatch", Quit)]),
+        Menu::new("View").items(
+            View::ALL
+                .map(|view| MenuItem::action(view.title(), Show(view)))
+                .into_iter()
+                .chain([
+                    MenuItem::separator(),
+                    MenuItem::action("Pause or Resume", TogglePause),
+                ]),
+        ),
+        Menu::new("Window").items([
+            MenuItem::action("Minimize", Minimize),
+            MenuItem::action("Close Window", CloseWindow),
+        ]),
+        Menu::new("Help").items([MenuItem::action("Keyboard Shortcuts", ShowShortcuts)]),
+    ]
 }
 
 #[cfg(test)]
@@ -78,13 +196,10 @@ mod tests {
     #[test]
     fn keys_map_to_commands() {
         let cases = [
-            ("q", Command::Quit),
-            ("cmd-q", Command::Quit),
-            ("ctrl-c", Command::Quit),
             ("escape", Command::Back),
             ("p", Command::Pause),
-            ("shift-/", Command::Keys),
-            ("?", Command::Keys),
+            ("shift-/", Command::Shortcuts),
+            ("?", Command::Shortcuts),
             ("up", Command::Move(Step::Previous(1))),
             ("j", Command::Move(Step::Next(1))),
             ("pageup", Command::PageUp),
@@ -95,7 +210,8 @@ mod tests {
             ("space", Command::Move(Step::Toggle)),
             ("right", Command::Expand),
             ("left", Command::Collapse),
-            ("3", Command::Zoom(PanelId::Net)),
+            ("1", Command::Show(View::Overview)),
+            ("6", Command::Show(View::Processes)),
         ];
         for (key, expected) in cases {
             assert_eq!(parsed(key), Some(expected), "{key}");
@@ -104,7 +220,7 @@ mod tests {
 
     #[test]
     fn other_keys_do_nothing() {
-        for key in ["x", "7", "0", "alt-q", "ctrl-p", "cmd-1", "/"] {
+        for key in ["x", "q", "7", "0", "alt-p", "ctrl-p", "cmd-1", "/"] {
             assert_eq!(parsed(key), None, "{key}");
         }
     }
@@ -113,6 +229,14 @@ mod tests {
     fn a_typed_question_mark_works_on_any_layout() {
         let mut keystroke = Keystroke::parse("shift-ß").unwrap();
         keystroke.key_char = Some("?".into());
-        assert_eq!(command(&keystroke), Some(Command::Keys));
+        assert_eq!(command(&keystroke), Some(Command::Shortcuts));
+    }
+
+    #[test]
+    fn views_are_found_by_their_title() {
+        for view in View::ALL {
+            assert_eq!(View::from_title(view.title()), Some(view));
+        }
+        assert_eq!(View::from_title("Settings"), None);
     }
 }

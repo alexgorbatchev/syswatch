@@ -40,7 +40,7 @@ pub struct CollectorHandle {
 impl CollectorHandle {
     /// Spawn the collector thread. The `Collector` is constructed on
     /// the worker so none of its platform handles ever cross threads.
-    /// The first sample is taken immediately.
+    /// The first sample is taken as soon as CPU use can be measured.
     pub fn spawn(tick_ms: u64, probes: Probes) -> Self {
         let (tx, rx) = async_channel::bounded::<Snapshot>(1);
         let ctrl = Arc::new(Control {
@@ -87,7 +87,8 @@ fn run_loop(tx: Sender<Snapshot>, ctrl: Arc<Control>, tick_ms: u64, probes: Prob
     // Poll the control flags at this granularity so pause, tick
     // changes and quit are picked up promptly without busy-waiting.
     const SLICE: Duration = Duration::from_millis(50);
-    let mut next_sample = Instant::now();
+    // Any sooner, and the first sample would read an idle machine.
+    let mut next_sample = Instant::now() + sysinfo::MINIMUM_CPU_UPDATE_INTERVAL;
     loop {
         if ctrl.stop.load(Ordering::Relaxed) {
             return;
@@ -126,9 +127,16 @@ mod tests {
     }
 
     #[test]
-    fn worker_delivers_a_first_snapshot_promptly() {
+    fn worker_delivers_a_first_snapshot_once_cpu_can_be_measured() {
+        // Something to measure, whatever else the machine is doing.
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&done);
+        let busy = std::thread::spawn(move || while !stop.load(Ordering::Relaxed) {});
         let handle = CollectorHandle::spawn(1000, Probes::PROCESSES);
         let snap = first(&handle);
+        done.store(true, Ordering::Relaxed);
+        busy.join().unwrap();
+        assert!(snap.cpu.usage_pct > 0.0);
         assert!(!snap.cpu.per_core.is_empty() || snap.host.cpu_cores > 0);
     }
 

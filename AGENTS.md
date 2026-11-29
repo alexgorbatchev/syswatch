@@ -8,8 +8,8 @@ status: current
 
 This fork is Alex's personal resource monitor, evolving into an application
 shaped around his workflow. Prioritize his explicit product decisions over
-preserving upstream presentation or feature parity. Dense is the primary design
-target: understand which projects and tools consume resources, including helpers.
+preserving upstream presentation or feature parity. The overview is the primary
+design target: understand which projects and tools consume resources, including helpers.
 
 SysWatch is a GPUI desktop app with a companion CLI.
 
@@ -31,15 +31,20 @@ SysWatch is a GPUI desktop app with a companion CLI.
 ## Layout
 
 - `crates/core`: sampling, grouping and presentation models. No UI dependency.
-- `crates/gui`: the app. `components/` holds reusable drawing pieces, `dense/`
-  the view, `theme.rs` every colour, `command.rs` every key.
+- `crates/gui`: the app. `components/` holds reusable drawing pieces, `window/`
+  the views, `theme.rs` every colour, `layout.rs` shared sizes, `command.rs` every
+  key and menu.
 - `crates/cli`: the `syswatch` command, on `cli-command-kit`.
 - `skills/syswatch/SKILL.md`: the CLI's agent skill.
 
 ## Product intent
 
-- Preserve Dense's panel layout and dotted graphs while using the shared
-  project/application tree for its process panel.
+- Keep the app looking and behaving like a native desktop app: panel surfaces,
+  pointer controls for everything keys do, smooth charts, and colours that follow
+  the system's light or dark appearance. Never reproduce a terminal: no character
+  grid, box-drawn frames, key hints in place of controls or dotted graphs.
+- Show every subsystem and the shared project/application tree on the overview,
+  with the process list as its main work area, and each subsystem on a page.
 - Print the same process tree, fully expanded, from `syswatch procs tree` for
   people and for agents (`AGENT=1`).
 - Keep repository → checkout/worktree → tool → helpers/PIDs as distinct rows.
@@ -74,7 +79,7 @@ SysWatch is a GPUI desktop app with a companion CLI.
 - Show whole-machine CPU percentages without `.0`, resident memory, and CPU
   history. Match the CPU view's warning/critical colors. Memory below 1 GB is
   gray, using the app's 1024-based units.
-- Color Dense's first-column labels by each row's whole-machine CPU: gray
+- Color the app's first-column labels by each row's whole-machine CPU: gray
   below 10%, normal foreground (white on dark themes) from 10% to below 30%,
   and red from 30%. Group labels use aggregate CPU; PID labels use their own.
   Render container IDs and `[system]` badges in gray at every CPU level.
@@ -89,8 +94,8 @@ SysWatch is a GPUI desktop app with a companion CLI.
   before editing. Ground implementation and completion claims in tool evidence.
 - Use `crates/core/src/process_tree.rs` and its modules for grouping, ranking,
   ownership and stable row identities. Build every frontend's rows through
-  `ProcessTable` in `crates/core/src/procs.rs`, and every Dense panel's data in
-  `crates/core/src/dense.rs`. Frontends lay out, color and print; they never
+  `ProcessTable` in `crates/core/src/procs.rs`, and every panel's data in
+  `crates/core/src/panels.rs`. Frontends lay out, color and print; they never
   group, total or derive a statistic.
 - Carry emphasis as `Tone` and resolve it to colors in the frontend.
 - Keep grouping snapshot-based so it depends only on the displayed sample.
@@ -100,7 +105,8 @@ SysWatch is a GPUI desktop app with a companion CLI.
 - Use Ely (`ely-core`, the component library of t3code-rust) for standard
   components. Put reusable components Ely lacks in `gpui-components`, such as
   the `ColumnTree` that draws the process hierarchy, not in this repository.
-- Set text in the bundled Maple Mono Normal NF, as t3code-rust does.
+- Set text in the bundled Maple Mono Normal NF, as t3code-rust does, and take
+  colours from Ely's palettes.
 - Pin `gpui-pre` and `gpui-pre-platform` to the exact version Ely requires.
 - Collect process/container metadata read-only. Keep actual OS PIDs and parent
   PIDs intact; display grouping must not fabricate process ancestry.

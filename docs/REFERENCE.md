@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-11-28 13:52
+last_modified: 2026-11-28 23:45
 status: current
 ---
 
@@ -11,49 +11,66 @@ rules behind what is shown. [Back to the README](../README.md).
 
 ## The window
 
-```text
-1 cpu             aggregate CPU, time axis and vitals
-2 mem  │ 3 net    composition and history │ mirrored down/up
-4 cores │ 5 disk  one sparkline per core │ throughput and capacity
-6 procs           the process tree
-```
+The toolbar switches between six views. Pressing an overview card also shows its
+view, and every view is in the View menu on macOS.
 
-Panel numbers, titles, totals and keys sit in the panel borders. A taller window
-gives its space to processes. A window too small for the panels scrolls.
-
-| Key | Action |
+| View | Shows |
 | :--- | :--- |
+| Overview | A card for CPU, memory, network and disk, and the processes |
+| CPU | Use over time, load, temperature, fan, power, pressure and every core |
+| Memory | Use over time, used, free and swap, and pressure |
+| Network | Download and upload over time, with peaks and averages |
+| Disk | Reads and writes over time, and every volume |
+| Processes | The process tree alone |
+
+A taller window gives its space to processes, or to a page's chart. Cards stack in
+narrower windows, and content that does not fit scrolls. Windows under 900 pixels
+wide leave out the CPU history column. The toolbar shows only icons when its
+labels do not fit.
+
+Colours follow the system's light or dark appearance. The toolbar is the window's
+title bar on macOS and on Linux where the app may draw its own; other Linux window
+managers add theirs above it.
+
+| Shortcut | Action |
+| :--- | :--- |
+| `1`–`6`, with or without `Ctrl`/`Cmd` | Show a view, in toolbar order |
+| `Esc` | Close the shortcut list, else show the overview |
+| `p` | Pause or resume sampling |
+| `?` | Show or hide the shortcuts |
 | `↑` `↓` or `k` `j` | Select a process row |
 | `PgUp` `PgDn` | Select a screenful away |
 | `Home` `End` | Select the first or last row |
 | `Enter` or `Space` | Expand or collapse the row |
 | `→` `←` | Expand, collapse the row |
-| `1`–`6` | Zoom a panel; again to leave it |
-| `Esc` | Close the key list, then leave the zoomed panel |
-| `p` | Pause or resume sampling |
-| `?` | Show or hide the keys |
-| `q`, `Ctrl`/`Cmd` with `Q`, `W` or `C` | Quit |
+| `Ctrl`/`Cmd` with `M` | Minimize the window |
+| `Ctrl`/`Cmd` with `W` | Close the window |
+| `Ctrl`/`Cmd` with `Q` | Quit |
 
-Click a row to select it, double-click it to expand it, and click a panel's
-number to zoom it.
+Click a row to select it and double-click it to expand it. The line under the list
+describes the selected row; hover over it to read all of it.
 
-## Graphs
+## Charts
 
-Every graph holds one sample per column and fills from the right. Peaks and
-averages cover exactly the visible samples. A time label is the span the whole
-axis covers, from measured sample times, and shows `--` before two samples exist.
+Cards and core charts hold the last 60 samples and pages the last 300, with the
+newest at the right edge. Lines curve through every sample and never past one, so a
+peak on the chart was measured. Peaks and averages cover exactly the visible samples. The
+time under a chart is the span its whole axis covers, from measured sample times,
+and is blank before two samples exist.
 
 CPU and memory use fixed axes, so the space above the trace is headroom. Network
 and disk scale to their visible peak; the scale rises at once and falls slowly.
-Download and upload mirror around one axis and share one scale. Core and Recent
-sparklines use a square-root scale so light activity stays visible.
+Download and upload, and reads and writes, mirror around one axis and share one
+scale. Core charts and the CPU history column use a square-root scale so light
+activity stays visible.
 
-Graph colour follows height. Throughput runs from faint to bright because busy is
-not bad. Temperature, memory, swap and disk capacity meters run green to red.
+A colour identifies what a chart shows. Cores turn amber from 80%. Memory bars turn
+amber from 80% and red from 95%, volumes from 85% and 95%. Free memory never does.
+Volumes mounted over each other at one path count once.
 
-Pressure (`psi`) is Linux pressure stall information averaged over ten seconds:
-time at least some tasks waited, not a percentage of slowdown. It turns red at
-10% and shows `--` where the platform has none.
+Pressure is Linux pressure stall information averaged over ten seconds: time at
+least some tasks waited, not a percentage of slowdown. It turns red at 10% and is
+left out where the platform has none.
 
 ## Process tree
 
@@ -69,11 +86,12 @@ with one PID become that process.
 
 ### Columns
 
-- **PROCS** counts processes, blank for one. **PID** appears on single processes.
+- **Processes** counts processes, blank for one. **PID** appears on single processes.
 - **CPU** is a whole-machine percentage: one busy core of eight is 13%. It is
   amber from 30% and red from 70%.
-- **MEM** is resident memory summed over the row, gray below 1 GB (1024³ bytes).
-- **RECENT** is a top-level row's CPU history. Deeper rows have none.
+- **Memory** is resident memory summed over the row, gray below 1 GB (1024³ bytes).
+- **CPU history** is a top-level row's. Deeper rows have none, and idle rows draw it
+  in gray.
 
 Labels are gray below 10% CPU, normal from 10% and red from 30%. Container IDs,
 `(deleted)` and `[system]` stay gray. `(deleted)` means the running executable

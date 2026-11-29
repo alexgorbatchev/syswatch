@@ -53,8 +53,9 @@ fn history(samples: u64) -> History {
 #[test]
 fn cpu_reports_the_machine_and_its_graph_on_a_fixed_axis() {
     let panel = CpuPanel::new(&snap(9), &history(5), 10);
-    assert_eq!(panel.subtitle, "AMD Ryzen 9 · 2 cores");
-    assert_eq!(panel.host, "syswatch  box  up 01:01");
+    assert_eq!(panel.subtitle, "AMD Ryzen 9 · 2 threads");
+    assert_eq!(panel.hostname, "box");
+    assert_eq!(panel.uptime, "01:01");
     assert_eq!(panel.graph.values.len(), 5);
     assert_eq!(panel.graph.ceiling, 100.0);
     assert_eq!(panel.load, [1.5, 0.0, 0.0]);
@@ -92,8 +93,7 @@ fn vitals_take_the_hottest_zone_and_fastest_fan() {
         vitals.temperature,
         Some(Temperature {
             celsius: 93.0,
-            hot: true,
-            share: 0.9
+            hot: true
         })
     );
     assert_eq!((vitals.fan_rpm, vitals.power_w), (Some(1200), Some(12.5)));
@@ -118,7 +118,7 @@ fn memory_meters_use_their_own_denominators() {
     let shares: Vec<_> = panel.meters.iter().map(|m| m.share).collect();
     assert_eq!(shares, [0.28, 0.72, 0.0]);
     assert_eq!(panel.meters[1].kind, MeterKind::Headroom);
-    assert_eq!(panel.footer, "72.0 GB free");
+    assert_eq!(panel.span, Some(Duration::from_secs(9)));
     assert_eq!(panel.resident.ceiling, (100 * GIB) as f64);
     assert_eq!(panel.resident.average, (28 * GIB) as f64);
 
@@ -126,7 +126,6 @@ fn memory_meters_use_their_own_denominators() {
     snap.mem.swap_used_bytes = GIB;
     let panel = MemPanel::new(&snap, &history(3), 10);
     assert_eq!(panel.meters[2].share, 0.25);
-    assert_eq!(panel.footer, "swap 1.0 GB / 4.0 GB");
 }
 
 #[test]
@@ -177,11 +176,32 @@ fn disk_hides_empty_filesystems_and_names_the_largest_device() {
     let mounts: Vec<_> = panel.volumes.iter().map(|v| v.mount.as_str()).collect();
     assert_eq!(mounts, ["/", "/big"]);
     assert_eq!(panel.read.ceiling, panel.write.ceiling);
-    assert_eq!(panel.write.ceiling, 2000.0);
+    assert_eq!(panel.write.ceiling, 2048.0);
+    assert_eq!(panel.span, Some(Duration::from_secs(9)));
     assert_eq!(
         DiskPanel::new(&Snapshot::default(), &History::default(), 10).device,
         "disk"
     );
+}
+
+#[test]
+fn a_mount_point_is_one_volume() {
+    let disk = |mount: &str, device: &str| DiskUsageTick {
+        mount_point: mount.into(),
+        device: device.into(),
+        total_bytes: 100,
+        ..Default::default()
+    };
+    // An automount and the filesystem it mounted are both reported.
+    let mut snap = snap(9);
+    snap.disks = vec![
+        disk("/", "nvme0"),
+        disk("/ssd", "systemd-1"),
+        disk("/ssd", "sda2"),
+    ];
+    let panel = DiskPanel::new(&snap, &history(3), 10);
+    let mounts: Vec<_> = panel.volumes.iter().map(|v| v.mount.as_str()).collect();
+    assert_eq!(mounts, ["/", "/ssd"]);
 }
 
 #[test]

@@ -1,32 +1,35 @@
-//! The syswatch desktop app: the Dense view in GPUI.
+//! The syswatch desktop app.
 //!
 //! - [`monitor`] owns the sampled data, independent of any window,
-//! - [`dense`] is the window's view tree over it,
-//! - [`components`] are the pieces panels are built from: a framed panel, dot
-//!   graphs, meters and rules,
-//! - [`theme`] and [`metrics`] resolve tones to colours and cells to pixels.
+//! - [`window`] is the window's view tree over it,
+//! - [`components`] are the pieces views are built from: panels, charts, bars
+//!   and readings,
+//! - [`command`] is everything the app can be asked to do,
+//! - [`theme`] resolves tones and chart hues to colours, and [`layout`] holds
+//!   the sizes views share.
 //!
-//! Panel contents come from [`syswatch_core::dense`] and
+//! What views show comes from [`syswatch_core::panels`] and
 //! [`syswatch_core::procs`]; nothing here computes a statistic.
 
 use std::borrow::Cow;
 
 use anyhow::Context as _;
+use ely_core::theme::ActiveTheme as _;
 use gpui::{
-    actions, px, size, App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, Pixels,
-    SharedString, Size, TitlebarOptions, WindowAppearance, WindowBounds, WindowOptions,
+    point, px, size, App, AppContext as _, Bounds, Pixels, Point, SharedString, Size,
+    TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions,
 };
 
 pub mod command;
 pub mod components;
-pub mod dense;
-pub mod metrics;
+pub mod layout;
 pub mod monitor;
 pub mod theme;
+pub mod window;
 
-use dense::DenseView;
+use command::Quit;
 use monitor::Monitor;
-use theme::Theme;
+use window::MainWindow;
 
 /// The bundled font: Maple Mono, as in t3code-rust, with the Nerd Font icons
 /// process rows use, so no font has to be installed.
@@ -35,10 +38,13 @@ pub const FONT: &str = "Maple Mono Normal NF";
 const TICK_MS: u64 = 1000;
 const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(940.));
 const WINDOW_MIN_SIZE: Size<Pixels> = size(px(640.), px(400.));
-/// No smaller than any desktop title bar.
-const TITLE_BAR: Pixels = px(40.);
-
-actions!(syswatch, [Quit]);
+/// Room for the title bar a Linux window manager may add. On macOS the toolbar is
+/// the title bar.
+const TITLE_BAR: Pixels = if cfg!(target_os = "macos") {
+    px(0.)
+} else {
+    px(40.)
+};
 
 /// Make fonts and the theme available to views.
 pub fn init(cx: &mut App) -> anyhow::Result<()> {
@@ -52,10 +58,8 @@ pub fn init(cx: &mut App) -> anyhow::Result<()> {
             )),
         ])
         .context("load the bundled font")?;
-    let theme = Theme::dark();
     init_ely(cx)?;
-    theme.apply_to_ely(cx);
-    cx.set_global(theme);
+    theme::init(cx);
     Ok(())
 }
 
@@ -81,13 +85,20 @@ fn opening_bounds(visible: Bounds<Pixels>) -> Bounds<Pixels> {
     bounds
 }
 
+/// Where macOS draws the window's buttons: Ely centers them in its own title bar,
+/// which is shorter than the toolbar.
+fn traffic_lights(cx: &App) -> Point<Pixels> {
+    let theme = cx.theme();
+    let taller = layout::TOOLBAR - theme.titlebar_height().to_pixels(theme.base_rem());
+    theme.traffic_light_origin() + point(px(0.), taller / 2.)
+}
+
 /// Open the app's window over live samples.
 pub fn launch(cx: &mut App) -> anyhow::Result<()> {
     init(cx)?;
     cx.on_action(|_: &Quit, cx| cx.quit());
-    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-    // macOS names the first menu after the application.
-    cx.set_menus([Menu::new("SysWatch").items([MenuItem::action("Quit SysWatch", Quit)])]);
+    command::bind(cx);
+    cx.set_menus(command::menus());
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
@@ -95,8 +106,6 @@ pub fn launch(cx: &mut App) -> anyhow::Result<()> {
     })
     .detach();
     let monitor = cx.new(|cx| Monitor::live(TICK_MS, cx));
-    // The title bar and borders match the window, whatever the system theme.
-    cx.set_window_appearance(Some(WindowAppearance::Dark));
     let bounds = match cx.primary_display() {
         Some(display) => opening_bounds(display.visible_bounds()),
         None => Bounds::centered(None, WINDOW_SIZE, cx),
@@ -106,13 +115,24 @@ pub fn launch(cx: &mut App) -> anyhow::Result<()> {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(WINDOW_MIN_SIZE),
             titlebar: Some(TitlebarOptions {
-                title: Some(SharedString::from("syswatch")),
-                ..Default::default()
+                title: Some(SharedString::from("SysWatch")),
+                appears_transparent: true,
+                // AppKit answers on the main thread; tests run off it.
+                traffic_light_position: (!cx.is_test()).then(|| traffic_lights(cx)),
             }),
+            app_owns_titlebar_drag: true,
+            window_decorations: Some(WindowDecorations::Client),
+            // Where the app draws the frame, its corners and shadow show the
+            // desktop. Elsewhere the window's own fill covers everything.
+            window_background: if cfg!(target_os = "linux") {
+                WindowBackgroundAppearance::Transparent
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
             app_id: Some("syswatch".into()),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| DenseView::new(monitor, window, cx)),
+        |window, cx| cx.new(|cx| MainWindow::new(monitor, window, cx)),
     )
     .context("open the window")?;
     cx.activate(true);

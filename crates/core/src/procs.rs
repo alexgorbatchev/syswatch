@@ -1,4 +1,4 @@
-//! The process table every frontend draws: Dense's tree as display-ready rows.
+//! The process table every frontend draws, as display-ready rows.
 
 use std::collections::BTreeSet;
 
@@ -185,9 +185,14 @@ fn details(row: &TreeRow<'_>) -> Details {
             .collect();
         return Details {
             summary: format!(
-                "{} · {} processes · owners {}",
+                "{} · {} {} · owners {}",
                 row.label,
                 row.count,
+                if row.count == 1 {
+                    "process"
+                } else {
+                    "processes"
+                },
                 join(owners)
             ),
             context: format!("{container}executables {}", join(paths)),

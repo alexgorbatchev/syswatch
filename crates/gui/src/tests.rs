@@ -7,7 +7,7 @@ fn launching_opens_one_window_and_samples_this_machine(cx: &mut TestAppContext) 
     cx.executor().allow_parking();
     cx.update(|cx| launch(cx).unwrap());
     assert_eq!(cx.windows().len(), 1);
-    let window = cx.windows()[0].downcast::<DenseView>().unwrap();
+    let window = cx.windows()[0].downcast::<MainWindow>().unwrap();
     let started = Instant::now();
     loop {
         cx.run_until_parked();
@@ -23,13 +23,13 @@ fn launching_opens_one_window_and_samples_this_machine(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn the_application_menu_quits(cx: &mut TestAppContext) {
+fn the_menu_bar_quits_and_shows_views(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| launch(cx).unwrap());
     cx.update(|cx| {
         let menus = cx.get_menus().unwrap();
-        assert_eq!(menus.len(), 1);
-        assert_eq!(menus[0].name, "SysWatch");
+        let names: Vec<_> = menus.iter().map(|menu| menu.name.as_ref()).collect();
+        assert_eq!(names, ["SysWatch", "View", "Window", "Help"]);
         assert!(matches!(
             &menus[0].items[..],
             [gpui::OwnedMenuItem::Action { name, action, .. }]
@@ -49,18 +49,20 @@ fn a_live_monitor_pauses_its_collector(cx: &mut TestAppContext) {
 
 #[test]
 fn the_window_opens_within_the_display() {
-    for (display, expected) in [
-        ((2560., 1440.), (580., 230., 1400., 940.)),
-        ((1400., 980.), (0., 0., 1400., 940.)),
-        ((1024., 668.), (0., 0., 1024., 628.)),
-    ] {
-        let menu_bar = point(px(0.), px(30.));
-        let visible = Bounds::new(menu_bar, size(px(display.0), px(display.1)));
-        let (x, y, width, height) = expected;
-        assert_eq!(
-            opening_bounds(visible),
-            Bounds::new(menu_bar + point(px(x), px(y)), size(px(width), px(height))),
-            "{display:?}"
+    let menu_bar = point(px(0.), px(30.));
+    for (width, height) in [(2560., 1440.), (1400., 980.), (1024., 668.)] {
+        let visible = Bounds::new(menu_bar, size(px(width), px(height)));
+        let bounds = opening_bounds(visible);
+        assert_eq!(bounds.size.width, px(width).min(WINDOW_SIZE.width));
+        let tall = (px(height) - TITLE_BAR).min(WINDOW_SIZE.height);
+        assert_eq!(bounds.size.height, tall);
+        assert!(bounds.top() >= visible.top() && bounds.left() >= visible.left());
+        assert!(bounds.bottom() + TITLE_BAR <= visible.bottom());
+        let above = bounds.top() - visible.top();
+        let below = visible.bottom() - bounds.bottom() - TITLE_BAR;
+        assert!(
+            (above - below).abs() < px(1.),
+            "centered: {above:?} {below:?}"
         );
     }
     let tiny = Bounds::new(Default::default(), size(px(320.), px(240.)));

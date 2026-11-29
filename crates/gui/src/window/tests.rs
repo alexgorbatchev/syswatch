@@ -1,4 +1,4 @@
-use gpui::{point, px, size, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{point, px, size, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use syswatch_core::collect::{
     DiskUsageTick, FanTick, InterfaceTick, MemPressureLevel, PressureTick, ProcTick,
     ProjectIdentity, Snapshot, ThermalZone,
@@ -6,6 +6,7 @@ use syswatch_core::collect::{
 use syswatch_core::process_tree::Step;
 
 use super::*;
+use crate::layout::ROW;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -84,32 +85,39 @@ fn machine(repos: u32) -> Snapshot {
 fn open(
     cx: &mut TestAppContext,
     snapshot: Option<Snapshot>,
-) -> (Entity<DenseView>, Entity<Monitor>, &mut VisualTestContext) {
+) -> (Entity<MainWindow>, Entity<Monitor>, &mut VisualTestContext) {
     cx.update(|cx| crate::init(cx).unwrap());
     let monitor = cx.new(|_| Monitor::default());
     if let Some(snapshot) = snapshot {
         monitor.update(cx, |monitor, cx| monitor.push(snapshot, cx));
     }
     let root = monitor.clone();
-    let (view, cx) = cx.add_window_view(|window, cx| DenseView::new(root, window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| MainWindow::new(root, window, cx));
     cx.simulate_resize(size(px(1400.), px(940.)));
     cx.run_until_parked();
     (view, monitor, cx)
 }
 
-fn selected(view: &Entity<DenseView>, cx: &mut VisualTestContext) -> String {
+fn selected(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |view, cx| {
         let table = view.processes().read(cx).table();
         table.rows[table.selected.expect("a selection")].text()
     })
 }
 
-fn row_count(view: &Entity<DenseView>, cx: &mut VisualTestContext) -> usize {
+fn row_count(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> usize {
     view.read_with(cx, |view, cx| view.processes().read(cx).table().rows.len())
 }
 
-fn zoom(view: &Entity<DenseView>, cx: &mut VisualTestContext) -> Option<PanelId> {
-    view.read_with(cx, |view, _| view.zoom())
+fn shown(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> View {
+    view.read_with(cx, |view, _| view.view())
+}
+
+fn click_on(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx.debug_bounds(selector).expect(selector);
+    // A card's header, clear of anything inside it.
+    let at = bounds.origin + point(bounds.size.width / 2., px(6.));
+    cx.simulate_click(at, Modifiers::none());
 }
 
 #[gpui::test]
@@ -168,34 +176,82 @@ fn selection_follows_its_row_between_samples(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn every_panel_zooms_and_comes_back(cx: &mut TestAppContext) {
+fn every_view_shows_by_key_and_by_toolbar(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(3)));
-    for panel in PanelId::ALL {
-        let key = panel.digit().to_string();
-        cx.simulate_keystrokes(&key);
-        assert_eq!(zoom(&view, cx), Some(panel));
-        cx.simulate_keystrokes(&key);
-        assert_eq!(zoom(&view, cx), None);
+    assert_eq!(shown(&view, cx), View::Overview);
+    for expected in View::ALL {
+        cx.simulate_keystrokes(&expected.digit().to_string());
+        assert_eq!(shown(&view, cx), expected);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(&view, cx), View::Overview);
     }
-    cx.simulate_keystrokes("2 escape");
-    assert_eq!(zoom(&view, cx), None);
+    for (expected, segment) in [
+        (View::Disk, "segment Disk"),
+        (View::Processes, "segment Processes"),
+        (View::Overview, "segment Overview"),
+    ] {
+        let segment = cx.debug_bounds(segment).expect(segment);
+        cx.simulate_click(segment.center(), Modifiers::none());
+        assert_eq!(shown(&view, cx), expected);
+    }
 }
 
 #[gpui::test]
-fn clicking_a_panel_number_zooms_it(cx: &mut TestAppContext) {
+fn menu_shortcuts_show_views(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(3)));
-    let metrics = cx.update(|window, _| Metrics::measure(window));
-    // The number sits at the top left of each panel's border.
-    let x = metrics.cells(4);
-    cx.simulate_click(
-        point(x, metrics.cell + metrics.line / 2.),
-        Modifiers::none(),
-    );
-    assert_eq!(zoom(&view, cx), Some(PanelId::Cpu));
-    cx.simulate_keystrokes("escape");
-    let procs = metrics.cell + metrics.lines(32) + metrics.line / 2.;
-    cx.simulate_click(point(x, procs), Modifiers::none());
-    assert_eq!(zoom(&view, cx), Some(PanelId::Procs));
+    cx.update(|_, cx| crate::command::bind(cx));
+    let keys = if cfg!(target_os = "macos") {
+        "cmd-4"
+    } else {
+        "ctrl-4"
+    };
+    cx.simulate_keystrokes(keys);
+    assert_eq!(shown(&view, cx), View::Network);
+    cx.dispatch_action(Show(View::Memory));
+    assert_eq!(shown(&view, cx), View::Memory);
+}
+
+#[gpui::test]
+fn pressing_a_card_shows_its_view(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(3)));
+    for (expected, card) in [
+        (View::Cpu, "panel-CPU"),
+        (View::Memory, "panel-Memory"),
+        (View::Network, "panel-Network"),
+        (View::Disk, "panel-Disk"),
+    ] {
+        click_on(card, cx);
+        assert_eq!(shown(&view, cx), expected);
+        cx.simulate_keystrokes("escape");
+    }
+}
+
+#[gpui::test]
+fn cards_and_processes_fill_the_window(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx, Some(machine(3)));
+    let cards = ["panel-CPU", "panel-Memory", "panel-Network", "panel-Disk"];
+    for (width, across) in [(1400., 4), (900., 2)] {
+        cx.simulate_resize(size(px(width), px(940.)));
+        cx.run_until_parked();
+        let bounds = cards.map(|card| cx.debug_bounds(card).expect(card));
+        let first = bounds[0];
+        for card in bounds {
+            assert_eq!(card.size, first.size, "{width}");
+        }
+        assert!(bounds[..across]
+            .iter()
+            .all(|card| card.top() == first.top()));
+        let right = bounds[across - 1].right();
+        assert!(
+            (right - px(width) + GAP).abs() < px(1.),
+            "{width} {right:?}"
+        );
+    }
+    cx.simulate_resize(size(px(1400.), px(940.)));
+    cx.run_until_parked();
+    let processes = cx.debug_bounds("panel-Processes").expect("processes");
+    assert!((processes.bottom() - px(940.) + GAP).abs() < px(1.));
+    assert!(processes.size.height > px(500.), "{processes:?}");
 }
 
 fn double_click(position: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
@@ -218,11 +274,8 @@ fn double_click(position: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn clicking_selects_a_row_and_double_clicking_opens_it(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(4)));
-    let metrics = cx.update(|window, _| Metrics::measure(window));
-    let third = point(
-        metrics.cells(20),
-        metrics.cell + metrics.lines(32 + 1 + 3 + 2) + metrics.line / 2.,
-    );
+    let chevron = drawn("column-tree-chevron-", 2, "", &view, cx).expect("a drawn row");
+    let third = chevron.center() + point(px(200.), px(0.));
     cx.simulate_click(third, Modifiers::none());
     assert_eq!(selected(&view, cx), "owner/repo02");
     assert_eq!(row_count(&view, cx), 4);
@@ -239,7 +292,7 @@ fn drawn(
     prefix: &str,
     row: usize,
     suffix: &str,
-    view: &Entity<DenseView>,
+    view: &Entity<MainWindow>,
     cx: &mut VisualTestContext,
 ) -> Option<gpui::Bounds<Pixels>> {
     let key = view.read_with(cx, |view, cx| {
@@ -248,19 +301,14 @@ fn drawn(
     cx.debug_bounds(format!("{prefix}{key}{suffix}").leak())
 }
 
-/// The top of the first process row.
-fn list_top(metrics: &Metrics) -> Pixels {
-    metrics.cell.round() + metrics.lines(32 + 1 + 3)
-}
-
 #[gpui::test]
 fn the_tree_and_the_columns_share_rows(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(4)));
-    let metrics = cx.update(|window, _| Metrics::measure(window));
     cx.simulate_keystrokes("down enter down enter");
+    let first = drawn("column-tree-chevron-", 0, "", &view, cx).expect("a drawn row");
     for row in 0..6 {
         let chevron = drawn("column-tree-chevron-", row, "", &view, cx).expect("a drawn row");
-        let middle = list_top(&metrics) + metrics.lines(row) + metrics.line / 2.;
+        let middle = first.center().y + ROW * row as f32;
         assert!(
             (chevron.center().y - middle).abs() < px(1.5),
             "row {row}: {chevron:?}, not {middle:?}"
@@ -301,9 +349,8 @@ fn losing_rows_while_scrolled_to_the_end_keeps_the_list_full(cx: &mut TestAppCon
     cx.run_until_parked();
     let after = drawn("column-tree-chevron-", 39, "", &view, cx).expect("a drawn row");
     assert!((before.center().y - after.center().y).abs() < px(0.5));
-    let metrics = cx.update(|window, _| Metrics::measure(window));
-    let above = after.center() - point(px(0.), metrics.line);
-    cx.simulate_click(above + point(metrics.cells(30), px(0.)), Modifiers::none());
+    let above = after.center() + point(px(240.), -ROW);
+    cx.simulate_click(above, Modifiers::none());
     assert_eq!(
         selected(&view, cx),
         "owner/repo38",
@@ -314,7 +361,7 @@ fn losing_rows_while_scrolled_to_the_end_keeps_the_list_full(cx: &mut TestAppCon
 #[gpui::test]
 fn paging_moves_the_view_only_when_the_selection_leaves_it(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(60)));
-    let top = |view: &Entity<DenseView>, cx: &mut VisualTestContext| {
+    let top = |view: &Entity<MainWindow>, cx: &mut VisualTestContext| {
         drawn("column-tree-chevron-", 0, "", view, cx).map(|row| row.top())
     };
     let start = top(&view, cx);
@@ -348,14 +395,11 @@ fn the_tree_never_closes_a_row_by_itself(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_wheel_scrolls_the_tree_and_its_columns_together(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(60)));
-    let metrics = cx.update(|window, _| Metrics::measure(window));
-    let position = point(
-        metrics.cells(30),
-        list_top(&metrics) + metrics.lines(2) + metrics.line / 2.,
-    );
+    let chevron = drawn("column-tree-chevron-", 2, "", &view, cx).expect("a drawn row");
+    let position = chevron.center() + point(px(240.), px(0.));
     cx.simulate_event(gpui::ScrollEvent {
         position,
-        delta: gpui::ScrollDelta::Pixels(point(px(0.), -metrics.lines(10))),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), -ROW * 10.)),
         ..Default::default()
     });
     cx.run_until_parked();
@@ -366,15 +410,25 @@ fn the_wheel_scrolls_the_tree_and_its_columns_together(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn escape_closes_the_key_list_before_the_zoom(cx: &mut TestAppContext) {
+fn escape_closes_the_shortcuts_before_the_view(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(3)));
     cx.simulate_keystrokes("4 shift-/");
-    assert!(view.read_with(cx, |view, _| view.keys_shown()));
+    assert!(view.read_with(cx, |view, _| view.shortcuts_shown()));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("1 down p");
+    assert_eq!(shown(&view, cx), View::Network, "the list takes the keys");
     cx.simulate_keystrokes("escape");
-    assert!(!view.read_with(cx, |view, _| view.keys_shown()));
-    assert_eq!(zoom(&view, cx), Some(PanelId::Cores));
+    assert!(!view.read_with(cx, |view, _| view.shortcuts_shown()));
+    assert_eq!(shown(&view, cx), View::Network);
+    cx.run_until_parked();
     cx.simulate_keystrokes("x");
-    assert_eq!(zoom(&view, cx), Some(PanelId::Cores));
+    assert_eq!(shown(&view, cx), View::Network);
+    cx.simulate_keystrokes("1");
+    assert_eq!(shown(&view, cx), View::Overview, "keys come back");
+    cx.dispatch_action(ShowShortcuts);
+    assert!(view.read_with(cx, |view, _| view.shortcuts_shown()));
+    cx.simulate_keystrokes("?");
+    assert!(!view.read_with(cx, |view, _| view.shortcuts_shown()));
 }
 
 #[gpui::test]
@@ -382,7 +436,7 @@ fn pausing_is_shared_through_the_monitor(cx: &mut TestAppContext) {
     let (_, monitor, cx) = open(cx, Some(machine(3)));
     cx.simulate_keystrokes("p");
     assert!(monitor.read_with(cx, |monitor, _| monitor.paused()));
-    cx.simulate_keystrokes("p");
+    cx.dispatch_action(TogglePause);
     assert!(!monitor.read_with(cx, |monitor, _| monitor.paused()));
 }
 
@@ -392,8 +446,8 @@ fn sparse_machines_and_small_windows_still_draw(cx: &mut TestAppContext) {
     for (width, height) in [(200., 150.), (640., 400.), (3000., 2000.)] {
         cx.simulate_resize(size(px(width), px(height)));
         cx.run_until_parked();
-        for panel in PanelId::ALL {
-            cx.simulate_keystrokes(&format!("{0} {0}", panel.digit()));
+        for view in View::ALL {
+            cx.simulate_keystrokes(&format!("{} escape", view.digit()));
         }
     }
     let mut calm = machine(1);
@@ -406,23 +460,50 @@ fn sparse_machines_and_small_windows_still_draw(cx: &mut TestAppContext) {
     critical.mem.pressure_level = Some(MemPressureLevel::Critical);
     monitor.update(cx, |monitor, cx| monitor.push(critical, cx));
     cx.run_until_parked();
+    for view in View::ALL {
+        cx.simulate_keystrokes(&view.digit().to_string());
+    }
     assert_eq!(row_count(&view, cx), 1);
 }
 
 #[gpui::test]
-fn the_process_list_shows_only_whole_rows(cx: &mut TestAppContext) {
-    let (view, _, cx) = open(cx, Some(machine(40)));
-    let metrics = cx.update(|window, _| Metrics::measure(window));
-    let height = view.read_with(cx, |view, cx| view.processes().read(cx).list_height());
-    let lines = height / metrics.line;
+fn a_page_taller_than_the_window_scrolls(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx, Some(machine(1)));
+    cx.simulate_resize(size(px(700.), px(400.)));
+    cx.simulate_keystrokes("2");
+    cx.run_until_parked();
+    let before = cx.debug_bounds("panel-Cores").expect("cores");
+    assert!(before.bottom() > px(400.));
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(350.), px(200.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let after = cx.debug_bounds("panel-Cores").expect("cores");
     assert!(
-        lines >= 5.0 && (lines - lines.round()).abs() < 0.01,
-        "{lines}"
+        (after.bottom() - px(400.) + GAP).abs() < px(1.),
+        "{after:?}"
     );
 }
 
 #[gpui::test]
-fn quitting_and_unrelated_commands_leave_the_tree_alone(cx: &mut TestAppContext) {
+fn colours_follow_the_system(cx: &mut TestAppContext) {
+    use ely_core::theme::Mode;
+    use gpui::WindowAppearance;
+    let (_, _, cx) = open(cx, Some(machine(1)));
+    for (appearance, mode) in [
+        (WindowAppearance::Dark, Mode::Dark),
+        (WindowAppearance::Light, Mode::Light),
+    ] {
+        cx.update(|_, cx| theme::follow(appearance, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| cx.theme().mode()), mode);
+    }
+}
+
+#[gpui::test]
+fn closing_takes_the_shortcut_and_leaves_the_tree_alone(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(3)));
     view.update(cx, |view, cx| {
         let processes = view.processes().clone();
@@ -431,4 +512,9 @@ fn quitting_and_unrelated_commands_leave_the_tree_alone(cx: &mut TestAppContext)
     });
     assert_eq!(selected(&view, cx), "owner/repo02");
     cx.simulate_keystrokes("q");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "a stray key must not close the app");
+    cx.dispatch_action(CloseWindow);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 0);
 }

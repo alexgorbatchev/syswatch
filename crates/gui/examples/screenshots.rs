@@ -1,4 +1,4 @@
-//! Render the Dense view's states to PNG files without a display.
+//! Render the app's states to PNG files without a display.
 //!
 //! `cargo run -p syswatch-gui --example screenshots -- <directory> [samples]`
 
@@ -7,13 +7,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use gpui::{px, size, AppContext as _, HeadlessAppContext};
+use gpui::{px, size, AppContext as _, HeadlessAppContext, WindowAppearance};
 use syswatch_core::collect::{Collector, Probes};
 use syswatch_core::process_tree::Step;
-use syswatch_gui::command::Command;
-use syswatch_gui::dense::DenseView;
-use syswatch_gui::metrics::PanelId;
+use syswatch_gui::command::{Command, View};
 use syswatch_gui::monitor::Monitor;
+use syswatch_gui::theme;
+use syswatch_gui::window::MainWindow;
+
+/// A name, an appearance, a window size and what to do first.
+type State<'a> = (&'static str, WindowAppearance, (f32, f32), &'a [Command]);
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);
@@ -32,7 +35,7 @@ fn main() -> anyhow::Result<()> {
     );
     cx.update(syswatch_gui::init)?;
     let monitor = cx.update(|cx| cx.new(|_| Monitor::default()));
-    let mut collector = Collector::new(500, Probes::DENSE);
+    let mut collector = Collector::new(500, Probes::APP);
     for _ in 0..samples {
         std::thread::sleep(Duration::from_millis(500));
         let snapshot = collector.sample();
@@ -41,40 +44,52 @@ fn main() -> anyhow::Result<()> {
 
     let toggle = Command::Move(Step::Toggle);
     let next = Command::Move(Step::Next(1));
-    let states: [(&str, (f32, f32), &[Command]); 7] = [
-        ("dense", (1400., 940.), &[]),
-        (
-            "expanded",
-            (1400., 940.),
-            &[
-                Command::Move(Step::First),
-                toggle,
-                next,
-                toggle,
-                next,
-                toggle,
-            ],
-        ),
-        (
-            "zoom-procs",
-            (1400., 940.),
-            &[Command::Zoom(PanelId::Procs)],
-        ),
-        (
-            "zoom-cores",
-            (1400., 940.),
-            &[Command::Zoom(PanelId::Cores)],
-        ),
-        ("keys", (1400., 940.), &[Command::Keys]),
-        ("wide", (2400., 1400.), &[Command::Pause]),
-        ("narrow", (820., 820.), &[Command::Pause]),
+    let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
+    let expand: &[Command] = &[
+        Command::Move(Step::First),
+        toggle,
+        next,
+        toggle,
+        next,
+        toggle,
     ];
-    for (name, (width, height), commands) in states {
+    let states: [State; 12] = [
+        ("overview", dark, (1400., 940.), &[]),
+        ("expanded", dark, (1400., 940.), expand),
+        ("expanded-light", light, (1400., 940.), expand),
+        ("cpu", dark, (1400., 940.), &[Command::Show(View::Cpu)]),
+        (
+            "memory",
+            dark,
+            (1400., 940.),
+            &[Command::Show(View::Memory)],
+        ),
+        (
+            "network",
+            light,
+            (1400., 940.),
+            &[Command::Show(View::Network)],
+        ),
+        ("disk", dark, (1400., 940.), &[Command::Show(View::Disk)]),
+        (
+            "processes",
+            dark,
+            (1400., 940.),
+            &[Command::Show(View::Processes)],
+        ),
+        ("shortcuts", dark, (1400., 940.), &[Command::Shortcuts]),
+        ("wide", dark, (2400., 1400.), &[]),
+        ("narrow", light, (820., 820.), &[]),
+        ("smallest", dark, (640., 400.), &[Command::Pause]),
+    ];
+    for (name, appearance, (width, height), commands) in states {
         let root = monitor.clone();
         let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-            cx.new(|cx| DenseView::new(root, window, cx))
+            cx.new(|cx| MainWindow::new(root, window, cx))
         })?;
         cx.run_until_parked();
+        // Opening a window takes the test platform's appearance.
+        cx.update(|cx| theme::follow(appearance, cx));
         for &command in commands {
             cx.update(|cx| window.update(cx, |view, _, cx| view.run(command, cx)))?;
             cx.run_until_parked();

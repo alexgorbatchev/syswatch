@@ -37,8 +37,8 @@ impl Probes {
         power: false,
         services: false,
     };
-    /// Everything the Dense view shows.
-    pub const DENSE: Self = Self {
+    /// Everything the app shows.
+    pub const APP: Self = Self {
         power: true,
         ..Self::PROCESSES
     };
