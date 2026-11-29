@@ -6,7 +6,7 @@ use std::io::{BufRead, Write};
 use std::time::Duration;
 
 use cli_command_kit::clap::{self, ArgMatches};
-use cli_command_kit::{write_skill, Mode};
+use cli_command_kit::{write_completion, write_skill, Mode};
 use syswatch_core::collect::{Collector, Probes, Snapshot};
 use syswatch_core::remote;
 
@@ -60,8 +60,9 @@ where
         }
         Err(error) => return Err(error.into()),
     };
-    if write_skill(&root, &matches, &help_options(), out)
-        .map_err(|error| Failure::Other(error.into()))?
+    if write_completion(&root, &matches, out)?
+        || write_skill(&root, &matches, &help_options(), out)
+            .map_err(|error| Failure::Other(error.into()))?
     {
         return Ok(());
     }

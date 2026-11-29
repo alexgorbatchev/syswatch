@@ -65,6 +65,10 @@ Requests are `{"pause":true}`, `{"pause":false}` and `{"signal":{"signal":"termi
 - `--check` (bool, default: false): start nothing; exit `0` when the protocol is spoken.
 - `--help`, `-h` (bool, default: false): print help.
 
+## syswatch completion
+
+`syswatch completion <shell>` writes a completion script to stdout in either mode. The shell is `bash`, `elvish`, `fish`, `powershell`, or `zsh`. Run `syswatch help completion` for argument help.
+
 ## syswatch skill
 
 Prints how to install this skill, in the same bytes in both modes, without network access.

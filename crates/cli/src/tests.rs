@@ -48,6 +48,15 @@ fn output(args: &[&str], environment: Environment) -> Result<String, Failure> {
 }
 
 #[test]
+fn bash_completion_includes_skill_install_in_both_modes() {
+    let human = output(&["completion", "bash"], environment(Mode::Human, false)).unwrap();
+    assert!(human.contains("complete "));
+    assert!(human.contains("install"));
+    let agent = output(&["completion", "bash"], environment(Mode::Agent, false)).unwrap();
+    assert_eq!(human, agent);
+}
+
+#[test]
 fn agents_get_one_bullet_per_row_of_the_expanded_tree() {
     let text = output(&["procs", "tree"], environment(Mode::Agent, true)).unwrap();
     assert_eq!(
