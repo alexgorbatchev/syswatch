@@ -367,6 +367,24 @@ fn failures_are_shown_and_tried_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn quitting_ends_the_connections(cx: &mut TestAppContext) {
+    let lab = Lab::new(CONFIG);
+    lab.write("bin/syswatch", &helper());
+    let (view, hosts, cx) = lab.open(cx);
+    hosts.update(cx, |hosts, cx| {
+        hosts.add(vec![Host::alias("web")], cx).unwrap()
+    });
+    view.update(cx, |view, cx| view.show_host("web", cx));
+    wait("sample", cx, |cx| row_count(&view, cx) == 2);
+    // The system may end the process without dropping anything.
+    let monitor = view.read_with(cx, |view, _| view.monitor().clone());
+    let cx: &mut TestAppContext = cx;
+    cx.update(|cx| cx.shutdown());
+    let status = monitor.read_with(cx, |monitor, _| monitor.status().cloned());
+    assert!(matches!(status, Some(Status::Ended(_))), "{status:?}");
+}
+
+#[gpui::test]
 fn a_typed_host_that_fails_can_be_changed(cx: &mut TestAppContext) {
     let lab = Lab::new(CONFIG);
     lab.write("login", "#!/bin/sh\nexit 1\n");

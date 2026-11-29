@@ -123,6 +123,20 @@ impl MainWindow {
         .detach();
         cx.observe(&hosts, |this, _, cx| this.forget_removed(cx))
             .detach();
+        // A process that ends without dropping this would leave sockets behind.
+        cx.on_app_quit(|this, cx| {
+            for machine in this
+                .machines
+                .iter()
+                .filter(|machine| machine.host.is_some())
+            {
+                machine
+                    .monitor
+                    .update(cx, |monitor, cx| monitor.disconnect(cx));
+            }
+            std::future::ready(())
+        })
+        .detach();
         let toaster = cx.new(|_| Toaster::default());
         cx.observe(&toaster, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();

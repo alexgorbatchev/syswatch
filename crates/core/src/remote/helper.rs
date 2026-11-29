@@ -146,16 +146,15 @@ mod tests {
             assert!(found.ends_with(format!("syswatch-{name}")), "{found:?}");
         }
         assert_eq!(Helpers::default().find(Platform::LOCAL), None);
-        place("bin/syswatch");
-        assert!(helpers
-            .find(Platform::LOCAL)
-            .unwrap()
-            .ends_with("bin/syswatch"));
         let other = if Platform::LOCAL.os == "linux" {
             Platform::from_uname("Darwin x86_64")
         } else {
             Platform::from_uname("Linux x86_64")
         };
+        std::fs::remove_dir_all(package.path()).unwrap();
+        place("bin/syswatch");
+        let own = helpers.find(Platform::LOCAL).unwrap();
+        assert!(own.ends_with("bin/syswatch"), "{own:?}");
         assert_eq!(helpers.find(other.unwrap()), None);
     }
 
