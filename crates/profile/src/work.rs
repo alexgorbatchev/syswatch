@@ -4,7 +4,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use gpui::{px, size, AppContext as _, Entity, HeadlessAppContext, WindowHandle};
+use gpui::{
+    px, size, AppContext as _, Entity, HeadlessAppContext, PlatformTextSystem, WindowHandle,
+};
 use syswatch_core::collect::{Collector, Probes};
 use syswatch_core::remote::{Event, Host, Measure, Ssh, Status};
 use syswatch_gui::command::{Command, View};
@@ -49,10 +51,13 @@ const SECONDS: u64 = 5;
 /// Samples from one look at the processes to the next.
 const CYCLE: u32 = 3;
 
+/// What lays text out. macOS gives its own to the main thread only.
+pub type Text = Arc<dyn PlatformTextSystem>;
+
 /// All of it.
-pub fn all(size: Size) -> anyhow::Result<Vec<Row>> {
+pub fn all(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
     let mut rows = vec![sampling(size)?];
-    rows.extend(drawing(size)?);
+    rows.extend(drawing(size, text)?);
     Ok(rows)
 }
 
@@ -99,7 +104,7 @@ fn sampling(size: Size) -> anyhow::Result<Row> {
 }
 
 /// What sampling may take, and for each process.
-const SAMPLING: Duration = Duration::from_millis(20);
+const SAMPLING: Duration = Duration::from_millis(10);
 const SAMPLING_PROCESS: Duration = Duration::from_micros(75);
 
 /// Processes there are to look at, the kernel's own among them.
@@ -128,8 +133,8 @@ fn least(runs: usize, mut run: impl FnMut() -> Cost) -> Cost {
 }
 
 /// Taking samples in and drawing them.
-fn drawing(size: Size) -> anyhow::Result<Vec<Row>> {
-    let mut app = App::open(size)?;
+fn drawing(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
+    let mut app = App::open(size, text)?;
     let mut rows = Vec::new();
     for (name, view, budget) in [
         (
@@ -178,12 +183,8 @@ struct App {
 }
 
 impl App {
-    fn open(size_: Size) -> anyhow::Result<Self> {
-        let platform = gpui_platform::current_platform(true);
-        let mut cx = HeadlessAppContext::with_asset_source(
-            platform.text_system(),
-            Arc::new(ely_core::Assets),
-        );
+    fn open(size_: Size, text: Text) -> anyhow::Result<Self> {
+        let mut cx = HeadlessAppContext::with_asset_source(text, Arc::new(ely_core::Assets));
         cx.update(syswatch_gui::init)?;
         let own = cx.update(|cx| cx.new(|_| Monitor::default()));
         // Reaches nothing and saves nowhere.
@@ -287,6 +288,10 @@ impl App {
 mod tests {
     use super::*;
 
+    fn text() -> Text {
+        gpui_platform::current_platform(true).text_system()
+    }
+
     const SMALL: Size = Size {
         processes: 60,
         past: 3,
@@ -296,8 +301,9 @@ mod tests {
     };
 
     #[test]
+    #[cfg_attr(target_os = "macos", ignore = "tests run off the main thread")]
     fn all_of_it_is_measured() {
-        let rows = all(SMALL).unwrap();
+        let rows = all(SMALL, text()).unwrap();
         let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
         assert!(
             names[0].starts_with("Sampling this computer ("),
@@ -316,8 +322,9 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "macos", ignore = "tests run off the main thread")]
     fn each_second_is_drawn() {
-        let mut app = App::open(SMALL).unwrap();
+        let mut app = App::open(SMALL, text()).unwrap();
         for view in [View::Overview, View::AllHosts] {
             app.show(view).unwrap();
             app.seconds(2);

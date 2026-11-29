@@ -5,7 +5,8 @@ use syswatch_profile::work::{all, Size};
 
 fn main() -> anyhow::Result<ExitCode> {
     let before = Slowness::measure();
-    let rows = all(Size::FULL)?;
+    let platform = gpui_platform::current_platform(true);
+    let rows = all(Size::FULL, platform.text_system())?;
     let slowness = before.least(Slowness::measure());
     println!("{}", table(&rows, slowness));
     let over = over(&rows, slowness);
