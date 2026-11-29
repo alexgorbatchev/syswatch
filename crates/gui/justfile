@@ -41,3 +41,8 @@ build: setup
     cargo build --release --locked -p syswatch-gui
     mkdir -p ../../bin
     cp ../../target/release/syswatch-gui ../../bin/
+
+# Build and package the app for a target into dist/
+package target=`rustc -vV | sed -n "s/^host: //p"`: setup
+    cargo build --release --locked -p syswatch-gui --target {{ target }}
+    bash ../../scripts/package-app.sh {{ target }}

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Package a built desktop app: an application bundle on macOS, an archive that
+# unpacks into a prefix such as ~/.local on Linux. Writes dist/syswatch-app-*.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+target=${1:-$(rustc -vV | sed -n "s/^host: //p")}
+version=$(cargo metadata --locked --no-deps --format-version 1 |
+  jq -r ".packages[] | select(.name == \"syswatch-gui\") | .version")
+arch=${target%%-*}
+binary="target/$target/release/syswatch-gui"
+packaging=crates/gui/packaging
+font_license=crates/gui/assets/fonts/OFL.txt
+
+mkdir -p dist .tmp
+stage=$(mktemp -d .tmp/package-XXXXXX)
+trap 'rm -rf "$stage"' EXIT
+
+case "$target" in
+  *-apple-darwin)
+    archive="syswatch-app-macos-$arch-$version.tar.gz"
+    contents="$stage/SysWatch.app/Contents"
+    mkdir -p "$contents/MacOS" "$contents/Resources" "$stage/syswatch.iconset"
+    cp "$binary" "$contents/MacOS/"
+    sed "s/@VERSION@/$version/" "$packaging/Info.plist" >"$contents/Info.plist"
+    cp LICENSE "$contents/Resources/LICENSE"
+    cp "$font_license" "$contents/Resources/MapleMono-OFL.txt"
+    for size in 16 32 128 256 512; do
+      for scale in 1 2; do
+        suffix=$([ "$scale" = 2 ] && echo @2x || true)
+        sips -z $((size * scale)) $((size * scale)) "$packaging/icon.png" \
+          --out "$stage/syswatch.iconset/icon_${size}x$size$suffix.png" >/dev/null
+      done
+    done
+    iconutil -c icns "$stage/syswatch.iconset" -o "$contents/Resources/syswatch.icns"
+    # Ad hoc: there is no Apple developer identity to sign with.
+    codesign --force --sign - "$stage/SysWatch.app"
+    codesign --verify --strict "$stage/SysWatch.app"
+    tar czf "dist/$archive" -C "$stage" SysWatch.app
+    ;;
+  *-linux-gnu)
+    name="syswatch-app-linux-$arch-$version"
+    archive="$name.tar.gz"
+    root="$stage/$name"
+    install -Dm755 "$binary" "$root/bin/syswatch-gui"
+    install -Dm644 "$packaging/syswatch.desktop" "$root/share/applications/syswatch.desktop"
+    install -Dm644 "$packaging/icon.svg" "$root/share/icons/hicolor/scalable/apps/syswatch.svg"
+    install -Dm644 LICENSE "$root/share/doc/syswatch/LICENSE"
+    install -Dm644 "$font_license" "$root/share/doc/syswatch/MapleMono-OFL.txt"
+    tar czf "dist/$archive" -C "$stage" "$name"
+    ;;
+  *)
+    echo "package-app: no desktop package for $target" >&2
+    exit 1
+    ;;
+esac
+echo "dist/$archive"

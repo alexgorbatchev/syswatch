@@ -563,7 +563,8 @@ fn full_expansion_matches_expanding_every_row_by_hand() {
 #[test]
 fn app_icons_follow_executable_or_outer_bundle_identity() {
     for (exe, icon) in [
-        ("/usr/bin/node", '\u{e719}'),
+        ("/usr/bin/node", '\u{f0399}'),
+        ("/usr/bin/go", '\u{e627}'),
         ("/usr/bin/docker", '\u{e7b0}'),
         ("C:\\Program Files\\Microsoft\\Edge\\msedge.exe", '\u{f282}'),
         ("/Applications/Safari.app/Contents/MacOS/Safari", '\u{f267}'),

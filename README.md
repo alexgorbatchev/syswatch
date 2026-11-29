@@ -29,7 +29,22 @@
 
 # Installation
 
-Download the `syswatch` command for your platform from the [latest release](https://github.com/alexgorbatchev/syswatch/releases/latest). `SHA256SUMS` covers every archive. The desktop app has no packaged release.
+Download the desktop app (`syswatch-app-*`) or the `syswatch` command for your platform from the [latest release](https://github.com/alexgorbatchev/syswatch/releases/latest). `SHA256SUMS` covers every archive.
+
+Install the app on macOS. The bundle is not notarized, so the last line lets macOS open it:
+
+```sh
+tar xzf syswatch-app-macos-aarch64-X.X.X.tar.gz -C /Applications
+xattr -dr com.apple.quarantine /Applications/SysWatch.app
+```
+
+Install the app on Linux, with its launcher entry. It needs a Vulkan driver, `libxkbcommon` and `libxkbcommon-x11`:
+
+```sh
+tar xzf syswatch-app-linux-x86_64-X.X.X.tar.gz -C ~/.local --strip-components=1
+```
+
+Install the command:
 
 ```sh
 curl -LO https://github.com/alexgorbatchev/syswatch/releases/download/vX.X.X/syswatch-macos-aarch64-X.X.X.tar.gz

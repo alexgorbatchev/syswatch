@@ -23,6 +23,23 @@ fn launching_opens_one_window_and_samples_this_machine(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn the_application_menu_quits(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| launch(cx).unwrap());
+    cx.update(|cx| {
+        let menus = cx.get_menus().unwrap();
+        assert_eq!(menus.len(), 1);
+        assert_eq!(menus[0].name, "SysWatch");
+        assert!(matches!(
+            &menus[0].items[..],
+            [gpui::OwnedMenuItem::Action { name, action, .. }]
+                if name == "Quit SysWatch" && action.partial_eq(&Quit)
+        ));
+        assert!(cx.is_action_available(&Quit));
+    });
+}
+
+#[gpui::test]
 fn a_live_monitor_pauses_its_collector(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let monitor = cx.new(|cx| Monitor::live(1000, cx));

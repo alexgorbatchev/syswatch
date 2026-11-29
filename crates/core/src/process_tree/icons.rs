@@ -24,12 +24,12 @@ pub(super) fn for_name(name: &str) -> char {
         "goland" | "goland64" => '\u{e7ef}',
         "phpstorm" | "phpstorm64" => '\u{e862}',
         "android studio" | "studio" | "studio64" => '\u{e71a}',
-        "node" | "nodejs" | "npm" | "npx" => '\u{e719}',
+        "node" | "nodejs" | "npm" | "npx" => '\u{f0399}', // md-nodejs
         "bun" => '\u{e76f}',
         "deno" => '\u{e7c0}',
         "python" | "python2" | "python3" => '\u{e73c}',
         "rustc" | "cargo" | "rust-analyzer" => '\u{e7a8}',
-        "go" | "gopls" => '\u{e724}',
+        "go" | "gopls" => '\u{e627}', // seti-go
         "java" | "javac" => '\u{e738}',
         "ruby" | "irb" => '\u{e739}',
         "php" | "php-fpm" => '\u{e73d}',

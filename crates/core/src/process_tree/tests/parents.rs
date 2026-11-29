@@ -414,7 +414,7 @@ fn a_live_helper_does_not_remove_the_deleted_marker_from_its_owner() {
     let mut titled = child(200, 0, "/bin/node (deleted)", 8.0);
     titled.name = "pi".into();
     assert_eq!(application(&titled).1, "pi (deleted)");
-    assert_eq!(application(&titled).2, '\u{e719}');
+    assert_eq!(application(&titled).2, '\u{f0399}');
 }
 
 #[test]
@@ -422,7 +422,7 @@ fn runtime_process_titles_identify_tools_without_matching_command_substrings() {
     let mut p = child(100, 0, "/bin/node", 0.0);
     p.name = "pi".into();
     assert_eq!(application(&p).1, "pi");
-    assert_eq!(application(&p).2, '\u{e719}');
+    assert_eq!(application(&p).2, '\u{f0399}');
     p.name = "MainThread".into();
     p.cmd = "node --eval 'console.log(\"pi\")'".into();
     assert_eq!(application(&p).1, "node");

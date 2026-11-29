@@ -13,8 +13,8 @@ use std::borrow::Cow;
 
 use anyhow::Context as _;
 use gpui::{
-    px, size, App, AppContext as _, Bounds, SharedString, TitlebarOptions, WindowBounds,
-    WindowOptions,
+    actions, px, size, App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, SharedString,
+    TitlebarOptions, WindowBounds, WindowOptions,
 };
 
 pub mod command;
@@ -33,6 +33,8 @@ use theme::Theme;
 pub const FONT: &str = "Maple Mono Normal NF";
 
 const TICK_MS: u64 = 1000;
+
+actions!(syswatch, [Quit]);
 
 /// Make fonts and the theme available to views.
 pub fn init(cx: &mut App) -> anyhow::Result<()> {
@@ -68,6 +70,10 @@ fn init_ely(cx: &mut App) -> anyhow::Result<()> {
 /// Open the app's window over live samples.
 pub fn launch(cx: &mut App) -> anyhow::Result<()> {
     init(cx)?;
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    // macOS names the first menu after the application.
+    cx.set_menus([Menu::new("SysWatch").items([MenuItem::action("Quit SysWatch", Quit)])]);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();

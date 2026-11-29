@@ -23,7 +23,8 @@ SysWatch is a GPUI desktop app with a companion CLI.
 - Full validation: `just check`. Coverage gate: `just coverage`.
 - Render the app's states to PNG without a display:
   `just gui screenshots [directory] [samples]`.
-- Build into `bin/`: `just build`.
+- Build into `bin/`: `just build`. Package the app into `dist/`:
+  `just gui package [target]`; `scripts/smoke-app.sh` launches a package.
 - On Linux run GUI cargo commands through `just`: its recipes find libraries
   whose `-dev` packages are not installed.
 

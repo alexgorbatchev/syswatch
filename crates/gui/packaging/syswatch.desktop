@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SysWatch
+GenericName=System Monitor
+Comment=Show which projects and tools use this computer
+Exec=syswatch-gui
+Icon=syswatch
+StartupWMClass=syswatch
+Terminal=false
+Categories=System;Monitor;
