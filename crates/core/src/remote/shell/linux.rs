@@ -10,6 +10,7 @@ use super::{df_rows, disk, rate, Answer, Processes, Rates};
 use crate::collect::collector::{parse_psi_avg10, zfs};
 use crate::collect::containers::{from_cgroup, from_shim};
 use crate::collect::process_scope::classify_on;
+use crate::collect::procfs::interface;
 use crate::collect::{CpuTick, DiskUsageTick, HostInfo, MemTick, PressureTick, ProcTick, Snapshot};
 
 /// Kernel threads are no one's processes.
@@ -242,15 +243,6 @@ fn memory(meminfo: &str, arc: &str) -> MemTick {
         swap_used_bytes: bytes("SwapTotal").saturating_sub(bytes("SwapFree")),
         pressure_level: None,
     }
-}
-
-/// An interface's name and the bytes it received and sent.
-fn interface(line: &str) -> Option<(&str, (u64, u64))> {
-    let (name, counters) = line.split_once(':')?;
-    let mut counters = counters.split_whitespace();
-    let received = counters.next()?.parse().ok()?;
-    let sent = counters.nth(7)?.parse().ok()?;
-    Some((name.trim(), (received, sent)))
 }
 
 /// Bytes read and written by whole disks; what is built on them would count

@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::time::{Instant, SystemTime};
 
-use sysinfo::{Disks, Networks, Pid, ProcessRefreshKind, System, UpdateKind, Users};
+use sysinfo::{
+    DiskRefreshKind, Disks, Networks, Pid, ProcessRefreshKind, System, UpdateKind, Users,
+};
 
 use super::gpu::GpuDiscovery;
 #[cfg(target_os = "macos")]
@@ -218,7 +220,8 @@ impl Collector {
         // is heavy and refreshes on its own ~3 s budget so the outer
         // loop can run at sub-second tick rates without paying for a
         // full process scan every frame.
-        self.sys.refresh_cpu_all();
+        // Use alone: nothing shows a core's frequency, which is a file a core.
+        self.sys.refresh_cpu_usage();
         self.sys.refresh_memory();
         // 1.5s -> 3s: halves the amortized cost of the heaviest single
         // stage in the collector (a full /proc scan for cpu/mem/disk_usage
@@ -233,7 +236,12 @@ impl Collector {
             refresh_processes(&mut self.procs);
             self.last_procs_refresh = Some(now);
         }
-        self.disks.refresh(true);
+        // Volumes and their space. What disks read and write is counted for the
+        // whole machine below.
+        self.disks
+            .refresh_specifics(true, DiskRefreshKind::nothing().with_storage());
+        // Linux tells every interface in one file, read below.
+        #[cfg(not(target_os = "linux"))]
         self.nets.refresh(true);
 
         let cpu = self.collect_cpu();
@@ -487,11 +495,11 @@ impl Collector {
         )
     }
 
-    /// Net interfaces. On Linux we defer to netwatch-sdk so syswatch and
-    /// netwatch-agent read byte counters through the same sysfs parser —
-    /// there it's a cheap in-process read of `/proc/net/dev`.
+    /// Net interfaces. Linux tells the bytes of all of them in `/proc/net/dev`,
+    /// one read where their files under `/sys` are nine apiece, and whether
+    /// each is up in a file of its own.
     ///
-    /// macOS deliberately does NOT use the SDK here: its
+    /// macOS deliberately does NOT use netwatch-sdk here: its
     /// `collect_interface_stats()` shells out to `netstat -ibn` plus an
     /// `ifconfig <iface>` per interface on every call — a dozen-plus
     /// `posix_spawn`s per tick, which was the single largest contributor to
@@ -500,35 +508,17 @@ impl Collector {
     /// runs every tick), so on macOS we read those instead and pay nothing
     /// extra. Everywhere else also falls through to the sysinfo path.
     fn collect_net(&mut self, dt: f64) -> Vec<InterfaceTick> {
-        let mut out = Vec::new();
-
         #[cfg(target_os = "linux")]
-        if let Ok(stats) = netwatch_sdk::platform::collect_interface_stats() {
-            for (name, s) in stats {
-                let prev = self.last_iface.get(&name).copied().unwrap_or((0, 0));
-                let rx_rate = if prev.0 == 0 {
-                    0.0
-                } else {
-                    s.rx_bytes.saturating_sub(prev.0) as f64 / dt
+        match std::fs::read_to_string("/proc/net/dev") {
+            Ok(text) => {
+                let up = |name: &str| {
+                    let state = std::fs::read_to_string(format!("/sys/class/net/{name}/operstate"));
+                    state.is_ok_and(|state| state.trim() == "up")
                 };
-                let tx_rate = if prev.1 == 0 {
-                    0.0
-                } else {
-                    s.tx_bytes.saturating_sub(prev.1) as f64 / dt
-                };
-                self.last_iface
-                    .insert(name.clone(), (s.rx_bytes, s.tx_bytes));
-                out.push(InterfaceTick {
-                    name,
-                    is_up: s.is_up,
-                    rx_bytes: s.rx_bytes,
-                    tx_bytes: s.tx_bytes,
-                    rx_rate,
-                    tx_rate,
-                });
+                return self.interfaces(listed_interfaces(&text, up), dt);
             }
-            out.sort_by(|a, b| a.name.cmp(&b.name));
-            return out;
+            // It was not refreshed above.
+            Err(_) => self.nets.refresh(true),
         }
 
         // Cross-platform fallback via sysinfo (also the macOS path now).
@@ -537,34 +527,43 @@ impl Collector {
         // no `ifconfig` fork. Other platforms can't tell and report `true`.
         #[cfg(target_os = "macos")]
         let up_flags = interface_up_flags();
-        for (name, data) in self.nets.iter() {
-            let rx = data.total_received();
-            let tx = data.total_transmitted();
-            let prev = self.last_iface.get(name).copied().unwrap_or((0, 0));
-            let rx_rate = if prev.0 == 0 {
-                0.0
-            } else {
-                rx.saturating_sub(prev.0) as f64 / dt
-            };
-            let tx_rate = if prev.1 == 0 {
-                0.0
-            } else {
-                tx.saturating_sub(prev.1) as f64 / dt
-            };
-            self.last_iface.insert(name.clone(), (rx, tx));
-            #[cfg(target_os = "macos")]
-            let is_up = up_flags.get(name).copied().unwrap_or(true);
-            #[cfg(not(target_os = "macos"))]
-            let is_up = true;
-            out.push(InterfaceTick {
-                name: name.clone(),
-                is_up,
-                rx_bytes: rx,
-                tx_bytes: tx,
-                rx_rate,
-                tx_rate,
-            });
-        }
+        let read: Vec<_> = self
+            .nets
+            .iter()
+            .map(|(name, data)| {
+                #[cfg(target_os = "macos")]
+                let is_up = up_flags.get(name).copied().unwrap_or(true);
+                #[cfg(not(target_os = "macos"))]
+                let is_up = true;
+                let bytes = (data.total_received(), data.total_transmitted());
+                (name.clone(), is_up, bytes)
+            })
+            .collect();
+        self.interfaces(read, dt)
+    }
+
+    /// Interfaces by name, with their rates since the sample before.
+    fn interfaces(&mut self, read: Vec<(String, bool, (u64, u64))>, dt: f64) -> Vec<InterfaceTick> {
+        let mut out: Vec<_> = read
+            .into_iter()
+            .map(|(name, is_up, (rx, tx))| {
+                let prev = self.last_iface.get(&name).copied().unwrap_or((0, 0));
+                let rate = |before: u64, now: u64| match before {
+                    0 => 0.0,
+                    before => now.saturating_sub(before) as f64 / dt,
+                };
+                let (rx_rate, tx_rate) = (rate(prev.0, rx), rate(prev.1, tx));
+                self.last_iface.insert(name.clone(), (rx, tx));
+                InterfaceTick {
+                    name,
+                    is_up,
+                    rx_bytes: rx,
+                    tx_bytes: tx,
+                    rx_rate,
+                    tx_rate,
+                }
+            })
+            .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
     }
@@ -646,6 +645,17 @@ impl Collector {
         });
         out
     }
+}
+
+/// The interfaces `/proc/net/dev` lists, with whether each is up and its bytes.
+/// Traffic that stays on the machine is left out.
+#[cfg(any(target_os = "linux", test))]
+fn listed_interfaces(text: &str, up: impl Fn(&str) -> bool) -> Vec<(String, bool, (u64, u64))> {
+    text.lines()
+        .filter_map(super::procfs::interface)
+        .filter(|(name, _)| *name != "lo")
+        .map(|(name, bytes)| (name.to_owned(), up(name), bytes))
+        .collect()
 }
 
 /// Real thread count plus (on Linux) lifetime peak RSS, from one read
@@ -1075,6 +1085,96 @@ mod tests {
             .map(|p| p.cpu_pct)
             .expect("busy child is sampled");
         assert!(cpu > 5.0 && cpu < 140.0, "one busy thread reads {cpu}%");
+    }
+
+    /// Reads this thread asked the system for, where it counts them.
+    #[cfg(target_os = "linux")]
+    fn reads() -> Option<u64> {
+        let io = std::fs::read_to_string("/proc/thread-self/io").ok()?;
+        let line = io.lines().find_map(|line| line.strip_prefix("syscr: "))?;
+        line.trim().parse().ok()
+    }
+
+    /// A sample between two looks at the processes is taken every second.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_sample_without_processes_reads_a_file_an_interface() {
+        let start = Instant::now();
+        let mut collector = Collector::new(1000, Probes::PROCESSES);
+        collector.sample_at(start);
+        let Some(before) = reads() else {
+            return;
+        };
+        let sample = collector.sample_at(start + std::time::Duration::from_secs(1));
+        let read = reads().unwrap() - before;
+        // Whether each is up, and the end of that file.
+        let interfaces = 2 * sample.net.len() as u64;
+        // The machine's own files, the list of volumes and this count.
+        assert!(read <= interfaces + 64, "{read} reads");
+    }
+
+    #[test]
+    fn interfaces_are_listed_without_the_loopback() {
+        let text = "\
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 1000 10 0 0 0 0 0 0 1000 10 0 0 0 0 0 0
+  lan0: 500 5 0 0 0 0 0 0 700 7 0 0 0 0 0 0
+ wlan0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+";
+        assert_eq!(
+            listed_interfaces(text, |name| name == "lan0"),
+            [
+                ("lan0".to_owned(), true, (500, 700)),
+                ("wlan0".to_owned(), false, (0, 0))
+            ]
+        );
+    }
+
+    #[test]
+    fn interfaces_have_rates_from_their_second_sample() {
+        let mut collector = Collector::new(1000, Probes::PROCESSES);
+        collector.last_iface.clear();
+        let read = |rx, tx| {
+            vec![
+                ("wan".to_owned(), true, (rx, tx)),
+                ("lan".to_owned(), false, (0, 0)),
+            ]
+        };
+        let first = collector.interfaces(read(1000, 500), 1.0);
+        let names: Vec<_> = first.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["lan", "wan"]);
+        assert_eq!((first[1].rx_rate, first[1].tx_rate), (0.0, 0.0));
+        let second = collector.interfaces(read(3000, 600), 2.0);
+        let wan = &second[1];
+        assert_eq!((wan.rx_bytes, wan.tx_bytes), (3000, 600));
+        assert_eq!((wan.rx_rate, wan.tx_rate), (1000.0, 50.0));
+        assert!(wan.is_up && !second[0].is_up);
+    }
+
+    /// The interfaces the system lists are the ones sampled, up or not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn this_machine_s_interfaces_are_sampled() {
+        let text = std::fs::read_to_string("/proc/net/dev").unwrap();
+        let mut listed: Vec<_> = text
+            .lines()
+            .filter_map(|line| Some(line.split_once(':')?.0.trim().to_owned()))
+            .filter(|name| name != "lo")
+            .collect();
+        listed.sort();
+        let sample = Collector::new(1000, Probes::PROCESSES).sample();
+        let mut sampled: Vec<_> = sample.net.iter().map(|i| i.name.clone()).collect();
+        sampled.sort();
+        // One may come or go meanwhile.
+        let same = listed.iter().filter(|name| sampled.contains(name)).count();
+        assert!(same + 1 >= listed.len(), "{listed:?} {sampled:?}");
+        let differ = sample.net.iter().filter(|interface| {
+            let state = format!("/sys/class/net/{}/operstate", interface.name);
+            let state = std::fs::read_to_string(state);
+            state.is_ok_and(|state| (state.trim() == "up") != interface.is_up)
+        });
+        assert!(differ.count() <= 1);
     }
 
     #[test]

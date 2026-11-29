@@ -12,6 +12,7 @@ mod proc_bandwidth;
 mod proc_gpu;
 mod proc_memory;
 pub(crate) mod process_scope;
+pub(crate) mod procfs;
 pub(crate) mod projects;
 mod ring;
 mod sanitize;
