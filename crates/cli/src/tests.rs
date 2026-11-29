@@ -74,7 +74,7 @@ fn people_get_the_dense_columns_with_branch_lines() {
         ["APPLICATION", "/", "PROJECT", "PROCS", "PID", "CPU", "MEM"]
     );
     assert!(lines[3].contains("owner/repo"), "{text}");
-    assert!(lines[4].starts_with("╰─ \u{f07c} /work/repo"), "{text}");
+    assert!(lines[4].starts_with("╰─ \u{f07c}  /work/repo"), "{text}");
     assert!(
         lines[6].starts_with("      ├─ ")
             && lines[6]

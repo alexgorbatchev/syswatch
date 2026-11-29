@@ -149,7 +149,8 @@ fn guides(depths: &[usize]) -> Vec<String> {
 /// bottom whatever the load of the rows it passes.
 fn name(row: &ProcessRow, guide: &str, paint: &Paint) -> String {
     let mut name = paint.tone(guide, Tone::Muted);
-    name.push_str(&paint.tone(&format!("{} ", row.icon), row.tone()));
+    // Fonts often draw icons wider than their cell.
+    name.push_str(&paint.tone(&format!("{}  ", row.icon), row.tone()));
     for span in &row.label {
         name.push_str(&paint.span(span));
     }
