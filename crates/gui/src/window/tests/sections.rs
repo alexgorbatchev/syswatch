@@ -57,6 +57,11 @@ fn lines_divide_rows_that_rank_apart(cx: &mut TestAppContext) {
             titled("System"),
         ]
     );
+    assert_eq!(
+        line(0, cx).unwrap().size.height,
+        px(14.),
+        "room for a title"
+    );
     for row in [0, 1, 3, 4] {
         let between = middle(row, &view, cx) - ROW / 2.;
         let found = line(row, cx).expect("a line");
@@ -115,8 +120,12 @@ fn the_section_under_the_pointer_lights_up(cx: &mut TestAppContext) {
     assert_eq!(tinted(cx), [1, 2], "every row of it");
     point_at(1, &view, cx);
     assert_eq!(tinted(cx), [1, 2]);
-    let frames = cx.update(|window, cx| window.simulate_next_frame(cx));
-    assert!(frames > 0, "it is drawn until it is lit");
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let frames = cx.update(|window, cx| window.simulate_next_frame(cx));
+        assert!(frames > 0, "it is drawn until it is lit");
+        cx.run_until_parked();
+    }
     std::thread::sleep(std::time::Duration::from_millis(250));
     point_at(4, &view, cx);
     std::thread::sleep(std::time::Duration::from_millis(250));

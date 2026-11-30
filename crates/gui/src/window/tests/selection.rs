@@ -158,6 +158,15 @@ fn details_are_beside_the_list_or_under_it(cx: &mut TestAppContext) {
     );
     let history = cx.debug_bounds("details-history").expect("a group's CPU");
     assert!(history.top() > cpu.bottom());
+    cx.simulate_keystrokes("enter down");
+    cx.run_until_parked();
+    assert_eq!(details(&view, cx).title, "/work/repo00");
+    assert!(
+        cx.debug_bounds("details-history").is_none(),
+        "deeper rows have none of their own"
+    );
+    cx.simulate_keystrokes("up enter");
+    cx.run_until_parked();
     cx.simulate_resize(size(px(800.), px(1100.)));
     cx.run_until_parked();
     let list = cx.debug_bounds("panel-Processes").unwrap();

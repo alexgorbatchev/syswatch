@@ -17,7 +17,7 @@ const TITLE: Rems = rems(9. / 16.);
 /// How long a section takes to light up under the pointer, and to fade.
 const FADE: Duration = Duration::from_millis(180);
 /// How much of the text colour a section under the pointer takes.
-const TINT: f32 = 0.05;
+const TINT: f32 = 0.035;
 
 /// The sections of a list's rows, and how lit each is.
 pub(super) struct Sections {
@@ -88,7 +88,8 @@ impl Sections {
                     .whitespace_nowrap()
                     .line_height(OVER * 2.)
                     .text_size(TITLE)
-                    .text_color(colors.fg_subtle.mix(&colors.fg, lit))
+                    // Some lie on a selected row.
+                    .text_color(colors.fg_muted.mix(&colors.fg, lit))
                     .child(section.title.clone()),
             )
             .child(stroke().flex_1());

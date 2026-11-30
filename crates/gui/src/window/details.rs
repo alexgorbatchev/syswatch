@@ -64,7 +64,10 @@ pub(super) fn with(
         false => {
             // Next to each other where there is little height.
             let mut parts = parts(details, history, cx).into_iter();
-            let first = column().gap_2().children(parts.by_ref().take(2));
+            let first = column()
+                .min_w(px(280.))
+                .gap_2()
+                .children(parts.by_ref().take(2));
             let columns = std::iter::once(first).chain(parts.map(|part| column().child(part)));
             let content = div()
                 .flex()

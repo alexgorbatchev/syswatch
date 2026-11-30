@@ -201,6 +201,22 @@ fn rows_tell_where_they_rank_apart() {
         ],
         "by the busiest machine"
     );
+    // A repository as idle as the folder comes first, in a section they share.
+    let mut idle = both();
+    let here = in_repo(40, "zsh", 0., "zeta", "/home/me/zeta");
+    idle[0].procs.push(here);
+    let found = sections(&table(&idle, &mut state));
+    let found: Vec<_> = found
+        .iter()
+        .map(|(row, title)| (row.as_str(), title.as_str()))
+        .collect();
+    assert_eq!(
+        found[2..4],
+        [
+            ("owner/zeta", "Under 5% CPU"),
+            ("~/notes", "Folders and apps")
+        ]
+    );
     // Nothing ranks before a machine has told its cores.
     let mut unknown = both();
     for snap in &mut unknown {
