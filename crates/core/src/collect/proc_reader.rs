@@ -469,12 +469,24 @@ mod tests {
         let told = system.process(pid).unwrap();
         assert_eq!(row.started, told.start_time());
         // Other tests take and give memory back meanwhile.
-        let near = |ours: u64, theirs: u64| (ours as f64 / theirs as f64 - 1.).abs() < 0.5;
-        assert!(near(row.resident, told.memory()), "{}", row.resident);
-        let address_space = row.stat.virtual_bytes;
+        let later = scan(&mut reader);
+        let after = &later[&own];
+        let near = |before: u64, theirs: u64, after: u64| {
+            let (least, most) = (before.min(after), before.max(after));
+            (least / 2..most * 2).contains(&theirs)
+        };
+        let (before, after) = (
+            (row.resident, row.stat.virtual_bytes),
+            (after.resident, after.stat.virtual_bytes),
+        );
+        let theirs = (told.memory(), told.virtual_memory());
         assert!(
-            near(address_space, told.virtual_memory()),
-            "{address_space}"
+            near(before.0, theirs.0, after.0),
+            "{before:?} {theirs:?} {after:?}"
+        );
+        assert!(
+            near(before.1, theirs.1, after.1),
+            "{before:?} {theirs:?} {after:?}"
         );
     }
 
