@@ -1307,7 +1307,10 @@ Inter-|   Receive                                                |  Transmit
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let copy = dir.path().join("sleep");
-        std::fs::copy(sleep, &copy).unwrap();
+        // Another process copies it: one that a test starts meanwhile would
+        // inherit the open file, and what is open for writing cannot be run.
+        let mut cp = std::process::Command::new("cp");
+        assert!(cp.arg(sleep).arg(&copy).status().unwrap().success());
         let child = Ended(std::process::Command::new(&copy).arg("30").spawn().unwrap());
         std::fs::remove_file(&copy).unwrap();
         let mut collector = Collector::new(1000, Probes::PROCESSES);
