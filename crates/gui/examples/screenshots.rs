@@ -270,6 +270,18 @@ fn states() -> Vec<State> {
         ("network", light, LARGE, show(View::Network)),
         ("disk", dark, LARGE, show(View::Disk)),
         (
+            "section",
+            dark,
+            LARGE,
+            vec![Run(Command::Show(View::Processes)), first(), Point(300., 560.)],
+        ),
+        (
+            "section-light",
+            light,
+            LARGE,
+            vec![Run(Command::Show(View::Processes)), first(), Point(300., 560.)],
+        ),
+        (
             "processes",
             dark,
             LARGE,

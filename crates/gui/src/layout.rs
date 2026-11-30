@@ -17,9 +17,9 @@ pub const TOOLBAR: Pixels = px(46.);
 /// The process panel with its header and a few rows.
 const PROCESSES: Pixels = px(240.);
 /// The details of the chosen rows, beside the list or under it.
-pub const SIDEBAR: Pixels = px(300.);
-pub const DETAILS_BELOW: Pixels = px(180.);
-pub const ROOM_FOR_SIDEBAR: Pixels = px(960.);
+pub const SIDEBAR: Pixels = px(360.);
+pub const DETAILS_BELOW: Pixels = px(192.);
+pub const ROOM_FOR_SIDEBAR: Pixels = px(1020.);
 /// A line of a panel's text.
 pub const LINE: Pixels = px(18.);
 pub const ROW: Pixels = px(26.);
@@ -105,8 +105,8 @@ mod tests {
 
     #[test]
     fn details_take_height_where_they_have_no_width() {
-        assert_eq!(processes_height(px(960.)), px(300.));
-        assert_eq!(processes_height(px(959.)), px(432.));
+        assert_eq!(processes_height(px(1020.)), px(300.));
+        assert_eq!(processes_height(px(1019.)), px(444.));
     }
 
     #[test]

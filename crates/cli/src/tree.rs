@@ -170,7 +170,7 @@ impl Paint {
     fn tone(&self, text: &str, tone: Tone) -> String {
         let code = match tone {
             Tone::Primary => return text.into(),
-            Tone::Muted => "90",
+            Tone::Muted | Tone::Idle => "90",
             Tone::Good => "32",
             Tone::Warn => "33",
             Tone::Critical => "31",

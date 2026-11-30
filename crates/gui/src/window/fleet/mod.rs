@@ -22,7 +22,7 @@ use crate::monitor::{Monitor, Standing};
 use crate::preferences::Preferences;
 use crate::window::details;
 use crate::window::processes::Press;
-use crate::window::section;
+use crate::window::section::{self, Glows};
 use crate::TICK_MS;
 
 /// How long readings wait for those of other machines, however many there are.
@@ -67,6 +67,7 @@ pub struct Fleet {
     scroll: UniformListScrollHandle,
     menu: Option<list::RowMenu>,
     details: ScrollHandle,
+    glows: Glows<Key>,
 }
 
 impl EventEmitter<Asked> for Fleet {}
@@ -100,6 +101,7 @@ impl Fleet {
             scroll: UniformListScrollHandle::new(),
             menu: None,
             details: ScrollHandle::new(),
+            glows: Glows::default(),
         }
     }
 
@@ -276,7 +278,7 @@ impl Render for Fleet {
         let height = tiles_height(self.members.len(), width);
         let least = processes_height(width);
         let list = self.list(details::list_width(width), window, cx);
-        let list = details::with(list, &self.table.details, &self.details, width, cx);
+        let list = details::with(list, &self.table.details, None, &self.details, width, cx);
         let content = div()
             .flex()
             .flex_col()

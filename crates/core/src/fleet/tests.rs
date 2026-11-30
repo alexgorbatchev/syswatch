@@ -124,12 +124,27 @@ fn the_same_work_on_several_machines_is_one_row() {
     assert_eq!(table.selected, Some(0));
     assert_eq!(table.details.title, "owner/engine");
     assert_eq!(table.details.fact("Processes"), Some("3"));
-    assert_eq!(table.details.fact("CPU"), None, "shares are not added up");
+    assert_eq!(table.details.used("CPU"), None, "shares are not added up");
+    assert_eq!(table.details.used("Memory"), Some("3.0 MB"));
+    let parts: Vec<_> = table
+        .details
+        .machines
+        .iter()
+        .map(|part| {
+            (
+                &*part.name,
+                &*part.cpu,
+                part.share,
+                &*part.memory,
+                part.count,
+            )
+        })
+        .collect();
     assert_eq!(
-        table.details.list("Computers"),
+        parts,
         [
-            "box: 13%, 2.0 MB, 2 processes",
-            "build-mac: 61%, 1.0 MB, 1 process"
+            ("box", "13%", 0.13, "2.0 MB", 2),
+            ("build-mac", "61%", 0.61, "1.0 MB", 1)
         ]
     );
 }

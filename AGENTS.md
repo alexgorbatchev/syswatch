@@ -81,20 +81,24 @@ over SSH, with their own commands or with a copy of the CLI.
   including local repositories and repositories hosted outside GitHub.
   Sort remaining rows by name, with `~` paths before other names.
   Preserve selection and expansion as CPU usage changes row positions.
-- Mark where these groups begin with a titled line between rows, fainter within a
-  band, and never with rows of their own: they would shift the list every time a
-  row changes bands. Derive them from the `Rank` that sorts the rows.
+- Mark where these groups begin with a line between rows, its small title over the
+  names after a bit of line, fainter within a band, and never with rows of their own:
+  they would shift the list every time a row changes bands. Light up the whole group
+  under the pointer, with a transition. Derive groups from the `Rank` that sorts rows.
 - "System" means OS/session infrastructure such as systemd, sshd, ssh-agent,
   gpg-agent, and D-Bus. PostgreSQL, Redis, Docker, VMs, and development tools stay
   with tools regardless of root ownership or OS installation paths.
 - Show whole-machine CPU percentages without `.0`, resident memory, and CPU
   history. Match the CPU view's warning/critical colors. Memory below 1 GB is
   gray, using the app's 1024-based units.
-- Color the app's first-column labels by each row's whole-machine CPU: gray
-  below 10%, normal foreground (white on dark themes) from 10% to below 30%,
+- Color the app's first-column labels by each row's whole-machine CPU: light
+  gray below 10%, clearly brighter than other gray text, normal foreground (white on
+  dark themes) from 10% to below 30%,
   and red from 30%. Group labels use aggregate CPU; PID labels use their own.
   Render container IDs and `[system]` badges in gray at every CPU level.
   Preserve contrast on selected rows.
+- Show paths in details on one line each, cut at their start, and keep every scrollbar
+  clear of what it scrolls.
 - Keep details of the selected rows always open beside the list, or under it in
   narrow windows, with the first row selected at first. Never cut a host's name in
   a column header.

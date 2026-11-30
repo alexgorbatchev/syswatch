@@ -1,6 +1,7 @@
 //! The work of every machine.
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use ely_core::layout::Scrollbar;
 use ely_core::menus::{ContextMenu, Menu, MenuItem};
@@ -11,7 +12,7 @@ use gpui::{
     Point, ScrollStrategy, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, TreeRow};
-use syswatch_core::fleet::{Row, Subject, Table};
+use syswatch_core::fleet::{Key, Row, Subject, Table};
 use syswatch_core::signal::Signal;
 use syswatch_core::tone::Tone;
 
@@ -22,7 +23,7 @@ use crate::layout::{GAP, PANEL_PADDING, ROW};
 use crate::theme::{selected_tone, tone};
 use crate::window::ending;
 use crate::window::processes::{key_menu_place, row_label, Press};
-use crate::window::section;
+use crate::window::section::{self, Glows, Sections};
 
 const COUNT: Pixels = px(84.);
 const MEMORY: Pixels = px(100.);
@@ -88,7 +89,7 @@ impl Painter {
 
     fn label(&self, at: usize) -> AnyElement {
         let row = &self.table.rows[at];
-        row_label(row.icon, &row.label, |on| self.color(at, on))
+        row_label(row.icon, &row.label, &self.colors, |on| self.color(at, on))
     }
 
     fn cell(&self, at: usize, column: usize) -> AnyElement {
@@ -235,7 +236,26 @@ impl Fleet {
         menu.item(ending::item(targets, true, ask))
     }
 
+    /// The sections of the rows, lit where the pointer is.
+    fn sections(&mut self, window: &Window) -> Sections {
+        let (now, table) = (Instant::now(), &self.table);
+        let of = || table.rows.iter().map(|row| row.section.clone());
+        let resting = Sections::new(of(), &Glows::<Key>::default(), now);
+        let find = |key: &Key| {
+            let row = table.rows.iter().position(|row| &row.key == key)?;
+            resting.of(row).cloned()
+        };
+        self.glows.follow(find, now);
+        if self.glows.moving(now) {
+            window.request_animation_frame();
+        }
+        Sections::new(of(), &self.glows, now)
+    }
+
     pub(super) fn list(&mut self, width: Pixels, window: &Window, cx: &mut Context<Self>) -> Panel {
+        let sections = Rc::new(self.sections(window));
+        let (lines, tints) = (sections.clone(), sections.clone());
+        let (hovered, hover) = (self.table.clone(), cx.entity());
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let small = theme.text_size(TextSize::Xs);
@@ -252,8 +272,6 @@ impl Fleet {
         });
         let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
         let (labels, cells) = (painter.clone(), painter);
-        let sections = self.table.clone();
-        let after = section::past_names(&titles);
         let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
         let quiet = colors.fg_subtle;
         let chosen = self.table.chosen.clone();
@@ -263,9 +281,15 @@ impl Fleet {
             })
             .columns(titles.into_iter().map(|column| column.text_size(small)))
             .label(move |row, _, _| labels.label(row))
-            .above(section::OVER, move |row, _, cx| {
-                let section = sections.rows[row].section.as_ref()?;
-                Some(section::line(section, row, after, cx))
+            .above(section::OVER, move |row, _, cx| lines.line(row, cx))
+            .behind(move |row, _, cx| tints.tint(row, cx))
+            .on_hover(move |row, over, _, cx| {
+                let key = hovered.rows[row].key.clone();
+                let section = sections.of(row).cloned();
+                hover.update(cx, |this, cx| {
+                    this.glows.hover(key, over, section, Instant::now());
+                    cx.notify();
+                });
             })
             .cell(move |row, column, _, _| cells.cell(row, column))
             .selected(self.table.selected)

@@ -37,11 +37,13 @@ pub(crate) fn is_repository(key: &GroupKey) -> bool {
 }
 
 /// The start of rows that rank apart from those before them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Section {
     pub title: String,
     /// It goes on with the band of the rows before it.
     pub within: bool,
+    /// Its rows'. Bands may have sections of one title.
+    rank: Rank,
 }
 
 impl Section {
@@ -62,6 +64,7 @@ impl Section {
         Some(Self {
             title,
             within: same,
+            rank,
         })
     }
 }

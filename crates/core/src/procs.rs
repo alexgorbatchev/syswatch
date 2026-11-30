@@ -61,7 +61,7 @@ impl ProcessRow {
 
     /// The label's main tone.
     pub fn tone(&self) -> Tone {
-        self.label.first().map_or(Tone::Muted, |span| span.tone)
+        self.label.first().map_or(Tone::Idle, |span| span.tone)
     }
 }
 
@@ -72,20 +72,71 @@ pub struct Fact {
     pub value: String,
 }
 
+/// How much of a resource is used.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Used {
+    pub label: &'static str,
+    pub value: String,
+    /// All there is of it, where that is known.
+    pub of: String,
+    /// What part that is, 0..=1.
+    pub share: Option<f32>,
+    pub tone: Tone,
+}
+
+/// A process among the busiest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Busy {
+    pub name: String,
+    pub pid: u32,
+    pub cpu: String,
+    /// Of what they all use, 0..=1.
+    pub share: f32,
+}
+
+/// What one of several machines uses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub name: String,
+    pub cpu: String,
+    pub tone: Tone,
+    /// Of that machine's CPU, 0..=1.
+    pub share: f32,
+    pub memory: String,
+    pub count: usize,
+}
+
+/// What the items of a list are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Items {
+    Names,
+    Paths,
+    /// A command line, whole.
+    Command,
+}
+
 /// Several of a kind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct List {
     pub label: &'static str,
+    pub of: Items,
     pub items: Vec<String>,
+    /// How many are left out.
+    pub more: usize,
 }
 
 /// What the selected rows are and use. What is not known is left out.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Details {
     pub title: String,
+    /// The row's.
+    pub icon: Option<char>,
     /// What sort of thing it is.
     pub kind: String,
+    pub used: Vec<Used>,
     pub facts: Vec<Fact>,
+    pub busiest: Vec<Busy>,
+    pub machines: Vec<Part>,
     pub lists: Vec<List>,
 }
 
@@ -93,6 +144,12 @@ impl Details {
     /// What is known by a label.
     pub fn fact(&self, label: &str) -> Option<&str> {
         let found = self.facts.iter().find(|fact| fact.label == label)?;
+        Some(&found.value)
+    }
+
+    /// How much is used of what a label names.
+    pub fn used(&self, label: &str) -> Option<&str> {
+        let found = self.used.iter().find(|used| used.label == label)?;
         Some(&found.value)
     }
 
@@ -112,16 +169,23 @@ impl Details {
     pub(crate) fn add_list(
         &mut self,
         label: &'static str,
+        of: Items,
         items: impl IntoIterator<Item = String>,
     ) {
         let mut items: Vec<_> = items.into_iter().collect();
-        let more = items.len().saturating_sub(LISTED);
-        if more > 1 {
-            items.truncate(LISTED);
-            items.push(format!("and {more} more"));
+        let mut more = items.len().saturating_sub(LISTED);
+        // To say that there is one more takes as much space.
+        if more == 1 {
+            more = 0;
         }
+        items.truncate(items.len() - more);
         if !items.is_empty() {
-            self.lists.push(List { label, items });
+            self.lists.push(List {
+                label,
+                of,
+                items,
+                more,
+            });
         }
     }
 }
@@ -387,8 +451,16 @@ pub(crate) fn several(rows: &[&TreeRow<'_>], snap: &Snapshot) -> Details {
         ..Details::default()
     };
     details.add("Processes", members.len().to_string());
-    usage(&mut details, &Totals::of(snap, members.iter().copied()));
-    details.add_list("Rows", rows.iter().map(|row| row.label.clone()));
+    usage(
+        &mut details,
+        &Totals::of(snap, members.iter().copied()),
+        snap,
+    );
+    details.add_list(
+        "Rows",
+        Items::Names,
+        rows.iter().map(|row| row.label.clone()),
+    );
     busiest(&mut details, &members, snap);
     details
 }
@@ -399,20 +471,46 @@ fn percent(pct: f32) -> String {
     format!("{}%", text.strip_suffix(".0").unwrap_or(&text))
 }
 
-fn usage(details: &mut Details, totals: &Totals) {
+fn usage(details: &mut Details, totals: &Totals, snap: &Snapshot) {
     let rate = |rate: f64| match rate >= 1. {
         true => format!("{}/s", format::bytes(rate as u64)),
         false => String::new(),
     };
-    details.add("CPU", totals.cpu_pct.map(percent).unwrap_or_default());
-    details.add("Memory", format::bytes(totals.mem_rss));
+    let load = |pct: f32| match Tone::cpu(pct) {
+        Tone::Good => Tone::Primary,
+        on => on,
+    };
+    details.used.extend(totals.cpu_pct.map(|pct| Used {
+        label: "CPU",
+        value: percent(pct),
+        of: match snap.cpu.per_core.len() {
+            1 => "of 1 thread".into(),
+            threads => format!("of {threads} threads"),
+        },
+        share: Some((pct / 100.).clamp(0., 1.)),
+        tone: load(pct),
+    }));
+    let total = snap.mem.total_bytes;
+    details.used.push(Used {
+        label: "Memory",
+        value: format::bytes(totals.mem_rss),
+        of: match total {
+            0 => String::new(),
+            total => format!("of {}", format::bytes(total)),
+        },
+        share: (total > 0).then(|| (totals.mem_rss as f64 / total as f64).min(1.) as f32),
+        tone: Tone::Primary,
+    });
+    let gpu = totals.gpu_pct.filter(|pct| *pct >= 0.5);
+    details.used.extend(gpu.map(|pct| Used {
+        label: "GPU",
+        value: format!("{pct:.0}%"),
+        of: String::new(),
+        share: Some((pct / 100.).clamp(0., 1.)),
+        tone: load(pct),
+    }));
     details.add("Reading", rate(totals.io_read_rate));
     details.add("Writing", rate(totals.io_write_rate));
-    let gpu = totals.gpu_pct.filter(|pct| *pct >= 0.5);
-    details.add(
-        "GPU",
-        gpu.map(|pct| format!("{pct:.0}%")).unwrap_or_default(),
-    );
 }
 
 fn busiest(details: &mut Details, members: &[&ProcTick], snap: &Snapshot) {
@@ -422,9 +520,14 @@ fn busiest(details: &mut Details, members: &[&ProcTick], snap: &Snapshot) {
         .filter(|(pct, _)| *pct >= 0.05)
         .collect();
     busy.sort_by(|(a, _), (b, _)| b.total_cmp(a));
-    let line =
-        |(pct, p): &(f32, &&ProcTick)| format!("{:>5}  {} ({})", percent(*pct), p.name, p.pid);
-    details.add_list("Busiest", busy.iter().take(BUSIEST).map(line));
+    let all: f32 = busy.iter().map(|(pct, _)| pct).sum();
+    let told = busy.iter().take(BUSIEST).map(|(pct, process)| Busy {
+        name: process.name.clone(),
+        pid: process.pid,
+        cpu: percent(*pct),
+        share: pct / all,
+    });
+    details.busiest.extend(told);
 }
 
 fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
@@ -432,6 +535,7 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
     let shown = |path: &str| process_tree::display_path(path, home);
     let mut details = Details {
         title: row.label.clone(),
+        icon: Some(row.icon),
         kind: match &row.key {
             RowKey::Container(_) => "Container",
             RowKey::Group(GroupKey::Docker) => "Containers",
@@ -444,7 +548,7 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
         ..Details::default()
     };
     details.add("Processes", row.count.to_string());
-    usage(&mut details, &row.totals);
+    usage(&mut details, &row.totals, snap);
     let users: BTreeSet<_> = row.members.iter().map(|p| p.user.as_str()).collect();
     let users: Vec<_> = users.into_iter().filter(|user| !user.is_empty()).collect();
     details.add(
@@ -462,15 +566,15 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
             RowKey::Directory(_, path) => shown(path),
             _ => String::new(),
         };
-        details.add("Folder", folder);
+        details.add_list("Folder", Items::Paths, Some(folder));
     }
     if matches!(row.key, RowKey::Group(GroupKey::Project { .. })) {
         let checkouts = paths(&|p| Some(shown(&p.project.as_ref()?.checkout)));
-        details.add_list("Checkouts", checkouts);
+        details.add_list("Checkouts", Items::Paths, checkouts);
     }
     busiest(&mut details, &row.members, snap);
     let programs = paths(&|p| Some(shown(p.exe.as_deref()?)));
-    details.add_list("Programs", programs);
+    details.add_list("Programs", Items::Paths, programs);
     details
 }
 
@@ -483,6 +587,7 @@ fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details
     };
     let mut details = Details {
         title: row.label.clone(),
+        icon: Some(row.icon),
         kind: "Process".into(),
         ..Details::default()
     };
@@ -501,7 +606,7 @@ fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details
     details.add("Tool", tool.unwrap_or_default());
     details.add("User", process.user.as_str());
     details.add("State", state(process.state));
-    usage(&mut details, &row.totals);
+    usage(&mut details, &row.totals, snap);
     let threads = process.threads.map(|threads| threads.to_string());
     details.add("Threads", threads.unwrap_or_default());
     let bytes = |bytes: Option<u64>| match bytes {
@@ -522,9 +627,17 @@ fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details
         process.docker_container.as_deref().unwrap_or_default(),
     );
     let line = |text: Option<String>| text.filter(|text| !text.is_empty());
-    details.add_list("Folder", line(process.cwd.as_deref().map(shown)));
-    details.add_list("Program", line(process.exe.as_deref().map(shown)));
-    details.add_list("Command", line(Some(process.cmd.clone())));
+    details.add_list(
+        "Folder",
+        Items::Paths,
+        line(process.cwd.as_deref().map(shown)),
+    );
+    details.add_list(
+        "Program",
+        Items::Paths,
+        line(process.exe.as_deref().map(shown)),
+    );
+    details.add_list("Command", Items::Command, line(Some(process.cmd.clone())));
     details
 }
 

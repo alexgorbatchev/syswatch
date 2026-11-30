@@ -14,7 +14,7 @@ use crate::process_tree::{
     display_path, name_order, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Step,
     Totals, Tree, TreeGroup, TreeRow, TreeState,
 };
-use crate::procs::{self, Details, Span};
+use crate::procs::{self, Details, Items, Part, Span, Used};
 use crate::signal::Target;
 use crate::tone::Tone;
 
@@ -83,7 +83,7 @@ impl Row {
 
     /// The label's main tone.
     pub fn tone(&self) -> Tone {
-        self.label.first().map_or(Tone::Muted, |span| span.tone)
+        self.label.first().map_or(Tone::Idle, |span| span.tone)
     }
 
     /// The machine it uses most of, and how much.
@@ -564,29 +564,22 @@ fn whereabouts(group: &TreeGroup<'_>, snap: &Snapshot) -> Option<String> {
 }
 
 /// What a machine uses of a row.
-fn uses(at: usize, of: &[(usize, &ProcTick)], machines: &[Machine<'_>]) -> Option<String> {
+fn part(at: usize, of: &[(usize, &ProcTick)], machines: &[Machine<'_>]) -> Option<Part> {
     let mine = || of.iter().filter(|(on, _)| *on == at).map(|(_, p)| *p);
     let count = mine().count();
     if count == 0 {
         return None;
     }
     let totals = Totals::of(machines[at].snap, mine());
-    let cpu = totals
-        .cpu_pct
-        .map_or("n/a".into(), |pct| format!("{pct:.0}%"));
-    let memory = format::bytes(totals.mem_rss);
-    let name = machines[at].name;
-    Some(format!(
-        "{name}: {cpu}, {memory}, {count} {}",
-        plural(count)
-    ))
-}
-
-fn plural(count: usize) -> &'static str {
-    match count {
-        1 => "process",
-        _ => "processes",
-    }
+    let share = share(&totals);
+    Some(Part {
+        name: machines[at].name.to_owned(),
+        cpu: share.text,
+        tone: share.tone,
+        share: (totals.cpu_pct.unwrap_or(0.) / 100.).clamp(0., 1.),
+        memory: format::bytes(totals.mem_rss),
+        count,
+    })
 }
 
 /// The processes of rows, each once though one row may hold another.
@@ -612,9 +605,16 @@ fn together(
     };
     details.add("Processes", of.len().to_string());
     let resident = of.iter().map(|(_, process)| process.mem_rss).sum();
-    details.add("Memory", format::bytes(resident));
-    let computers = (0..machines.len()).filter_map(|at| uses(at, of, machines));
-    details.add_list("Computers", computers);
+    // The machines' CPU is not added up.
+    details.used.push(Used {
+        label: "Memory",
+        value: format::bytes(resident),
+        of: "in all".into(),
+        share: None,
+        tone: Tone::Primary,
+    });
+    let parts = (0..machines.len()).filter_map(|at| part(at, of, machines));
+    details.machines.extend(parts);
     details
 }
 
@@ -623,6 +623,7 @@ fn several(rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Details {
     let mut details = together(title, "Selected", &once(rows), machines);
     details.add_list(
         "Rows",
+        Items::Names,
         rows.iter().map(|drawn| drawn.row.label[0].text.clone()),
     );
     details
@@ -631,7 +632,9 @@ fn several(rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Details {
 fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>]) -> Details {
     let label = &drawn.row.label[0].text;
     let Some((at, row)) = &drawn.own else {
-        return together(label.clone(), "On every computer", &drawn.of, machines);
+        let mut details = together(label.clone(), "Computers", &drawn.of, machines);
+        details.icon = Some(drawn.row.icon);
+        return details;
     };
     let machine = &machines[*at];
     let mut details = procs::details(row, machine.snap);

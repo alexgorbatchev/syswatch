@@ -151,7 +151,7 @@ fn an_unknown_core_count_reports_no_percentage() {
     snap.cpu.per_core.clear();
     let table = ProcessTable::expanded(&snap);
     assert_eq!(table.rows[0].cpu, Span::new("n/a", Tone::Muted));
-    assert_eq!(table.rows[0].tone(), Tone::Muted);
+    assert_eq!(table.rows[0].tone(), Tone::Idle);
 }
 
 #[test]
@@ -224,30 +224,56 @@ fn group_details_tell_what_it_is_made_of() {
     assert_eq!((&*found.title, &*found.kind), ("owner/repo", "Repository"));
     assert_eq!(
         facts(&found),
-        [
-            "Processes: 3",
-            "CPU: 37%",
-            "Memory: 1.5 GB",
-            "Writing: 4.0 KB/s",
-            "Users: alex, root",
-        ]
+        ["Processes: 3", "Writing: 4.0 KB/s", "Users: alex, root",]
     );
     assert_eq!(found.list("Checkouts"), ["/work/repo"]);
     assert_eq!(
         found.list("Programs"),
         ["/usr/bin/rust-analyzer", "/usr/bin/zed"]
     );
+    assert_eq!(found.icon, Some('\u{e725}'));
     assert_eq!(
-        found.list("Busiest"),
+        (found.used("CPU"), found.used("Memory")),
+        (Some("37%"), Some("1.5 GB"))
+    );
+    let cpu = &found.used[0];
+    assert_eq!(
+        (&*cpu.of, cpu.share, cpu.tone),
+        ("of 4 threads", Some(0.37), Tone::Warn)
+    );
+    let memory = &found.used[1];
+    assert_eq!(
+        (&*memory.of, memory.share),
+        ("", None),
+        "the machine's is not known"
+    );
+    let busy: Vec<_> = found
+        .busiest
+        .iter()
+        .map(|busy| {
+            (
+                &*busy.name,
+                busy.pid,
+                &*busy.cpu,
+                (busy.share * 100.).round(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        busy,
         [
-            "  20%  zed (10)",
-            "  15%  rust-analyzer (11)",
-            "   2%  rust-analyzer (12)"
+            ("zed", 10, "20%", 54.),
+            ("rust-analyzer", 11, "15%", 41.),
+            ("rust-analyzer", 12, "2%", 5.),
         ]
     );
+    snap.mem.total_bytes = 6 * 1024 * 1024 * 1024;
+    let found = details_for(&snap, |row| row.depth == 0 && row.count == 3);
+    let memory = &found.used[1];
+    assert_eq!((&*memory.of, memory.share), ("of 6.0 GB", Some(0.25)));
     let checkout = details_for(&snap, |row| row.label == "/work/repo");
     assert_eq!(checkout.kind, "Checkout");
-    assert_eq!(checkout.fact("Folder"), Some("/work/repo"));
+    assert_eq!(checkout.list("Folder"), ["/work/repo"]);
     let tool = details_for(&snap, |row| row.label == "zed" && row.count == 3);
     assert_eq!(tool.kind, "Application");
     let container = details_for(&snap, |row| matches!(row.key, RowKey::Container(_)));
@@ -281,9 +307,6 @@ fn process_details_tell_everything_known() {
             "Tool: zed (10)",
             "User: alex",
             "State: Sleeping",
-            "CPU: 15%",
-            "Memory: 512.0 MB",
-            "GPU: 12%",
             "Threads: 7",
             "Peak memory: 2.0 KB",
             "Address space: 1.0 MB",
@@ -291,6 +314,9 @@ fn process_details_tell_everything_known() {
             "Repository: owner/repo",
         ]
     );
+    assert_eq!(found.used("CPU"), Some("15%"));
+    assert_eq!(found.used("GPU"), Some("12%"));
+    assert_eq!(found.used[0].tone, Tone::Primary);
     assert_eq!(found.list("Folder"), ["/work/repo/sub"]);
     assert_eq!(found.list("Program"), ["/usr/bin/rust-analyzer"]);
     assert_eq!(found.list("Command"), ["/usr/bin/rust-analyzer --flag"]);
@@ -304,11 +330,12 @@ fn process_details_tell_everything_known() {
     };
     bare.cpu.per_core.clear();
     let found = details_for(&bare, |row| row.process.is_some_and(|p| p.pid == 20));
+    assert_eq!(facts(&found), ["PID: 20", "Container: abcdef123456789"]);
     assert_eq!(
-        facts(&found),
-        ["PID: 20", "Memory: 0 B", "Container: abcdef123456789"]
+        (found.used("CPU"), found.used("Memory")),
+        (None, Some("0 B"))
     );
-    assert_eq!(found.lists, []);
+    assert_eq!((found.lists.len(), found.busiest.len()), (0, 0));
 }
 
 #[test]
@@ -330,15 +357,20 @@ fn states_are_told_in_words() {
 #[test]
 fn long_lists_say_how_much_more_there_is() {
     let mut details = Details::default();
-    details.add_list("Rows", (0..20).map(|at| at.to_string()));
-    assert_eq!(details.list("Rows").len(), 13);
-    assert_eq!(details.list("Rows")[12], "and 8 more");
-    details.add_list("None", []);
+    let rows = |count: usize| (0..count).map(|at| at.to_string());
+    details.add_list("Rows", Items::Names, rows(20));
+    assert_eq!((details.list("Rows").len(), details.lists[0].more), (12, 8));
+    details.add_list("None", Items::Names, []);
     assert!(details.list("None").is_empty());
-    assert_eq!(details.fact("None"), None);
+    assert_eq!((details.fact("None"), details.used("None")), (None, None));
     let mut thirteen = Details::default();
-    thirteen.add_list("Rows", (0..13).map(|at| at.to_string()));
-    assert_eq!(thirteen.list("Rows").len(), 13, "one more is no shorter");
+    thirteen.add_list("Rows", Items::Names, rows(13));
+    let found = &thirteen.lists[0];
+    assert_eq!(
+        (found.items.len(), found.more),
+        (13, 0),
+        "one more is no shorter"
+    );
 }
 
 #[test]
@@ -372,7 +404,7 @@ fn several_rows_stand_for_each_process_once() {
     assert_eq!(pids, [10, 11, 12, 20]);
     assert_eq!(table.details.title, "6 rows");
     assert_eq!(table.details.fact("Processes"), Some("4"));
-    assert_eq!(table.details.fact("CPU"), Some("49%"));
+    assert_eq!(table.details.used("CPU"), Some("49%"));
     assert_eq!(table.details.list("Rows").len(), 6);
 }
 

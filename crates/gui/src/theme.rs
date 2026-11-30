@@ -11,6 +11,9 @@ const SELECTION: f32 = 0.2;
 /// How far a chart hue moves toward the text colour to be read as text.
 const HUE_TEXT: f32 = 0.35;
 
+/// How far an idle row's name moves from secondary to body text.
+const IDLE_NAME: f32 = 0.4;
+
 /// What a chart's colour identifies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hue {
@@ -40,7 +43,7 @@ impl Hue {
 pub fn tone(tone: Tone, colors: &Palette) -> Hsla {
     match tone {
         Tone::Primary => colors.fg,
-        Tone::Muted => colors.fg_subtle,
+        Tone::Muted | Tone::Idle => colors.fg_subtle,
         Tone::Good => colors.success,
         Tone::Warn => colors.warning,
         Tone::Critical => colors.danger,
@@ -52,9 +55,14 @@ pub fn tone(tone: Tone, colors: &Palette) -> Hsla {
 pub fn selected_tone(on: Tone, colors: &Palette) -> Hsla {
     match on {
         Tone::Primary => colors.fg,
-        Tone::Muted => colors.fg_muted,
+        Tone::Muted | Tone::Idle => colors.fg_muted,
         other => tone(other, colors).mix(&colors.fg, HUE_TEXT),
     }
+}
+
+/// The name of an idle row, which stands out from what else is gray.
+pub fn idle_name(colors: &Palette) -> Hsla {
+    colors.fg_muted.mix(&colors.fg, IDLE_NAME)
 }
 
 pub fn mode(appearance: WindowAppearance) -> Mode {

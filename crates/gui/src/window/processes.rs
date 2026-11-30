@@ -1,6 +1,7 @@
 //! The process list.
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use ely_core::layout::Scrollbar;
 use ely_core::menus::{ContextMenu, Menu};
@@ -14,16 +15,17 @@ use gpui_components::{Align, Column, ColumnTree, TreeRow};
 use syswatch_core::format;
 use syswatch_core::process_tree::{RowKey, Step, TreeState};
 use syswatch_core::procs::{branches_below, ProcessRow, ProcessTable, Span, Subject};
+use syswatch_core::series::Series;
 use syswatch_core::tone::Tone;
 
 use super::details;
 use super::row_menu::{self, Allowed, Asked};
-use super::section;
+use super::section::{self, Glows, Sections};
 use crate::command::{Command, View};
 use crate::components::{chart, Panel, Trace};
 use crate::layout::ROW;
 use crate::monitor::Monitor;
-use crate::theme::{selected_tone, tone, Hue};
+use crate::theme::{idle_name, selected_tone, tone, Hue};
 use crate::FONT;
 
 /// Columns after the tree.
@@ -49,6 +51,7 @@ pub struct Processes {
     scroll: UniformListScrollHandle,
     menu: Option<RowMenu>,
     details: ScrollHandle,
+    glows: Glows<RowKey>,
 }
 
 /// A row's menu: what it was opened on, even when rows move meanwhile.
@@ -84,6 +87,7 @@ impl Processes {
             scroll: UniformListScrollHandle::new(),
             menu: None,
             details: ScrollHandle::new(),
+            glows: Glows::default(),
         };
         this.refresh(cx);
         this
@@ -236,9 +240,37 @@ impl Processes {
         ((height - section::OVER) / ROW).floor() as usize
     }
 
+    /// The CPU of the one chosen top-level row up to what is shown.
+    fn history(&self, cx: &App) -> Option<Series> {
+        let [at] = self.table.chosen[..] else {
+            return None;
+        };
+        let row = self.table.rows.get(at).filter(|row| row.depth == 0)?;
+        Some(self.monitor.read(cx).recent(&row.group))
+    }
+
+    /// The sections of the rows, lit where the pointer is.
+    fn sections(&mut self, window: &Window) -> Sections {
+        let (now, table) = (Instant::now(), &self.table);
+        let of = || table.rows.iter().map(|row| row.section.clone());
+        let resting = Sections::new(of(), &Glows::<RowKey>::default(), now);
+        let find = |key: &RowKey| {
+            let row = table.rows.iter().position(|row| &row.key == key)?;
+            resting.of(row).cloned()
+        };
+        self.glows.follow(find, now);
+        if self.glows.moving(now) {
+            window.request_animation_frame();
+        }
+        Sections::new(of(), &self.glows, now)
+    }
+
     /// The process hierarchy and its columns.
-    fn tree(&self, width: Pixels, cx: &mut Context<Self>) -> ColumnTree {
-        let colors = &cx.theme().colors;
+    fn tree(&mut self, width: Pixels, window: &Window, cx: &mut Context<Self>) -> ColumnTree {
+        let sections = Rc::new(self.sections(window));
+        let (lines, tints) = (sections.clone(), sections.clone());
+        let (hovered, hover) = (self.table.clone(), cx.entity());
+        let colors = cx.theme().colors.clone();
         let quiet = colors.fg_subtle;
         let painter = Rc::new(Painter {
             table: self.table.clone(),
@@ -248,9 +280,6 @@ impl Processes {
         let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
         let small = cx.theme().text_size(TextSize::Xs);
         let (labels, cells) = (painter.clone(), painter);
-        let sections = self.table.clone();
-        let columns = columns(width, colors);
-        let after = section::past_names(&columns);
         let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
         let chosen = self.table.chosen.clone();
         ColumnTree::new("processes", rows)
@@ -258,11 +287,21 @@ impl Processes {
                 // Over the labels, past the chevrons.
                 title.pl_2().text_size(small).text_color(quiet)
             })
-            .columns(columns.into_iter().map(|column| column.text_size(small)))
+            .columns(
+                columns(width, &colors)
+                    .into_iter()
+                    .map(|column| column.text_size(small)),
+            )
             .label(move |row, _, _| labels.label(row))
-            .above(section::OVER, move |row, _, cx| {
-                let section = sections.rows[row].section.as_ref()?;
-                Some(section::line(section, row, after, cx))
+            .above(section::OVER, move |row, _, cx| lines.line(row, cx))
+            .behind(move |row, _, cx| tints.tint(row, cx))
+            .on_hover(move |row, over, _, cx| {
+                let key = hovered.rows[row].key.clone();
+                let section = sections.of(row).cloned();
+                hover.update(cx, |this, cx| {
+                    this.glows.hover(key, over, section, Instant::now());
+                    cx.notify();
+                });
             })
             .cell(move |row, column, _, cx| cells.cell(row, column, cx))
             .selected(self.table.selected)
@@ -308,20 +347,29 @@ impl Press {
 
 /// The icon in its own slot and the label as one run of text, so a long name is
 /// shortened as a whole.
-pub(super) fn row_label(icon: char, label: &[Span], color: impl Fn(Tone) -> Hsla) -> AnyElement {
+pub(super) fn row_label(
+    icon: char,
+    label: &[Span],
+    colors: &Palette,
+    color: impl Fn(Tone) -> Hsla,
+) -> AnyElement {
+    let name = |on| match on {
+        Tone::Idle => idle_name(colors),
+        on => color(on),
+    };
     let runs = label
         .iter()
         .map(|span| TextRun {
             len: span.text.len(),
             font: gpui::font(FONT),
-            color: color(span.tone),
+            color: name(span.tone),
             background_color: None,
             underline: None,
             strikethrough: None,
         })
         .collect();
     let text: String = label.iter().map(|span| span.text.as_str()).collect();
-    let main = label.first().map_or(Tone::Muted, |span| span.tone);
+    let main = label.first().map_or(Tone::Idle, |span| span.tone);
     div()
         .flex()
         .child(
@@ -369,7 +417,7 @@ impl Painter {
 
     fn label(&self, at: usize) -> AnyElement {
         let row = &self.table.rows[at];
-        row_label(row.icon, &row.label, |on| self.color(at, on))
+        row_label(row.icon, &row.label, &self.colors, |on| self.color(at, on))
     }
 
     fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
@@ -403,8 +451,8 @@ impl Painter {
         let samples = self.monitor.read(cx).recent(&row.group);
         // Idle groups stay quiet, as their labels do.
         let color = match row.tone() {
-            Tone::Muted if selected => self.colors.fg_subtle,
-            Tone::Muted => self.colors.border_strong,
+            Tone::Idle if selected => self.colors.fg_subtle,
+            Tone::Idle => self.colors.border_strong,
             _ => Hue::Cpu.color(&self.colors),
         };
         div()
@@ -451,7 +499,7 @@ impl Render for Processes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh(cx);
         let width = window.viewport_size().width;
-        let tree = self.tree(details::list_width(width), cx);
+        let tree = self.tree(details::list_width(width), window, cx);
         let request = self.menu.as_mut().and_then(RowMenu::request);
         let tree = ContextMenu::new("row-menu", self.menu(cx))
             .manual(request)
@@ -477,6 +525,14 @@ impl Render for Processes {
             Some(at) => panel.aside(format!("at {}", format::clock(at))),
             None => panel,
         };
-        details::with(panel, &self.table.details, &self.details, width, cx)
+        let history = self.history(cx);
+        details::with(
+            panel,
+            &self.table.details,
+            history,
+            &self.details,
+            width,
+            cx,
+        )
     }
 }

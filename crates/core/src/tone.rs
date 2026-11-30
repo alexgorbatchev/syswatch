@@ -17,6 +17,8 @@ pub enum Tone {
     Primary,
     /// Present but not competing for attention.
     Muted,
+    /// What something that uses little is called.
+    Idle,
     Good,
     Warn,
     Critical,
@@ -41,7 +43,7 @@ impl Tone {
         match pct {
             Some(pct) if pct >= CPU_WARN => Self::Critical,
             Some(pct) if pct >= LABEL_ACTIVE => Self::Primary,
-            _ => Self::Muted,
+            _ => Self::Idle,
         }
     }
 
@@ -72,10 +74,10 @@ mod tests {
         assert_eq!(Tone::cpu(29.9), Tone::Good);
         assert_eq!(Tone::cpu(30.0), Tone::Warn);
         assert_eq!(Tone::cpu(70.0), Tone::Critical);
-        assert_eq!(Tone::label(Some(9.9)), Tone::Muted);
+        assert_eq!(Tone::label(Some(9.9)), Tone::Idle);
         assert_eq!(Tone::label(Some(10.0)), Tone::Primary);
         assert_eq!(Tone::label(Some(30.0)), Tone::Critical);
-        assert_eq!(Tone::label(None), Tone::Muted);
+        assert_eq!(Tone::label(None), Tone::Idle);
         assert_eq!(Tone::memory(GIB - 1), Tone::Muted);
         assert_eq!(Tone::memory(GIB), Tone::Memory);
         assert_eq!(Tone::pressure(9.9), Tone::Primary);

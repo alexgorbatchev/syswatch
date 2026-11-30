@@ -146,6 +146,18 @@ fn details_are_beside_the_list_or_under_it(cx: &mut TestAppContext) {
     let list = cx.debug_bounds("panel-Processes").unwrap();
     let panel = cx.debug_bounds("panel-Details").unwrap();
     assert!(panel.left() > list.right() && panel.top() == list.top());
+    let title = cx.debug_bounds("details-title").unwrap();
+    let (cpu, memory) = (
+        cx.debug_bounds("details-CPU").unwrap(),
+        cx.debug_bounds("details-Memory").unwrap(),
+    );
+    assert!(cpu.top() > title.bottom() && cpu.top() == memory.top());
+    assert!(
+        memory.right() < panel.right() - px(20.),
+        "clear of the scrollbar"
+    );
+    let history = cx.debug_bounds("details-history").expect("a group's CPU");
+    assert!(history.top() > cpu.bottom());
     cx.simulate_resize(size(px(800.), px(1100.)));
     cx.run_until_parked();
     let list = cx.debug_bounds("panel-Processes").unwrap();
@@ -154,6 +166,11 @@ fn details_are_beside_the_list_or_under_it(cx: &mut TestAppContext) {
     assert!(panel.bottom() <= px(1100.));
     cx.simulate_keystrokes("shift-down");
     assert_eq!(details(&view, cx).title, "2 rows");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("details-history").is_none(),
+        "two have none"
+    );
 }
 
 #[gpui::test]

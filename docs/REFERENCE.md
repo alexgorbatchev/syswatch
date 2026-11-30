@@ -276,7 +276,7 @@ with one PID become that process.
 - **CPU history** is a top-level row's. Deeper rows have none, and idle rows draw it
   in gray.
 
-Labels are gray below 10% CPU, normal from 10% and red from 30%. Container IDs,
+Labels are light gray below 10% CPU, normal from 10% and red from 30%. Container IDs,
 `(deleted)` and `[system]` stay gray. `(deleted)` means the running executable
 was removed or replaced on disk.
 
@@ -290,11 +290,12 @@ band repositories come first; rows then sort by name, with `~` paths first. The
 selection follows its process: into a group when a singleton becomes one, or to a
 nearby row when it exits.
 
-In the app a line with a title marks where each of these groups begins: a CPU band
-such as `40–45% CPU` or `Under 5% CPU`, and `System`. A shorter, fainter line titled
-`Folders and apps` parts them from the repositories of the same band. In All Hosts
-the band is that of the host that is busiest with the row. The lines take no rows,
-so the list keeps its height as bands come and go.
+In the app a line with a small title over the names marks where each of these groups
+begins: a CPU band such as `40–45% CPU` or `Under 5% CPU`, and `System`. A fainter line
+titled `Folders and apps` parts them from the repositories of the same band. The group
+under the pointer lights up as a whole. In All Hosts the band is that of the host that
+is busiest with the row. The lines take no rows, so the list keeps its height as bands
+come and go.
 
 `[system]` marks rows made only of operating system and session helpers such as
 systemd, sshd, ssh-agent, gpg-agent and D-Bus. Executable names decide, not
@@ -337,7 +338,11 @@ as host processes.
 
 ### Details
 
-Details tell what the selected row is and uses. What is not known is left out.
+Details tell what the selected row is and uses. What is not known is left out. CPU,
+memory and GPU come first, as parts of what the machine has, with the CPU history of a
+top-level row. Each of the busiest processes has a bar of its part of the row's CPU.
+Paths show what they end with over where that is, which is cut at its start; point at
+one, or at a command, for a button that copies it whole.
 
 - **A process**: its PID, parent, owning tool and user; its state, CPU, memory, disk
   activity, GPU and threads; peak, swapped and reserved memory; how long it has run; its
@@ -346,6 +351,7 @@ Details tell what the selected row is and uses. What is not known is left out.
   busiest five, every checkout of a repository and the programs.
 - **Several rows**: the same for all of them, each process counted once though one row
   holds another.
+- **All Hosts**: the CPU, memory and processes of a row on each host.
 
 ## Command
 
