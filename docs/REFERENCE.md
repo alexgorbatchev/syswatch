@@ -396,7 +396,8 @@ open. `Esc` shows all rows again, and what was selected before.
 
 ### Details
 
-Details tell what the selected row is and uses. What is not known is left out, and what
+Drag the edge between a list and the details beside it to change how wide they are. All
+lists keep that width, also the next time the app runs. Details tell what the selected row is and uses. What is not known is left out, and what
 is shown stays where it is as use changes.
 
 - **Every row**: its name, cut at its start where it does not fit; what sort of thing it

@@ -81,6 +81,9 @@ impl Default for HistorySettings {
 #[serde(default)]
 pub struct Settings {
     pub history: HistorySettings,
+    /// How wide the details are beside a list, where that was changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details_width: Option<u32>,
 }
 
 /// The file that keeps settings.
@@ -111,6 +114,7 @@ impl SettingsFile {
         let settings: Settings = serde_json::from_slice(&text)?;
         Ok(Settings {
             history: settings.history.within_limits(),
+            ..settings
         })
     }
 
@@ -150,9 +154,14 @@ mod tests {
                 every_secs: 10,
                 keep_secs: 900,
             },
+            details_width: Some(480),
         };
         file.save(&settings).unwrap();
         assert_eq!(file.load().unwrap(), settings);
+        file.save(&Settings::default()).unwrap();
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        assert!(!text.contains("details_width"), "what is not set: {text}");
+        assert_eq!(file.load().unwrap(), Settings::default());
         assert!(SettingsFile::of_user()
             .is_none_or(|file| file.path().ends_with("syswatch/settings.json")));
     }

@@ -147,7 +147,10 @@ impl MainWindow {
             this.show_fleet(cx);
         })
         .detach();
-        let fleet = cx.new(|_| Fleet::new());
+        let fleet = {
+            let preferences = preferences.clone();
+            cx.new(|_| Fleet::new(preferences))
+        };
         cx.subscribe(&fleet, |this, _, asked: &fleet::Asked, cx| match asked {
             fleet::Asked::Show(id) if id.is_empty() => this.show_this_computer(cx),
             fleet::Asked::Show(id) => this.show_host(id, cx),
@@ -171,6 +174,8 @@ impl MainWindow {
         .detach();
         // A process that ends without dropping this would leave sockets behind.
         cx.on_app_quit(|this, cx| {
+            this.preferences
+                .update(cx, |preferences, _| preferences.settle());
             for machine in this
                 .machines
                 .iter()
@@ -213,7 +218,10 @@ impl MainWindow {
         let history = preferences.read(cx).history();
         monitor.update(cx, |monitor, cx| monitor.keep(history, cx));
         let dashboard = cx.new(|cx| Dashboard::new(monitor.clone(), cx));
-        let processes = cx.new(|cx| Processes::new(monitor.clone(), cx));
+        let processes = {
+            let preferences = preferences.clone();
+            cx.new(|cx| Processes::new(monitor.clone(), preferences, cx))
+        };
         cx.subscribe(&dashboard, |this, _, &Show(view), cx| this.show(view, cx))
             .detach();
         let on = monitor.clone();

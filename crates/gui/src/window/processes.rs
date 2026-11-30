@@ -32,6 +32,7 @@ use crate::command::{Command, View};
 use crate::components::{chart, glyph, Panel, Trace};
 use crate::layout::{GAP, PANEL_PADDING, ROW};
 use crate::monitor::Monitor;
+use crate::preferences::Preferences;
 use crate::theme::{idle_name, selected_tone, tone, Hue};
 use crate::FONT;
 
@@ -78,6 +79,7 @@ pub struct Processes {
     /// What rows rank by while they are not to move.
     held: Option<Arc<Tiers>>,
     finder: Option<Finder<RowKey>>,
+    preferences: Entity<Preferences>,
 }
 
 /// A row's menu: what it was opened on, even when rows move meanwhile.
@@ -99,7 +101,11 @@ impl RowMenu {
 impl EventEmitter<Asked> for Processes {}
 
 impl Processes {
-    pub fn new(monitor: Entity<Monitor>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        monitor: Entity<Monitor>,
+        preferences: Entity<Preferences>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&monitor, |this, _, cx| {
             this.stale = true;
             cx.notify();
@@ -119,6 +125,7 @@ impl Processes {
             over: false,
             held: None,
             finder: None,
+            preferences,
         };
         this.refresh(cx);
         this
@@ -748,8 +755,8 @@ impl Render for Processes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hold(window, cx);
         self.refresh(cx);
-        let width = window.viewport_size().width;
-        let tree = self.tree(details::list_width(width), window, cx);
+        let room = details::Room::of(window, &self.preferences, cx);
+        let tree = self.tree(room.list(), window, cx);
         let request = self.menu.as_mut().and_then(RowMenu::request);
         let tree = ContextMenu::new("row-menu", self.menu(cx))
             .manual(request)
@@ -804,6 +811,7 @@ impl Render for Processes {
             None => panel,
         };
         let source = self.source(cx);
-        details::with(panel, &self.table.details, &self.details, source, width, cx)
+        let (details, state) = (&self.table.details, &self.details);
+        details::with(panel, details, state, source, room, &self.preferences, cx)
     }
 }

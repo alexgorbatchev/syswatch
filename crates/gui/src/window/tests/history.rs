@@ -290,7 +290,7 @@ fn settings_are_changed_saved_and_applied(cx: &mut TestAppContext) {
         every_secs: 30,
         keep_secs: 30 * 60,
     };
-    assert_eq!(file.load().unwrap(), Settings { history });
+    assert_eq!(file.load().unwrap().history, history);
     monitor.read_with(cx, |monitor, _| {
         assert_eq!(monitor.recording.settings(), history);
         assert_eq!(monitor.recording.step(at(0), 1), Some(at(30)), "thinned");

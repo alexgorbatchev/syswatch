@@ -16,8 +16,12 @@ pub const PAGE_CHART: Pixels = px(260.);
 pub const TOOLBAR: Pixels = px(46.);
 /// The process panel with its header and a few rows.
 const PROCESSES: Pixels = px(240.);
-/// The details of the chosen rows, beside the list or under it.
+/// The details of the chosen rows, beside the list or under it. How wide they are is up
+/// to people, within these.
 pub const SIDEBAR: Pixels = px(360.);
+const LEAST_SIDEBAR: Pixels = px(320.);
+/// The list beside them, with what is around it.
+const LEAST_LIST: Pixels = px(600.);
 pub const DETAILS_BELOW: Pixels = px(192.);
 pub const ROOM_FOR_SIDEBAR: Pixels = px(1020.);
 /// A line of a panel's text.
@@ -67,6 +71,11 @@ pub fn tiles_height(machines: usize, width: Pixels) -> Pixels {
     TILE * rows as f32 + GAP * (rows - 1) as f32
 }
 
+/// The details beside a list in a window `width` wide, where `wanted` was asked for.
+pub fn sidebar(wanted: Pixels, width: Pixels) -> Pixels {
+    wanted.min(width - LEAST_LIST - GAP).max(LEAST_SIDEBAR)
+}
+
 /// The least height of a process list with its details.
 pub fn processes_height(width: Pixels) -> Pixels {
     match width >= ROOM_FOR_SIDEBAR {
@@ -107,6 +116,16 @@ mod tests {
     fn details_take_height_where_they_have_no_width() {
         assert_eq!(processes_height(px(1020.)), px(300.));
         assert_eq!(processes_height(px(1019.)), px(444.));
+    }
+
+    #[test]
+    fn details_leave_room_for_the_list() {
+        let width = |wanted, width| f32::from(sidebar(px(wanted), px(width)));
+        assert_eq!(width(360., 1400.), 360.);
+        assert_eq!(width(100., 1400.), 320.);
+        assert_eq!(width(5000., 1400.), 788.);
+        assert_eq!(width(5000., 1020.), 408.);
+        assert_eq!(width(5000., 100.), 320.);
     }
 
     #[test]

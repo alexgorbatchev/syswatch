@@ -9,6 +9,7 @@ use syswatch_core::remote::{HostFile, Ssh};
 use super::*;
 use crate::layout::ROW;
 
+mod edge;
 mod find;
 mod fleet;
 mod history;

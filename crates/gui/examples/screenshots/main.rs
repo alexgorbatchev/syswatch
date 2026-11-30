@@ -45,6 +45,8 @@ enum Do {
     Offer,
     /// Show a past of three quarters of an hour.
     Past,
+    /// Have the details this wide.
+    Width(f32),
     /// Point at a place of the window.
     Point(f32, f32),
     /// Press it there.
@@ -139,7 +141,11 @@ fn main() -> anyhow::Result<()> {
             name if name.starts_with("all-hosts") => fleet.clone(),
             _ => hosts.clone(),
         };
-        let preferences = cx.update(|cx| cx.new(|_| Preferences::new(Some(settings.clone()))));
+        // States share the settings, so this is not kept there.
+        let width_of_its_own = steps.iter().any(|step| matches!(step, Do::Width(_)));
+        let file = (!width_of_its_own).then(|| settings.clone());
+        let preferences = cx.update(|cx| cx.new(|_| Preferences::new(file)));
+        let set = preferences.clone();
         let root = match steps.iter().any(|step| matches!(step, Do::Past)) {
             true => past.clone(),
             false => root,
@@ -183,6 +189,9 @@ fn main() -> anyhow::Result<()> {
                     })
                 })?,
                 Do::Past => {}
+                Do::Width(width) => cx.update(|cx| {
+                    set.update(cx, |set, cx| set.set_details_width(px(width), cx));
+                }),
                 Do::Point(x, y) => point_at((x, y), false, handle, &mut cx)?,
                 Do::Pick(x, y) => point_at((x, y), true, handle, &mut cx)?,
                 Do::Rest => cx.advance_clock(Duration::from_secs(1)),
@@ -265,7 +274,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn states() -> Vec<State> {
-    use Do::{Ask, Host, Measured, Offer, Past, Pick, Point, Press, Rest, Run, Type};
+    use Do::{Ask, Host, Measured, Offer, Past, Pick, Point, Press, Rest, Run, Type, Width};
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
     let toggle = || Run(Command::Move(Step::Toggle));
     let next = || Run(Command::Move(Step::Next(1)));
@@ -347,6 +356,13 @@ fn states() -> Vec<State> {
             LARGE,
             vec![Pick(1138., 558.)],
         ),
+        (
+            "details-wide",
+            dark,
+            LARGE,
+            vec![Width(560.), Point(822., 700.)],
+        ),
+        ("details-slim", light, LARGE, vec![Width(0.)]),
         (
             "section",
             dark,

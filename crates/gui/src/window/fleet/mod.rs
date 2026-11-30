@@ -23,6 +23,7 @@ use crate::command::Command;
 use crate::components::scrolled;
 use crate::layout::{processes_height, tiles_across, tiles_height, GAP, ROW, TILE};
 use crate::monitor::{Monitor, Standing};
+use crate::preferences::Preferences;
 use crate::window::details;
 use crate::window::finder::Finder;
 use crate::window::processes::{holds, Press};
@@ -76,6 +77,7 @@ pub struct Fleet {
     /// What the rows of each machine rank by while they are not to move.
     held: Option<HashMap<String, Arc<Tiers>>>,
     finder: Option<Finder<Key>>,
+    preferences: Entity<Preferences>,
 }
 
 impl EventEmitter<Asked> for Fleet {}
@@ -91,7 +93,7 @@ fn name(member: &Member, cx: &gpui::App) -> String {
 }
 
 impl Fleet {
-    pub fn new() -> Self {
+    pub fn new(preferences: Entity<Preferences>) -> Self {
         Self {
             members: Vec::new(),
             active: false,
@@ -111,6 +113,7 @@ impl Fleet {
             over: false,
             held: None,
             finder: None,
+            preferences,
         }
     }
 
@@ -419,9 +422,11 @@ impl Render for Fleet {
             .collect();
         let height = tiles_height(self.members.len(), width);
         let least = processes_height(width);
-        let list = self.list(details::list_width(width), window, cx);
+        let room = details::Room::of(window, &self.preferences, cx);
+        let list = self.list(room.list(), window, cx);
         let source = self.source(cx);
-        let list = details::with(list, &self.table.details, &self.details, source, width, cx);
+        let (details, state) = (&self.table.details, &self.details);
+        let list = details::with(list, details, state, source, room, &self.preferences, cx);
         let content = div()
             .flex()
             .flex_col()

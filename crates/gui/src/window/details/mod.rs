@@ -5,14 +5,16 @@ mod tiles;
 mod tip;
 mod tree;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use ely_core::layout::Scrollbar;
+use ely_core::layout::{resize_edge, Scrollbar};
 use ely_core::primitives::{Icon, IconName};
 use ely_core::theme::{ActiveTheme as _, IconSize, TextSize};
 use gpui::{
-    div, prelude::*, px, App, Axis, Div, FontWeight, Pixels, ScrollHandle, UniformListScrollHandle,
+    div, prelude::*, px, App, Axis, CursorStyle, Div, DragMoveEvent, EmptyView, Entity, FontWeight,
+    Pixels, ScrollHandle, UniformListScrollHandle, Window,
 };
 use syswatch_core::folds::Folds;
 use syswatch_core::panels::RowUse;
@@ -20,7 +22,8 @@ use syswatch_core::process_tree::RowKey;
 use syswatch_core::procs::{Details, ProcessRow};
 
 use crate::components::{glyph, quiet, Panel};
-use crate::layout::{DETAILS_BELOW, GAP, PANEL_PADDING, ROW, SIDEBAR};
+use crate::layout::{self, DETAILS_BELOW, GAP, PANEL_PADDING, ROW};
+use crate::preferences::Preferences;
 use facts::{all_known, known};
 use tiles::{meters, tiles, HIGH, LOW};
 use tip::tip;
@@ -40,11 +43,82 @@ pub(super) fn beside(width: Pixels) -> bool {
     width >= crate::layout::ROOM_FOR_SIDEBAR
 }
 
-/// The width a list gets in a window this wide.
-pub(super) fn list_width(width: Pixels) -> Pixels {
-    match beside(width) {
-        true => width - SIDEBAR - GAP,
-        false => width,
+/// What a list and its details get of a window.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Room {
+    window: Pixels,
+    /// The details, where they are beside the list.
+    sidebar: Option<Pixels>,
+}
+
+impl Room {
+    pub fn of(window: &Window, preferences: &Entity<Preferences>, cx: &App) -> Self {
+        let wanted = preferences.read(cx).details_width();
+        Self::new(window.viewport_size().width, wanted)
+    }
+
+    fn new(window: Pixels, wanted: Pixels) -> Self {
+        let sidebar = beside(window).then(|| layout::sidebar(wanted, window));
+        Self { window, sidebar }
+    }
+
+    /// The width of the list, with what is around it.
+    pub fn list(self) -> Pixels {
+        match self.sidebar {
+            Some(sidebar) => self.window - sidebar - GAP,
+            None => self.window,
+        }
+    }
+
+    fn summary(self) -> Pixels {
+        match self.window < NARROW {
+            true => NARROW_SUMMARY,
+            false => SUMMARY,
+        }
+    }
+
+    /// What a name gets in the tree, before it is indented.
+    fn name(self) -> Pixels {
+        let panel = match self.sidebar {
+            Some(sidebar) => sidebar,
+            None => self.window - GAP * 2. - self.summary() - APART,
+        };
+        panel - PANEL_PADDING * 2. - tree::BESIDE_NAME
+    }
+}
+
+/// The details' edge being dragged.
+#[derive(Default)]
+struct Resize {
+    /// Where the pointer holds it.
+    held: Cell<Pixels>,
+}
+
+/// Between a list and its details, whose width it changes.
+fn edge(cx: &App) -> impl IntoElement {
+    resize_edge("details-edge", Axis::Horizontal, cx)
+        .debug_selector(|| "details-edge".into())
+        // All that is between them.
+        .w(GAP)
+        .on_drag(Resize::default(), |edge, held, _, cx| {
+            edge.held.set(held.x);
+            cx.new(|_| EmptyView)
+        })
+}
+
+/// Follow the pointer that drags the edge.
+fn resize(
+    preferences: Entity<Preferences>,
+) -> impl Fn(&DragMoveEvent<Resize>, &mut Window, &mut App) {
+    move |event, window, cx| {
+        let edge = event.event.position.x - event.drag(cx).held.get();
+        let wanted = event.bounds.right() - edge - GAP;
+        // What the window has no room for is not kept either.
+        let width = layout::sidebar(wanted, window.viewport_size().width);
+        preferences.update(cx, |preferences, cx| {
+            preferences.set_details_width(width, cx);
+        });
+        cx.set_active_drag_cursor_style(CursorStyle::ResizeLeftRight, window);
     }
 }
 
@@ -100,27 +174,33 @@ pub(super) fn with(
     details: &Details,
     state: &State,
     source: Source,
-    width: Pixels,
+    room: Room,
+    preferences: &Entity<Preferences>,
     cx: &App,
 ) -> Div {
     let contents = match details.machines.is_empty() && details.tree.is_empty() {
         true => all_known(details, state, cx),
-        false => tree::tree(details, state, &source, name_room(width), cx),
+        false => tree::tree(details, state, &source, room.name(), cx),
     };
     let tiles = |height| tiles(meters(details, &source, cx), height, cx);
     let panel = Panel::new("Details").headless();
-    let space = div().flex().size_full().gap(GAP);
-    match beside(width) {
-        true => space.child(list.flex_1().h_full()).child(
-            panel
-                .flex_none()
-                .w(SIDEBAR)
-                .h_full()
-                .child(heading(details, cx))
-                .child(tiles(LOW).flex_none())
-                .child(contents.flex_1().min_h_0()),
-        ),
-        false => space
+    let space = div().flex().size_full();
+    match room.sidebar {
+        Some(sidebar) => space
+            .on_drag_move(resize(preferences.clone()))
+            .child(list.flex_1().min_w_0().h_full())
+            .child(edge(cx))
+            .child(
+                panel
+                    .flex_none()
+                    .w(sidebar)
+                    .h_full()
+                    .child(heading(details, cx))
+                    .child(tiles(LOW).flex_none())
+                    .child(contents.flex_1().min_h_0()),
+            ),
+        None => space
+            .gap(GAP)
             .flex_col()
             .child(list.flex_1().w_full().min_h_0())
             .child(
@@ -133,7 +213,7 @@ pub(super) fn with(
                         .child(
                             column()
                                 .flex_none()
-                                .w(summary(width))
+                                .w(room.summary())
                                 .gap_2()
                                 .child(heading(details, cx))
                                 .child(tiles(HIGH)),
@@ -142,22 +222,6 @@ pub(super) fn with(
                 ),
             ),
     }
-}
-
-fn summary(width: Pixels) -> Pixels {
-    match width < NARROW {
-        true => NARROW_SUMMARY,
-        false => SUMMARY,
-    }
-}
-
-/// What a name gets in the tree of a window this wide, before it is indented.
-fn name_room(width: Pixels) -> Pixels {
-    let panel = match beside(width) {
-        true => SIDEBAR,
-        false => width - GAP * 2. - summary(width) - APART,
-    };
-    panel - PANEL_PADDING * 2. - tree::BESIDE_NAME
 }
 
 fn column() -> Div {
@@ -253,7 +317,17 @@ mod tests {
 
     #[test]
     fn what_is_inside_gets_more_of_a_narrow_window() {
-        assert!(summary(NARROW - px(1.)) < summary(NARROW));
-        assert!(name_room(NARROW - px(1.)) > name_room(NARROW));
+        let [narrow, wide] = [px(1.), px(0.)].map(|less| Room::new(NARROW - less, px(360.)));
+        assert!(narrow.summary() < wide.summary());
+        assert!(narrow.name() > wide.name());
+    }
+
+    #[test]
+    fn a_wider_panel_has_more_room_for_names_than_the_list() {
+        let room = |wanted| Room::new(px(1400.), px(wanted));
+        let (narrow, wide) = (room(360.), room(460.));
+        assert_eq!(narrow.list() - wide.list(), px(100.));
+        assert_eq!(wide.name() - narrow.name(), px(100.));
+        assert_eq!(Room::new(px(900.), px(460.)).list(), px(900.), "under it");
     }
 }

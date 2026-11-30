@@ -1,8 +1,15 @@
 //! What people set, and how much of the past charts show.
 
-use gpui::Context;
+use std::time::Duration;
+
+use gpui::{px, Context, Pixels, Task};
 use syswatch_core::config::{HistorySettings, Settings, SettingsFile};
 use syswatch_core::process_tree::display_path;
+
+use crate::layout::SIDEBAR;
+
+/// What is dragged is saved once it rests for so long.
+const REST: Duration = Duration::from_millis(500);
 
 pub struct Preferences {
     settings: Settings,
@@ -11,6 +18,8 @@ pub struct Preferences {
     unreadable: Option<String>,
     /// Why the last change could not be saved.
     unsaved: Option<String>,
+    /// Saves what was changed last.
+    saving: Option<Task<()>>,
 }
 
 impl Preferences {
@@ -32,6 +41,7 @@ impl Preferences {
                 .map(|(error, file)| format!("Cannot read {}: {error}", file.path().display())),
             settings,
             unsaved: None,
+            saving: None,
             file,
         }
     }
@@ -56,6 +66,42 @@ impl Preferences {
     /// Use `history` from now on, also where it cannot be saved.
     pub fn set_history(&mut self, history: HistorySettings, cx: &mut Context<Self>) {
         self.settings.history = history;
+        self.save();
+        cx.notify();
+    }
+
+    /// How wide the details are beside a list, where there is room for that.
+    pub fn details_width(&self) -> Pixels {
+        let width = self.settings.details_width;
+        width.map_or(SIDEBAR, |width| px(width as f32))
+    }
+
+    /// Have the details this wide from now on. Saved when that is done changing.
+    pub fn set_details_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        let width = Some(f32::from(width).round() as u32);
+        if self.settings.details_width == width {
+            return;
+        }
+        self.settings.details_width = width;
+        self.saving = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REST).await;
+            // It is gone only with the app, which saves by itself.
+            let _ = this.update(cx, |this, cx| {
+                this.settle();
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Save what is still to be saved.
+    pub fn settle(&mut self) {
+        if self.saving.take().is_some() {
+            self.save();
+        }
+    }
+
+    fn save(&mut self) {
         if let (Some(file), None) = (&self.file, &self.unreadable) {
             let saved = file.save(&self.settings);
             let path = file.path().display();
@@ -63,6 +109,5 @@ impl Preferences {
                 .err()
                 .map(|error| format!("Cannot write {path}: {error}"));
         }
-        cx.notify();
     }
 }
