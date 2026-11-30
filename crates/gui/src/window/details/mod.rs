@@ -27,8 +27,11 @@ use tip::tip;
 
 /// Between the parts.
 const APART: Pixels = px(12.);
-/// The heading and the tiles, beside what is in the row.
+/// The heading and the tiles, beside what is in the row, also where there is little
+/// room.
 const SUMMARY: Pixels = px(330.);
+const NARROW_SUMMARY: Pixels = px(280.);
+const NARROW: Pixels = px(800.);
 /// Icons are wider than their size.
 const ICON: Pixels = px(20.);
 
@@ -130,7 +133,7 @@ pub(super) fn with(
                         .child(
                             column()
                                 .flex_none()
-                                .w(SUMMARY)
+                                .w(summary(width))
                                 .gap_2()
                                 .child(heading(details, cx))
                                 .child(tiles(HIGH)),
@@ -141,11 +144,18 @@ pub(super) fn with(
     }
 }
 
+fn summary(width: Pixels) -> Pixels {
+    match width < NARROW {
+        true => NARROW_SUMMARY,
+        false => SUMMARY,
+    }
+}
+
 /// What a name gets in the tree of a window this wide, before it is indented.
 fn name_room(width: Pixels) -> Pixels {
     let panel = match beside(width) {
         true => SIDEBAR,
-        false => width - GAP * 2. - SUMMARY - APART,
+        false => width - GAP * 2. - summary(width) - APART,
     };
     panel - PANEL_PADDING * 2. - tree::BESIDE_NAME
 }
@@ -224,7 +234,10 @@ fn heading(details: &Details, cx: &App) -> Div {
                     .font_weight(FontWeight::BOLD),
             ),
         )
-        .child(kind.text_size(theme.text_size(TextSize::Xs)))
+        // Nothing may be selected.
+        .children(
+            (!details.title.is_empty()).then(|| kind.text_size(theme.text_size(TextSize::Xs))),
+        )
 }
 
 /// A thumb of a list's own rows, under their titles.
@@ -232,4 +245,15 @@ fn rows_thumb(scroll: &UniformListScrollHandle) -> Div {
     let state = scroll.0.borrow();
     let bar = Scrollbar::new("inside-bar", &state.base_handle, Axis::Vertical);
     thumb(bar, ROW)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_inside_gets_more_of_a_narrow_window() {
+        assert!(summary(NARROW - px(1.)) < summary(NARROW));
+        assert!(name_room(NARROW - px(1.)) > name_room(NARROW));
+    }
 }

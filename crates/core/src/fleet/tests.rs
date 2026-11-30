@@ -79,7 +79,7 @@ fn table(snaps: &[Snapshot], state: &mut State) -> Table {
             tiers: &Tiers::NOW,
         })
         .collect();
-    Table::new(&machines, state)
+    Table::new(&machines, None, state)
 }
 
 fn rows(table: &Table) -> Vec<String> {
@@ -228,10 +228,80 @@ fn the_highest_tier_of_any_machine_ranks() {
             tiers,
         })
         .collect();
-    let table = Table::new(&machines, &mut State::default());
+    let table = Table::new(&machines, None, &mut State::default());
     let order: Vec<_> = table.rows.iter().map(Row::text).collect();
     assert_eq!(order[0], "~/notes", "{order:?}");
     assert_eq!(table.rows[0].cpu[1].as_ref().unwrap().text, "0%");
+}
+
+#[test]
+fn rows_of_every_machine_are_found_and_shown_where_they_are() {
+    let snaps = both();
+    let forests: Vec<_> = snaps.iter().map(Forest::new).collect();
+    let machines: Vec<_> = [("", "box"), ("mac", "build-mac")]
+        .into_iter()
+        .enumerate()
+        .map(|(at, (id, name))| Machine {
+            id,
+            name,
+            snap: &snaps[at],
+            forest: &forests[at],
+            tiers: &Tiers::NOW,
+        })
+        .collect();
+    let mut state = State::default();
+    let mut find = |query: &str| {
+        let query = Query::new(query).expect("words");
+        Table::new(&machines, Some(&query), &mut state)
+    };
+    let table = find("engine cargo");
+    assert_eq!(
+        rows(&table),
+        [
+            "owner/engine › build-mac › ~/src/engine › cargo | - 61%",
+            "owner/engine › box › ~/engine › cargo | 12% -",
+        ]
+    );
+    assert_eq!(table.details.title, "cargo");
+    assert_eq!(table.subject.as_ref().unwrap().label, "cargo");
+    assert!(table.of.unwrap() > 10);
+    assert!(table
+        .rows
+        .iter()
+        .all(|row| !row.expandable && row.section.is_none()));
+    let process = table.rows[1].key.clone();
+    let host = find("^build-mac$").rows[0].clone();
+    assert!(!host.expandable && host.section.is_none());
+    let host = host.key;
+    let work = find("^owner/site$").rows[0].key.clone();
+    let alone = find("qemu")
+        .rows
+        .iter()
+        .find(|row| matches!(row.key, Key::Row(..)))
+        .unwrap()
+        .key
+        .clone();
+    assert!(find("zzzz").rows.is_empty());
+    for (key, depth) in [(process, 3), (host, 1), (work, 0), (alone, 2)] {
+        let mut state = State::default();
+        state.reveal(&machines, &key);
+        state.choose(key.clone());
+        let table = Table::new(&machines, None, &mut state);
+        let row = &table.rows[table.selected.unwrap()];
+        assert_eq!((&row.key, row.depth), (&key, depth), "{:?}", rows(&table));
+    }
+    // What is gone opens nothing.
+    let mut state = State::default();
+    for key in [
+        Key::Row("gone".into(), RowKey::Process(1, None)),
+        Key::Row("mac".into(), RowKey::Process(1, None)),
+    ] {
+        state.reveal(&machines, &key);
+    }
+    let open = Table::new(&machines, None, &mut state);
+    assert!(open.rows.iter().all(|row| row.depth == 0));
+    state.clear();
+    assert_eq!(Table::new(&machines, None, &mut state).selected, Some(0));
 }
 
 #[test]
@@ -404,7 +474,7 @@ fn the_selection_moves_and_stays_near_what_is_gone() {
     );
     // Nothing is left.
     let mut none = State::default();
-    let empty = Table::new(&[], &mut none);
+    let empty = Table::new(&[], None, &mut none);
     assert_eq!((empty.selected, empty.rows.len()), (None, 0));
     none.step(&empty, Step::Next(1), false);
     assert_eq!(none.selected, None);

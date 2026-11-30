@@ -11,6 +11,7 @@ mod dashboard;
 mod desktop;
 mod details;
 mod ending;
+mod finder;
 mod fleet;
 mod host_bar;
 mod host_form;
@@ -36,11 +37,12 @@ use gpui::{
 };
 use syswatch_core::fleet::Subject as AcrossHosts;
 use syswatch_core::format;
+use syswatch_core::process_tree::Step;
 use syswatch_core::remote::{Host, Status};
 use syswatch_core::signal::Signal;
 
 use crate::command::{
-    command, AddHost, CloseWindow, Command, ManageHosts, Minimize, Show, ShowSettings,
+    command, AddHost, CloseWindow, Command, Finding, ManageHosts, Minimize, Show, ShowSettings,
     ShowShortcuts, TogglePause, View,
 };
 use crate::components::scrolled;
@@ -334,6 +336,10 @@ impl MainWindow {
         if (self.covered || lent(window, cx)) && !closes {
             return;
         }
+        // What is looked for is typed.
+        if self.finding(window, cx) {
+            return;
+        }
         cx.stop_propagation();
         self.run(command, window, cx);
     }
@@ -342,6 +348,11 @@ impl MainWindow {
         match command {
             Command::Show(view) => self.show(view, cx),
             Command::Back if self.dialog.is_some() => self.close_dialog(cx),
+            Command::Back if self.found(cx) => self.run(Command::Unfind, window, cx),
+            Command::Move(Step::Toggle) if self.found(cx) => {
+                self.run(Command::Reveal, window, cx);
+            }
+            Command::Find | Command::Reveal | Command::Unfind => self.find(command, window, cx),
             Command::Back if self.view == View::AllHosts => self.show(View::Overview, cx),
             Command::Back if self.monitor().read(cx).look().is_some() => self.look_at_now(cx),
             Command::Back => self.show(View::Overview, cx),
@@ -380,6 +391,49 @@ impl MainWindow {
                 .processes()
                 .clone()
                 .update(cx, |processes, cx| processes.run(command, cx)),
+        }
+    }
+
+    /// Look for rows of the list, or no longer.
+    fn find(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_list() {
+            self.show(View::Processes, cx);
+        }
+        match self.view {
+            View::AllHosts => self
+                .fleet
+                .update(cx, |fleet, cx| fleet.find(command, window, cx)),
+            _ => self.processes().clone().update(cx, |processes, cx| {
+                processes.find(command, window, cx);
+            }),
+        }
+    }
+
+    /// Whether the view has a list.
+    fn has_list(&self) -> bool {
+        matches!(self.view, View::Overview | View::Processes | View::AllHosts)
+    }
+
+    /// Whether the list shown is of rows that were looked for.
+    fn found(&self, cx: &App) -> bool {
+        match self.view {
+            View::AllHosts => self.fleet.read(cx).finds(),
+            _ => self.has_list() && self.processes().read(cx).finds(),
+        }
+    }
+
+    /// Whether the keys are for a field that rows are looked for with.
+    fn finding(&self, window: &Window, cx: &App) -> bool {
+        let mut lists = self.machines.iter().map(|machine| &machine.processes);
+        self.fleet.read(cx).has_keys(window, cx)
+            || lists.any(|list| list.read(cx).has_keys(window, cx))
+    }
+
+    /// Whether that field is shown.
+    fn finding_here(&self, window: &Window, cx: &App) -> bool {
+        match self.view {
+            View::AllHosts => self.fleet.read(cx).has_keys(window, cx),
+            _ => self.has_list() && self.processes().read(cx).has_keys(window, cx),
         }
     }
 
@@ -883,6 +937,12 @@ impl Render for MainWindow {
         if std::mem::replace(&mut self.covered, dialog.is_some()) && dialog.is_none() {
             window.focus(&self.focus, cx);
         }
+        // So they are once another view is shown. Looking at the lists for that draws
+        // the window anew whenever they change, so not while it has the keys itself.
+        let away = window.focused(cx).is_some_and(|keys| keys != self.focus);
+        if away && self.finding(window, cx) && !self.finding_here(window, cx) {
+            window.focus(&self.focus, cx);
+        }
         let floating = matches!(
             window.window_decorations(),
             Decorations::Client { tiling } if !tiling.is_tiled()
@@ -894,6 +954,12 @@ impl Render for MainWindow {
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::on_key))
                 .on_action(cx.listener(|this, &Show(view), _, cx| this.show(view, cx)))
+                .on_action(cx.listener(|this, &Finding(command), window, cx| {
+                    // A dialog or a menu is over the list.
+                    if !this.covered && !lent(window, cx) {
+                        this.run(command, window, cx);
+                    }
+                }))
                 .on_action(cx.listener(|this, _: &TogglePause, window, cx| {
                     this.run(Command::Pause, window, cx)
                 }))

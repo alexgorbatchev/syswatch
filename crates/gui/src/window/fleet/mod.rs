@@ -24,6 +24,7 @@ use crate::components::scrolled;
 use crate::layout::{processes_height, tiles_across, tiles_height, GAP, ROW, TILE};
 use crate::monitor::{Monitor, Standing};
 use crate::window::details;
+use crate::window::finder::Finder;
 use crate::window::processes::{holds, Press};
 use crate::window::section::{self, Glows};
 use crate::TICK_MS;
@@ -74,6 +75,7 @@ pub struct Fleet {
     over: bool,
     /// What the rows of each machine rank by while they are not to move.
     held: Option<HashMap<String, Arc<Tiers>>>,
+    finder: Option<Finder<Key>>,
 }
 
 impl EventEmitter<Asked> for Fleet {}
@@ -108,6 +110,7 @@ impl Fleet {
             glows: Glows::default(),
             over: false,
             held: None,
+            finder: None,
         }
     }
 
@@ -161,12 +164,13 @@ impl Fleet {
         }));
     }
 
-    fn rebuild(&mut self, cx: &mut Context<Self>) {
-        self.due = None;
-        if !self.active {
-            return;
-        }
-        self.rebuilt = Some(cx.background_executor().now());
+    /// Do something with the machines that are measured. Tells their names and
+    /// identities too.
+    fn with_machines<T>(
+        &mut self,
+        cx: &App,
+        then: impl FnOnce(&[Machine<'_>], &mut Self) -> T,
+    ) -> (Vec<(String, String)>, T) {
         let mut columns = Vec::new();
         let mut snaps = Vec::new();
         for member in &self.members {
@@ -195,7 +199,71 @@ impl Fleet {
                 tiers,
             })
             .collect();
-        let table = Table::new(&machines, &mut self.state);
+        let done = then(&machines, self);
+        (columns, done)
+    }
+
+    /// Whether only rows that were looked for are shown.
+    pub(super) fn finds(&self) -> bool {
+        self.finder.is_some()
+    }
+
+    /// Whether the keys are for what is looked for.
+    pub(super) fn has_keys(&self, window: &Window, cx: &App) -> bool {
+        let finder = self.finder.as_ref();
+        finder.is_some_and(|finder| finder.is_focused(window, cx))
+    }
+
+    /// Look for rows, show the one that was found where it is, or show all again.
+    pub(super) fn find(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match (command, self.finder.take()) {
+            (Command::Find, Some(finder)) => {
+                finder.focus(window, cx);
+                self.finder = Some(finder);
+            }
+            (Command::Find, None) => {
+                let changed = |this: &mut Self, query, cx: &mut Context<Self>| {
+                    if let Some(finder) = &mut this.finder {
+                        finder.query = query;
+                    }
+                    // The best is the first.
+                    this.state.clear();
+                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    this.rebuild(cx);
+                };
+                let before = self.state.selected.clone();
+                self.finder = Some(Finder::new(before, changed, window, cx));
+            }
+            (_, None) => return,
+            (Command::Reveal, Some(finder)) if !self.table.rows.is_empty() => {
+                finder.close(window, cx);
+                if let Some(key) = self.state.selected.clone() {
+                    self.with_machines(cx, |machines, this| this.state.reveal(machines, &key));
+                }
+            }
+            (_, Some(finder)) => {
+                if let Some(before) = finder.close(window, cx) {
+                    self.state.choose(before);
+                }
+            }
+        }
+        self.rebuild(cx);
+        if self.finder.is_none() {
+            self.reveal();
+        }
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.due = None;
+        if !self.active {
+            return;
+        }
+        self.rebuilt = Some(cx.background_executor().now());
+        let (columns, table) = self.with_machines(cx, |machines, this| {
+            let query = this.finder.as_ref();
+            let query = query.and_then(|finder| finder.query.as_ref());
+            Table::new(machines, query, &mut this.state)
+        });
         // What is kept is of one row.
         if !table.details.of_same(&self.table.details) {
             self.details = details::State::default();

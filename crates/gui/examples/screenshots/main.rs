@@ -33,6 +33,8 @@ use syswatch_gui::window::MainWindow;
 enum Do {
     Run(Command),
     Press(&'static str),
+    /// Type into what has the keys.
+    Type(&'static str),
     /// Show a host whose connection stands so, measured before or not.
     Host(&'static str, Status, bool),
     /// Have `ssh` ask something about the host shown.
@@ -168,6 +170,18 @@ fn main() -> anyhow::Result<()> {
                         press(key, handle, &mut cx)?;
                     }
                 }
+                Do::Type(text) => cx.update(|cx| {
+                    handle.update(cx, |_, window, cx| {
+                        for character in text.chars() {
+                            let key = Keystroke {
+                                key: character.to_string(),
+                                key_char: Some(character.to_string()),
+                                ..Keystroke::default()
+                            };
+                            window.dispatch_keystroke(key, cx);
+                        }
+                    })
+                })?,
                 Do::Past => {}
                 Do::Point(x, y) => point_at((x, y), false, handle, &mut cx)?,
                 Do::Pick(x, y) => point_at((x, y), true, handle, &mut cx)?,
@@ -251,7 +265,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn states() -> Vec<State> {
-    use Do::{Ask, Host, Measured, Offer, Past, Pick, Point, Press, Rest, Run};
+    use Do::{Ask, Host, Measured, Offer, Past, Pick, Point, Press, Rest, Run, Type};
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
     let toggle = || Run(Command::Move(Step::Toggle));
     let next = || Run(Command::Move(Step::Next(1)));
@@ -285,6 +299,42 @@ fn states() -> Vec<State> {
         ("memory", dark, LARGE, show(View::Memory)),
         ("network", light, LARGE, show(View::Network)),
         ("disk", dark, LARGE, show(View::Disk)),
+        (
+            "find",
+            dark,
+            LARGE,
+            vec![Run(Command::Find), Type("sf ch"), Press("down")],
+        ),
+        (
+            "find-light",
+            light,
+            LARGE,
+            vec![Run(Command::Find), Type("node")],
+        ),
+        (
+            "find-none",
+            dark,
+            LARGE,
+            vec![Run(Command::Find), Type("qqq")],
+        ),
+        (
+            "find-empty",
+            light,
+            (1120., 900.),
+            vec![Run(Command::Find)],
+        ),
+        (
+            "find-narrow",
+            dark,
+            (640., 900.),
+            vec![Run(Command::Show(View::Processes)), Run(Command::Find), Type("store")],
+        ),
+        (
+            "find-hosts",
+            dark,
+            LARGE,
+            all_hosts(vec![Run(Command::Find), Type("api rustc")]),
+        ),
         (
             "details-tooltip",
             dark,

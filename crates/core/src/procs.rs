@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::collect::{ProcTick, Snapshot};
+use crate::finder::{self, Query, Text};
 use crate::format;
 use crate::process_tree::rank::Rank;
 use crate::process_tree::{
@@ -52,6 +53,15 @@ pub struct ProcessRow {
     pub expanded: bool,
     /// Set where it ranks apart from the top-level rows before it.
     pub section: Option<Section>,
+    /// The places of the label's characters that were looked for.
+    pub marks: Vec<usize>,
+}
+
+/// The tone of what a label is of, whatever quieter stands around it.
+pub fn main_tone(label: &[Span]) -> Tone {
+    let tones = || label.iter().map(|span| span.tone);
+    let main = tones().find(|tone| *tone != Tone::Muted);
+    main.or(tones().next()).unwrap_or(Tone::Idle)
 }
 
 impl ProcessRow {
@@ -62,7 +72,7 @@ impl ProcessRow {
 
     /// The label's main tone.
     pub fn tone(&self) -> Tone {
-        self.label.first().map_or(Tone::Idle, |span| span.tone)
+        main_tone(&self.label)
     }
 }
 
@@ -316,6 +326,8 @@ pub struct ProcessTable {
     pub subject: Option<Subject>,
     pub groups: usize,
     pub pids: usize,
+    /// How many rows there are in all, where some of them were looked for.
+    pub of: Option<usize>,
 }
 
 impl ProcessTable {
@@ -330,37 +342,106 @@ impl ProcessTable {
         let tree = Tree::new(snap, forest, GroupMode::Project).ranked(tiers);
         let groups = tree.groups(None);
         let rows = tree.rows(&groups, state);
-        state.apply(state.reconcile(&rows));
-        let selected = (!rows.is_empty()).then(|| state.selected_index(&rows));
+        let shown = present(&tree, &rows, |key| state.expanded.contains(key));
+        let outer = outer(&rows);
+        Self::of(&tree, &groups, (&rows, &outer), shown, state, snap)
+    }
+
+    /// The rows that `query` finds, the best first, whether their branches are open or
+    /// not.
+    pub fn found(
+        snap: &Snapshot,
+        forest: &Forest,
+        tiers: &Tiers,
+        query: &Query,
+        state: &mut TreeState,
+    ) -> Self {
+        let tree = Tree::new(snap, forest, GroupMode::Project).ranked(tiers);
+        let groups = tree.groups(None);
+        let all = tree.expanded_rows(&groups);
+        let within = finder::within(all.iter().map(|row| (row.depth, row.label.as_str())));
+        let texts: Vec<_> = all
+            .iter()
+            .zip(within)
+            .map(|(row, within)| Text {
+                within,
+                label: label(row),
+                pid: row.process.map(|process| process.pid),
+                command: row.process.map(|process| process.cmd.clone()),
+            })
+            .collect();
+        let hits = query.find(&texts);
+        let outer = outer(&all);
+        let outer: Vec<_> = hits.iter().map(|hit| outer[hit.at]).collect();
+        let rows: Vec<_> = hits
+            .iter()
+            .map(|hit| TreeRow {
+                depth: 0,
+                ..all[hit.at].clone()
+            })
+            .collect();
+        let mut shown = present(&tree, &rows, |_| false);
+        for (row, hit) in shown.iter_mut().zip(hits) {
+            (row.label, row.marks) = (hit.label, hit.marks);
+            // They are one after the other, whatever is in them.
+            row.expandable = false;
+            row.section = None;
+        }
+        Self {
+            of: Some(all.len()),
+            ..Self::of(&tree, &groups, (&rows, &outer), shown, state, snap)
+        }
+    }
+
+    /// `shown` stand for `rows`, each of which is in the group with its number in
+    /// `outer`.
+    fn of(
+        tree: &Tree<'_, '_>,
+        groups: &[TreeGroup<'_>],
+        (rows, outer): (&[TreeRow<'_>], &[usize]),
+        shown: Vec<ProcessRow>,
+        state: &mut TreeState,
+        snap: &Snapshot,
+    ) -> Self {
+        state.apply(state.reconcile(rows));
+        let selected = (!rows.is_empty()).then(|| state.selected_index(rows));
         let chosen: Vec<usize> = (0..rows.len())
             .filter(|at| state.is_chosen(&rows[*at].key))
             .collect();
         let of = |at: &[usize]| at.iter().map(|at| &rows[*at]).collect::<Vec<_>>();
+        let group = |at: usize| groups.get(outer[at]);
         Self {
             details: match (selected, chosen.len()) {
                 (Some(index), 0 | 1) => Details {
-                    tree: inside(&tree, group_of(&groups, &rows, index), &rows[index].key),
+                    tree: inside(tree, group(index), &rows[index].key),
                     ..details(&rows[index], snap)
                 },
                 (Some(_), _) => Details {
-                    tree: outermost(&rows, &chosen)
+                    tree: outermost(rows, &chosen)
                         .into_iter()
-                        .flat_map(|at| with(&tree, group_of(&groups, &rows, at), &rows[at].key))
+                        .flat_map(|at| with(tree, group(at), &rows[at].key))
                         .collect(),
                     ..several(&of(&chosen), snap)
                 },
                 (None, _) => Details::default(),
             },
             subject: match (selected, chosen.len()) {
-                (Some(index), 0 | 1) => Some(subject(&rows[index], state)),
+                (Some(index), 0 | 1) => {
+                    let mut subject = subject(&rows[index], state);
+                    if !shown[index].expandable {
+                        subject.open = None;
+                    }
+                    Some(subject)
+                }
                 (Some(index), _) => Some(subjects(&rows[index].key, &of(&chosen))),
                 (None, _) => None,
             },
             chosen,
-            rows: present(&tree, &rows, |key| state.expanded.contains(key)),
+            rows: shown,
             selected,
             groups: groups.len(),
             pids: snap.procs.len(),
+            of: None,
         }
     }
 
@@ -378,14 +459,29 @@ impl ProcessTable {
     }
 }
 
-/// The group a row is in.
-fn group_of<'a, 's>(
-    groups: &'a [TreeGroup<'s>],
-    rows: &[TreeRow<'s>],
-    at: usize,
-) -> Option<&'a TreeGroup<'s>> {
-    let outer = rows[..=at].iter().filter(|row| row.depth == 0).count();
-    groups.get(outer.checked_sub(1)?)
+/// The number of the top-level row that each row is in.
+fn outer(rows: &[TreeRow<'_>]) -> Vec<usize> {
+    let mut top = 0;
+    rows.iter()
+        .map(|row| {
+            top += usize::from(row.depth == 0);
+            top - 1
+        })
+        .collect()
+}
+
+/// The branches that a row is in, the outermost first.
+pub fn branches_over(snap: &Snapshot, forest: &Forest, key: &RowKey) -> Vec<RowKey> {
+    let tree = Tree::new(snap, forest, GroupMode::Project);
+    let mut over: Vec<RowKey> = Vec::new();
+    for row in tree.expanded_rows(&tree.groups(None)) {
+        over.truncate(row.depth);
+        if &row.key == key {
+            return over;
+        }
+        over.push(row.key);
+    }
+    Vec::new()
 }
 
 /// Those of the chosen rows that are in no other.
@@ -577,6 +673,7 @@ fn present(
                 expandable,
                 expanded,
                 section: section(tree, row, &mut before),
+                marks: Vec::new(),
             }
         })
         .collect()

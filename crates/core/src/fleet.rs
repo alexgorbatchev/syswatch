@@ -8,6 +8,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::collect::{ProcTick, Snapshot};
+use crate::finder::{self, Query, Text};
 use crate::format;
 use crate::process_tree::choice::Choice;
 use crate::process_tree::rank::{is_repository, Rank, Section};
@@ -79,6 +80,8 @@ pub struct Row {
     pub expanded: bool,
     /// Set where it ranks apart from the top-level rows before it.
     pub section: Option<Section>,
+    /// The places of the label's characters that were looked for.
+    pub marks: Vec<usize>,
 }
 
 impl Row {
@@ -89,7 +92,7 @@ impl Row {
 
     /// The label's main tone.
     pub fn tone(&self) -> Tone {
-        self.label.first().map_or(Tone::Idle, |span| span.tone)
+        procs::main_tone(&self.label)
     }
 
     /// The machine it uses most of, and how much.
@@ -168,6 +171,46 @@ impl State {
         self.choice().extend(&keys, row);
     }
 
+    /// Choose nothing, so that the first row is.
+    pub fn clear(&mut self) {
+        self.selected = None;
+        self.also.clear();
+        self.previous.clear();
+    }
+
+    /// Open what a row is in.
+    pub fn reveal(&mut self, machines: &[Machine<'_>], key: &Key) {
+        let (id, row) = match key {
+            Key::Work(_) => return,
+            Key::Host(work, _) => {
+                self.work.insert(work.clone());
+                return;
+            }
+            Key::Row(id, row) => (id, row),
+        };
+        let Some(machine) = machines.iter().find(|machine| machine.id == id) else {
+            return;
+        };
+        let over = procs::branches_over(machine.snap, machine.forest, row);
+        let groups = Tree::new(machine.snap, machine.forest, GroupMode::Project).groups(None);
+        let group = groups.iter().find(|group| match over.first() {
+            Some(outer) => outer == &RowKey::Group(group.key.clone()),
+            // One process, which stands for its group.
+            None => group
+                .members
+                .iter()
+                .any(|process| row == &RowKey::Process(process.pid, process.start_time)),
+        });
+        let Some(group) = group else {
+            return;
+        };
+        let work = same(group, machine.snap.host.home.as_deref());
+        self.work.insert(work.clone());
+        self.hosts.insert((work, id.clone()));
+        let tree = self.trees.entry(id.clone()).or_default();
+        tree.expanded.extend(over.into_iter().skip(1));
+    }
+
     /// Add a row to the chosen ones, or leave it out.
     pub fn flip(&mut self, key: Key) {
         self.choice().flip(key);
@@ -240,6 +283,8 @@ pub struct Table {
     /// Top-level rows.
     pub work: usize,
     pub pids: usize,
+    /// How many rows there are in all, where some of them were looked for.
+    pub of: Option<usize>,
 }
 
 /// What can be done with the chosen rows.
@@ -266,6 +311,8 @@ pub struct On {
 /// A row, with what it stands for.
 struct Drawn<'a> {
     row: Row,
+    /// What the row is called, without what else its label tells.
+    name: String,
     /// Each process and the number of its machine.
     of: Vec<(usize, &'a ProcTick)>,
     /// The row of its machine's own tree.
@@ -346,8 +393,9 @@ fn memory(bytes: u64) -> Span {
 }
 
 impl Table {
-    /// The rows `state` shows, which is updated to match what is drawn.
-    pub fn new(machines: &[Machine<'_>], state: &mut State) -> Self {
+    /// The rows `state` shows, which is updated to match what is drawn, or those that
+    /// `query` finds, the best first.
+    pub fn new(machines: &[Machine<'_>], query: Option<&Query>, state: &mut State) -> Self {
         let trees: Vec<_> = machines
             .iter()
             .map(|machine| {
@@ -367,7 +415,7 @@ impl Table {
                 own[*at] = Some(RowKey::Group(group.key.clone()));
             }
             let key = Key::Work(work.key.clone());
-            let expanded = state.is_expanded(&key);
+            let expanded = query.is_some() || state.is_expanded(&key);
             let mut label = vec![Span {
                 text: work.label.clone(),
                 tone: Tone::label(work.busiest()),
@@ -394,7 +442,9 @@ impl Table {
                     section: work
                         .busiest()
                         .and_then(|_| Section::between(before.replace(rank), rank)),
+                    marks: Vec::new(),
                 },
+                name: work.label.clone(),
                 of: work.members(),
                 own: None,
                 group: None,
@@ -406,22 +456,27 @@ impl Table {
             });
             if expanded {
                 for (at, group) in &work.on {
+                    let state = query.is_none().then_some(&*state);
                     on_machine(&mut rows, work, (*at, machines), &trees[*at], group, state);
                 }
             }
+        }
+        let of = query.map(|_| rows.len());
+        if let Some(query) = query {
+            rows = found(query, rows);
         }
         let selected = state.reconcile(&rows);
         let chosen: Vec<usize> = (0..rows.len())
             .filter(|at| state.is_chosen(&rows[*at].row.key))
             .collect();
-        let of: Vec<_> = chosen.iter().map(|at| &rows[*at]).collect();
+        let picked: Vec<_> = chosen.iter().map(|at| &rows[*at]).collect();
         Self {
-            details: match (selected, of.len()) {
+            details: match (selected, picked.len()) {
                 (Some(at), 0 | 1) => details(&rows[at], machines, &trees),
-                (Some(_), _) => several(&of),
+                (Some(_), _) => several(&picked),
                 (None, _) => Details::default(),
             },
-            subject: selected.map(|at| subject(&rows[at].row, &of, machines)),
+            subject: selected.map(|at| subject(&rows[at], &picked, machines)),
             selected,
             chosen,
             work: works.len(),
@@ -430,12 +485,44 @@ impl Table {
                 .map(|machine| machine.snap.procs.len())
                 .sum(),
             rows: rows.into_iter().map(|drawn| drawn.row).collect(),
+            of,
         }
     }
 }
 
 fn tier(machine: &Machine<'_>, group: &TreeGroup<'_>) -> Tier {
     machine.tiers.group(machine.snap, &group.key, &group.totals)
+}
+
+/// The rows that are found, one after the other.
+fn found<'a>(query: &Query, rows: Vec<Drawn<'a>>) -> Vec<Drawn<'a>> {
+    let names = rows
+        .iter()
+        .map(|drawn| (drawn.row.depth, drawn.name.as_str()));
+    let within = finder::within(names);
+    let texts: Vec<_> = rows
+        .iter()
+        .zip(within)
+        .map(|(drawn, within)| {
+            let process = drawn.own.as_ref().and_then(|(_, row)| row.process);
+            Text {
+                within,
+                label: drawn.row.label.clone(),
+                pid: process.map(|process| process.pid),
+                command: process.map(|process| process.cmd.clone()),
+            }
+        })
+        .collect();
+    let mut rows: Vec<_> = rows.into_iter().map(Some).collect();
+    let hits = query.find(&texts).into_iter();
+    hits.filter_map(|hit| {
+        let mut drawn = rows[hit.at].take()?;
+        let row = &mut drawn.row;
+        (row.label, row.marks, row.depth) = (hit.label, hit.marks, 0);
+        (row.expandable, row.expanded, row.section) = (false, false, None);
+        Some(drawn)
+    })
+    .collect()
 }
 
 /// The groups of every machine, the same ones together, in the order of rows.
@@ -483,7 +570,8 @@ fn on_machine<'a>(
     (at, machines): (usize, &[Machine<'_>]),
     tree: &Tree<'a, '_>,
     group: &'a TreeGroup<'a>,
-    state: &State,
+    // Every branch is open without one.
+    state: Option<&State>,
 ) {
     let machine = &machines[at];
     let only = |totals: &Totals, key: &RowKey| {
@@ -494,7 +582,7 @@ fn on_machine<'a>(
         (shares, own)
     };
     let key = Key::Host(work.key.clone(), machine.id.to_owned());
-    let expanded = state.is_expanded(&key);
+    let expanded = state.is_none_or(|state| state.is_expanded(&key));
     let mut label = vec![Span {
         text: machine.name.to_owned(),
         tone: Tone::label(group.totals.cpu_pct),
@@ -517,7 +605,9 @@ fn on_machine<'a>(
             expandable: true,
             expanded,
             section: None,
+            marks: Vec::new(),
         },
+        name: machine.name.to_owned(),
         of: group.members.iter().map(|process| (at, *process)).collect(),
         own: Some((
             at,
@@ -541,10 +631,18 @@ fn on_machine<'a>(
         return;
     }
     let own = RowKey::Group(group.key.clone());
-    let mut tree_state = state.trees.get(machine.id).cloned().unwrap_or_default();
+    let mut tree_state = match state {
+        Some(state) => state.trees.get(machine.id).cloned().unwrap_or_default(),
+        None => TreeState::default(),
+    };
     tree_state.expanded.insert(own.clone());
-    let is_expanded = |key: &RowKey| tree_state.expanded.contains(key);
-    for row in tree.rows(std::slice::from_ref(group), &tree_state) {
+    let is_expanded = |key: &RowKey| state.is_none() || tree_state.expanded.contains(key);
+    let group_alone = std::slice::from_ref(group);
+    let found = match state {
+        Some(_) => tree.rows(group_alone, &tree_state),
+        None => tree.expanded_rows(group_alone),
+    };
+    for row in found {
         // The machine's row stands for the group, unless it is one process.
         let deeper = match row.depth {
             0 if row.key == own => continue,
@@ -565,8 +663,10 @@ fn on_machine<'a>(
                 expandable,
                 expanded: expandable && is_expanded(&row.key),
                 section: None,
+                marks: Vec::new(),
                 key: Key::Row(machine.id.to_owned(), row.key.clone()),
             },
+            name: row.label.clone(),
             of: row.members.iter().map(|process| (at, *process)).collect(),
             own: Some((at, row)),
             group: Some(group),
@@ -629,6 +729,7 @@ fn part(
             expandable: count > 1,
             expanded: false,
             section: None,
+            marks: Vec::new(),
         },
         share: totals.cpu_pct,
         bytes: totals.mem_rss,
@@ -669,13 +770,13 @@ fn several(rows: &[&Drawn<'_>]) -> Details {
     details.add_list(
         "Rows",
         Items::Names,
-        rows.iter().map(|drawn| drawn.row.label[0].text.clone()),
+        rows.iter().map(|drawn| drawn.name.clone()),
     );
     details
 }
 
 fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>], trees: &[Tree<'_, '_>]) -> Details {
-    let label = &drawn.row.label[0].text;
+    let label = &drawn.name;
     let Some((at, row)) = &drawn.own else {
         let kind = match &drawn.row.key {
             Key::Work(GroupKey::Project { .. }) => Kind::Repository,
@@ -713,7 +814,8 @@ fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>], trees: &[Tree<'_, '_>]) 
     details
 }
 
-fn subject(row: &Row, rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Subject {
+fn subject(drawn: &Drawn<'_>, rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Subject {
+    let row = &drawn.row;
     let of = once(rows);
     let on = machines.iter().enumerate().filter_map(|(at, machine)| {
         let mine = of.iter().filter(|(on, _)| *on == at);
@@ -726,7 +828,7 @@ fn subject(row: &Row, rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Subject 
     });
     Subject {
         label: match rows.len() {
-            0 | 1 => row.label[0].text.clone(),
+            0 | 1 => drawn.name.clone(),
             several => format!("{several} rows"),
         },
         path: match &row.key {

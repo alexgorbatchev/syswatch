@@ -41,6 +41,7 @@ the uptime.
 | `[` `]` | Look at an earlier, a later moment |
 | `p` | Pause or resume sampling |
 | `?` | Show or hide the shortcuts |
+| `/` or `Ctrl`/`Cmd`+`F` | Find processes |
 | `↑` `↓` or `k` `j` | Select a process row |
 | `Shift` with `↑` `↓` `Home` `End` | Select every row on the way |
 | `PgUp` `PgDn` | Select a screenful away |
@@ -365,6 +366,33 @@ Membership comes from host cgroups or Docker's `moby` containerd shims, without
 the Docker socket. Docker's daemon, CLI and proxies share the group; unrelated
 containerd workloads do not. Containers inside a virtual machine are not visible
 as host processes.
+
+### Finding
+
+`/`, `Ctrl`/`Cmd`+`F`, the magnifier of the process list or Find Processes in the View
+menu opens a field. What is typed there is found in every row, its branch open or not,
+also on All Hosts. From a view without a list it leads to Processes.
+
+Rows are found as fzf finds lines: by letters in their order, whatever is between them.
+Every word has to match, in any order, in the row's name or in one that it is in:
+`store bun` finds `bun` in `acme/storefront`. Capital letters match only themselves.
+
+| Word | Matches |
+| :--- | :--- |
+| `word` | Its letters, in their order |
+| `'word` | As it is written |
+| `^word`, `word$` | At the start, at the end |
+| `!word` | Not there, nor in what the row is in |
+
+The best come first: rows whose own names match, then those that are in what matches,
+then those whose command has every word as it is written. A process is found by its PID
+too. Each row tells what it is in, with what matched in colour. Where there is no room
+for all of that, what did not match is left out first. Details, the menu, and choosing
+several rows work as they do in the tree.
+
+`↑` and `↓`, `Ctrl`+`P` and `N` or `K` and `J` select, also with `Shift` for several, and
+`PgUp` and `PgDn` by a screenful. `Enter` shows the row in the tree, with what it is in
+open. `Esc` shows all rows again, and what was selected before.
 
 ### Details
 

@@ -44,7 +44,7 @@ fn open_hosts(cx: &mut TestAppContext) -> (Entity<MainWindow>, &mut VisualTestCo
 }
 
 /// Show all hosts, `web` being measured.
-fn open_all(cx: &mut TestAppContext) -> (Entity<MainWindow>, &mut VisualTestContext) {
+pub(super) fn open_all(cx: &mut TestAppContext) -> (Entity<MainWindow>, &mut VisualTestContext) {
     let (view, cx) = open_hosts(cx);
     cx.simulate_keystrokes("0");
     cx.run_until_parked();

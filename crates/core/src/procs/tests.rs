@@ -455,6 +455,82 @@ fn details_have_the_tree_in_the_row_alone() {
     assert_eq!(closed.details.tree.len(), 6);
 }
 
+fn find(query: &str, state: &mut TreeState) -> ProcessTable {
+    let snap = machine();
+    let query = Query::new(query).expect("words");
+    ProcessTable::found(&snap, &Forest::new(&snap), &Tiers::NOW, &query, state)
+}
+
+#[test]
+fn rows_are_found_whether_their_branches_are_open_or_not() {
+    let mut state = TreeState::default();
+    let table = find("repo rust", &mut state);
+    assert_eq!(
+        outline(&table.rows),
+        [
+            "owner/repo › /work/repo › zed › rust-analyzer",
+            "owner/repo › /work/repo › zed › rust-analyzer › rust-analyzer",
+            "owner/repo › /work/repo › zed › rust-analyzer › rust-analyzer",
+        ]
+    );
+    assert_eq!(
+        table.of,
+        Some(ProcessTable::expanded(&machine()).rows.len())
+    );
+    assert!(state.expanded.is_empty(), "and stay so");
+    for row in &table.rows {
+        assert!(!row.expandable && row.section.is_none() && !row.marks.is_empty());
+        assert_ne!(row.tone(), Tone::Muted, "its name's");
+    }
+    assert_eq!(table.selected, Some(0));
+    assert_eq!(table.details.title, "rust-analyzer");
+    assert_eq!(table.details.tree.len(), 2);
+    let subject = table.subject.expect("a row");
+    assert_eq!(subject.label, "rust-analyzer");
+    assert_eq!((subject.open, subject.targets.len()), (None, 2));
+    // The second one is in the group it is in, wherever it is found.
+    let container = find("container", &mut state).rows[0].key.clone();
+    state.choose(container);
+    let table = find("container", &mut state);
+    assert_eq!(table.details.fact("Container"), Some("abcdef123456789"));
+    assert!(!table.details.tree.is_empty(), "what is in it");
+    // Several, each once.
+    let keys: Vec<_> = find("rust", &mut state)
+        .rows
+        .iter()
+        .map(|row| row.key.clone())
+        .collect();
+    state.choose(keys[0].clone());
+    state.extend(&keys, 2);
+    let table = find("rust", &mut state);
+    assert_eq!(table.chosen, [0, 1, 2]);
+    assert_eq!(table.details.fact("Processes"), Some("2"));
+    let none = find("qqqq", &mut state);
+    assert!(none.rows.is_empty() && none.selected.is_none());
+    assert_eq!(none.details, Details::default());
+}
+
+#[test]
+fn a_row_tells_the_branches_it_is_in() {
+    let snap = machine();
+    let forest = Forest::new(&snap);
+    let all = ProcessTable::expanded(&snap).rows;
+    let of = |name: &str| {
+        let at = all.iter().rposition(|row| row.text() == name).unwrap();
+        let over = branches_over(&snap, &forest, &all[at].key);
+        (all[at].depth, over)
+    };
+    let (depth, over) = of("rust-analyzer");
+    assert_eq!(depth, over.len());
+    let mut state = TreeState::default();
+    state.expanded.extend(over);
+    let shown = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
+    assert!(shown.rows.iter().any(|row| row.pid == Some(12)));
+    assert_eq!(of("owner/repo"), (0, Vec::new()));
+    let gone = RowKey::Process(99, None);
+    assert!(branches_over(&snap, &forest, &gone).is_empty());
+}
+
 #[test]
 fn a_group_tells_the_rows_in_it() {
     let snap = machine();

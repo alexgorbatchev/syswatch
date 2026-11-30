@@ -24,6 +24,11 @@ actions!(
 #[action(namespace = syswatch, no_json)]
 pub struct Show(pub View);
 
+/// Do something while rows are looked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Action)]
+#[action(namespace = syswatch, no_json)]
+pub struct Finding(pub Command);
+
 /// What fills the window under the toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum View {
@@ -115,6 +120,12 @@ pub enum Command {
     Collapse,
     /// Open the selected row's menu.
     Menu,
+    /// Look for rows.
+    Find,
+    /// Show the row that was found where it is.
+    Reveal,
+    /// Show every row again.
+    Unfind,
     /// Add a machine reached over SSH.
     AddHost,
     ManageHosts,
@@ -139,6 +150,7 @@ pub const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["right"], "Expand"),
     (&["left"], "Collapse"),
     (&["shift-f10"], "Open the row's menu"),
+    (&["/", "secondary-f"], "Find processes"),
     (&["secondary-n"], "Add a host"),
     (&["secondary-,"], "Settings"),
     (&["?"], "Show these shortcuts"),
@@ -153,9 +165,11 @@ pub fn command(keystroke: &Keystroke) -> Option<Command> {
     if modifiers.platform || modifiers.control || modifiers.alt {
         return None;
     }
-    // Layouts reach `?` through different physical keys, so match what was typed.
-    if keystroke.key_char.as_deref() == Some("?") {
-        return Some(Command::Shortcuts);
+    // Layouts reach `?` and `/` through different physical keys, so match what was typed.
+    match keystroke.key_char.as_deref() {
+        Some("?") => return Some(Command::Shortcuts),
+        Some("/") if keystroke.key != "/" => return Some(Command::Find),
+        _ => {}
     }
     Some(match keystroke.key.as_str() {
         "escape" => Command::Back,
@@ -164,6 +178,7 @@ pub fn command(keystroke: &Keystroke) -> Option<Command> {
         "]" => Command::Later,
         "?" => Command::Shortcuts,
         "/" if modifiers.shift => Command::Shortcuts,
+        "/" => Command::Find,
         "up" if modifiers.shift => Command::Extend(Step::Previous(1)),
         "down" if modifiers.shift => Command::Extend(Step::Next(1)),
         "home" if modifiers.shift => Command::Extend(Step::First),
@@ -196,8 +211,36 @@ macro_rules! secondary {
 
 /// The keys that add a host.
 pub const ADD_HOST_KEYS: &str = secondary!("n");
+/// The keys that look for rows.
+pub const FIND_KEYS: &str = secondary!("f");
 /// The keys that show the settings.
 pub const SETTINGS_KEYS: &str = secondary!(",");
+
+/// Bind what keys do while rows are looked for.
+pub fn bind_finding(cx: &mut App) {
+    // The field's own keys yield to these, which are bound later.
+    let finding =
+        |keys, command| KeyBinding::new(keys, Finding(command), Some("Finder > ElyInput"));
+    let next = Command::Move(Step::Next(1));
+    let previous = Command::Move(Step::Previous(1));
+    cx.bind_keys([
+        KeyBinding::new(FIND_KEYS, Finding(Command::Find), None),
+        finding("down", next),
+        finding("ctrl-n", next),
+        finding("ctrl-j", next),
+        finding("up", previous),
+        finding("ctrl-p", previous),
+        finding("ctrl-k", previous),
+        finding("shift-down", Command::Extend(Step::Next(1))),
+        finding("shift-up", Command::Extend(Step::Previous(1))),
+        finding("pagedown", Command::PageDown),
+        finding("pageup", Command::PageUp),
+        finding("enter", Command::Reveal),
+        finding("escape", Command::Unfind),
+        finding("shift-f10", Command::Menu),
+        finding("menu", Command::Menu),
+    ]);
+}
 
 /// Bind the shortcuts menus show.
 pub fn bind(cx: &mut App) {
@@ -231,6 +274,7 @@ pub fn menus() -> Vec<Menu> {
                 .map(|view| MenuItem::action(view.title(), Show(view)))
                 .chain([
                     MenuItem::separator(),
+                    MenuItem::action("Find Processes", Finding(Command::Find)),
                     MenuItem::action("Pause or Resume", TogglePause),
                 ]),
         ),
@@ -262,6 +306,7 @@ mod tests {
             ("[", Command::Earlier),
             ("]", Command::Later),
             ("shift-/", Command::Shortcuts),
+            ("/", Command::Find),
             ("?", Command::Shortcuts),
             ("up", Command::Move(Step::Previous(1))),
             ("j", Command::Move(Step::Next(1))),
@@ -290,7 +335,7 @@ mod tests {
 
     #[test]
     fn other_keys_do_nothing() {
-        for key in ["x", "q", "7", "8", "alt-p", "ctrl-p", "cmd-1", "/", "f10"] {
+        for key in ["x", "q", "7", "8", "alt-p", "ctrl-p", "cmd-1", "f10"] {
             assert_eq!(parsed(key), None, "{key}");
         }
     }
@@ -300,6 +345,10 @@ mod tests {
         let mut keystroke = Keystroke::parse("shift-ß").unwrap();
         keystroke.key_char = Some("?".into());
         assert_eq!(command(&keystroke), Some(Command::Shortcuts));
+        // As on a German one.
+        let mut keystroke = Keystroke::parse("shift-7").unwrap();
+        keystroke.key_char = Some("/".into());
+        assert_eq!(command(&keystroke), Some(Command::Find));
     }
 
     #[test]

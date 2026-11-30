@@ -12,21 +12,25 @@ use gpui::{
     UniformListScrollHandle, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, Sections as Headers, TreeRow};
+use syswatch_core::finder::{fitted, marked};
 use syswatch_core::format;
 use syswatch_core::panels::RowUse;
 use syswatch_core::process_tree::{RowKey, Step, TreeState};
-use syswatch_core::procs::{self, branches_below, Kind, ProcessRow, ProcessTable, Span, Subject};
+use syswatch_core::procs::{
+    self, branches_below, main_tone, Kind, ProcessRow, ProcessTable, Span, Subject,
+};
 use syswatch_core::row_history::look;
 use syswatch_core::series::Series;
 use syswatch_core::tiers::Tiers;
 use syswatch_core::tone::Tone;
 
 use super::details;
+use super::finder::{self, Finder};
 use super::row_menu::{self, Allowed, Asked};
 use super::section::{self, Glows, Sections};
 use crate::command::{Command, View};
 use crate::components::{chart, glyph, Panel, Trace};
-use crate::layout::ROW;
+use crate::layout::{GAP, PANEL_PADDING, ROW};
 use crate::monitor::Monitor;
 use crate::theme::{idle_name, selected_tone, tone, Hue};
 use crate::FONT;
@@ -35,6 +39,10 @@ use crate::FONT;
 const ICON: Pixels = px(18.);
 const ICON_SIZE: Pixels = px(12.);
 const ICON_GAP: Pixels = px(6.);
+/// What is beside a name in its column.
+const BESIDE_NAME: Pixels = px(77.);
+/// How wide the font's characters are, as a share of its size.
+pub(super) const ADVANCE: f32 = 0.6;
 /// Narrower lists leave out the lines.
 const ROOM_FOR_LINES: Pixels = px(860.);
 
@@ -69,6 +77,7 @@ pub struct Processes {
     over: bool,
     /// What rows rank by while they are not to move.
     held: Option<Arc<Tiers>>,
+    finder: Option<Finder<RowKey>>,
 }
 
 /// A row's menu: what it was opened on, even when rows move meanwhile.
@@ -109,6 +118,7 @@ impl Processes {
             glows: Glows::default(),
             over: false,
             held: None,
+            finder: None,
         };
         this.refresh(cx);
         this
@@ -142,7 +152,14 @@ impl Processes {
             // What is past does not move.
             let held = self.held.as_ref().filter(|_| monitor.look().is_none());
             let tiers = held.unwrap_or(monitor.tiers());
-            let table = ProcessTable::navigable(snap, &forest, tiers, &mut self.tree);
+            let query = self
+                .finder
+                .as_ref()
+                .and_then(|finder| finder.query.as_ref());
+            let table = match query {
+                Some(query) => ProcessTable::found(snap, &forest, tiers, query, &mut self.tree),
+                None => ProcessTable::navigable(snap, &forest, tiers, &mut self.tree),
+            };
             // What is kept is of one row.
             if !table.details.of_same(&self.table.details) {
                 self.details = details::State::default();
@@ -157,6 +174,63 @@ impl Processes {
         if hold != self.held.is_some() {
             self.held = hold.then(|| self.monitor.read(cx).tiers().clone());
             (self.stale, self.changed) = (true, true);
+        }
+    }
+
+    /// Whether only rows that were looked for are shown.
+    pub fn finds(&self) -> bool {
+        self.finder.is_some()
+    }
+
+    /// Whether the keys are for what is looked for.
+    pub fn has_keys(&self, window: &Window, cx: &App) -> bool {
+        let finder = self.finder.as_ref();
+        finder.is_some_and(|finder| finder.is_focused(window, cx))
+    }
+
+    /// Look for rows, show the one that was found where it is, or show all again.
+    pub fn find(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match (command, self.finder.take()) {
+            (Command::Find, Some(finder)) => {
+                finder.focus(window, cx);
+                self.finder = Some(finder);
+            }
+            (Command::Find, None) => {
+                let changed = |this: &mut Self, query, cx: &mut Context<Self>| {
+                    if let Some(finder) = &mut this.finder {
+                        finder.query = query;
+                    }
+                    // The best is the first.
+                    this.tree.clear_selection();
+                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    this.rebuild(cx);
+                };
+                let before = self.tree.selected.clone();
+                self.finder = Some(Finder::new(before, changed, window, cx));
+            }
+            (_, None) => return,
+            (Command::Reveal, Some(finder)) if !self.table.rows.is_empty() => {
+                finder.close(window, cx);
+                self.open_branches_over(cx);
+            }
+            (_, Some(finder)) => {
+                if let Some(before) = finder.close(window, cx) {
+                    self.tree.choose(before);
+                }
+            }
+        }
+        self.rebuild(cx);
+        if self.finder.is_none() {
+            self.reveal();
+        }
+    }
+
+    /// Open what the selected row is in.
+    fn open_branches_over(&mut self, cx: &App) {
+        let monitor = self.monitor.read(cx);
+        if let (Some(key), Some(snap)) = (&self.tree.selected, monitor.shown()) {
+            let over = procs::branches_over(snap, &monitor.forests.get(snap), key);
+            self.tree.expanded.extend(over);
         }
     }
 
@@ -339,10 +413,16 @@ impl Processes {
         let colors = cx.theme().colors.clone();
         let quiet = colors.fg_subtle;
         let columns = columns(width, &colors);
+        let room = {
+            let size = cx.theme().text_size(TextSize::Sm);
+            let size = size.to_pixels(window.rem_size());
+            characters(width, columns.iter().map(|(_, width, _)| *width), size)
+        };
         let painter = Rc::new(Painter {
+            room,
             table: self.table.clone(),
             monitor: self.monitor.clone(),
-            cells: columns.iter().map(|(cell, _)| *cell).collect(),
+            cells: columns.iter().map(|(cell, ..)| *cell).collect(),
             colors: colors.clone(),
         });
         let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
@@ -358,7 +438,7 @@ impl Processes {
             .columns(
                 columns
                     .into_iter()
-                    .map(|(_, column)| column.text_size(small)),
+                    .map(|(.., column)| column.text_size(small)),
             )
             .label(move |row, _, cx| labels.label(row, cx))
             .sections(headers, bar, move |row, held, _, cx| {
@@ -436,7 +516,7 @@ impl Press {
 /// shortened as a whole.
 pub(super) fn row_label(
     icon: char,
-    label: &[Span],
+    (label, marks, room): (&[Span], &[usize], usize),
     colors: &Palette,
     cx: &App,
     color: impl Fn(Tone) -> Hsla,
@@ -445,18 +525,38 @@ pub(super) fn row_label(
         Tone::Idle => idle_name(colors),
         on => color(on),
     };
-    let main = label.first().map_or(Tone::Idle, |span| span.tone);
+    let main = main_tone(label);
     div()
         .flex()
         .child(icon_slot(icon, color(main), cx))
         .child(
-            name_run(label, name)
-                .min_w_0()
-                .overflow_hidden()
-                // What tells names apart is at their ends.
-                .text_ellipsis_start(),
+            match marks.is_empty() {
+                true => name_run(label, name),
+                false => {
+                    let (label, marks) = fitted(label, marks, room);
+                    // Clear on the rows that are chosen too.
+                    let mark = colors.focus.blend(colors.fg.opacity(0.3));
+                    marked_run(&marked(&label, &marks), name, mark)
+                }
+            }
+            .min_w_0()
+            .overflow_hidden()
+            // What tells names apart is at their ends.
+            .text_ellipsis_start(),
         )
         .into_any_element()
+}
+
+/// The characters of a name there is room for beside columns that wide, in a list that is
+/// in a window, or in as much of one as it gets, `width` wide.
+pub(super) fn characters(
+    width: Pixels,
+    columns: impl Iterator<Item = Pixels>,
+    size: Pixels,
+) -> usize {
+    let columns = columns.fold(px(0.), |all, width| all + width);
+    let room = width - (GAP + PANEL_PADDING) * 2. - columns - BESIDE_NAME;
+    (room / (size * ADVANCE)).max(0.) as usize
 }
 
 /// A row's icon in its own slot.
@@ -477,18 +577,35 @@ pub(super) fn row_icon(icon: char, on: Tone, colors: &Palette, cx: &App) -> Div 
 
 /// Names as one run of text on one line.
 pub(super) fn name_run(label: &[Span], color: impl Fn(Tone) -> Hsla) -> Div {
-    let runs = label
+    let parts = label.iter().map(|span| (span, color(span.tone), false));
+    run(parts.collect())
+}
+
+/// The same, with the characters that were looked for in a colour of their own.
+fn marked_run(parts: &[(Span, bool)], color: impl Fn(Tone) -> Hsla, mark: Hsla) -> Div {
+    let parts = parts.iter().map(|(span, marked)| match marked {
+        true => (span, mark, true),
+        false => (span, color(span.tone), false),
+    });
+    run(parts.collect())
+}
+
+fn run(parts: Vec<(&Span, Hsla, bool)>) -> Div {
+    let runs = parts
         .iter()
-        .map(|span| TextRun {
+        .map(|(span, color, marked)| TextRun {
             len: span.text.len(),
-            font: gpui::font(FONT),
-            color: color(span.tone),
+            font: match marked {
+                true => gpui::font(FONT).bold(),
+                false => gpui::font(FONT),
+            },
+            color: *color,
             background_color: None,
             underline: None,
             strikethrough: None,
         })
         .collect();
-    let text: String = label.iter().map(|span| span.text.as_str()).collect();
+    let text: String = parts.iter().map(|(span, ..)| span.text.as_str()).collect();
     div()
         .whitespace_nowrap()
         .child(StyledText::new(SharedString::from(text)).with_runs(runs))
@@ -511,6 +628,8 @@ pub(super) fn key_menu_place(
 /// Draws the tree's labels and cells.
 struct Painter {
     table: Rc<ProcessTable>,
+    /// The characters there is room for in a name.
+    room: usize,
     monitor: Entity<Monitor>,
     cells: Vec<Cell>,
     colors: Palette,
@@ -527,9 +646,8 @@ impl Painter {
 
     fn label(&self, at: usize, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
-        row_label(row.icon, &row.label, &self.colors, cx, |on| {
-            self.color(at, on)
-        })
+        let label = (&*row.label, &*row.marks, self.room);
+        row_label(row.icon, label, &self.colors, cx, |on| self.color(at, on))
     }
 
     fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
@@ -605,23 +723,24 @@ fn tree_row(row: &ProcessRow) -> TreeRow {
 }
 
 /// The columns after the tree, and what they show.
-fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Column)> {
-    let readout = |title: &'static str, width: f32| {
-        Column::new(title, px(width))
+fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
+    let readout = |cell, title: &'static str, width: f32| {
+        let column = Column::new(title, px(width))
             .align(Align::End)
-            .text_color(colors.fg_subtle)
+            .text_color(colors.fg_subtle);
+        (cell, px(width), column)
     };
-    let line = |cell| (cell, Column::new("", px(116.)));
+    let line = |cell| (cell, px(116.), Column::new("", px(116.)));
     let lines = width >= ROOM_FOR_LINES;
     let mut columns = vec![
-        (Cell::Count, readout("Processes", 84.)),
-        (Cell::Pid, readout("PID", 84.)),
-        (Cell::Cpu, readout("CPU", 64.)),
+        readout(Cell::Count, "Processes", 84.),
+        readout(Cell::Pid, "PID", 84.),
+        readout(Cell::Cpu, "CPU", 64.),
     ];
     columns.extend(lines.then(|| line(Cell::CpuLine)));
-    columns.push((Cell::Memory, readout("Memory", 96.)));
+    columns.push(readout(Cell::Memory, "Memory", 96.));
     columns.extend(lines.then(|| line(Cell::MemoryLine)));
-    columns.push((Cell::End, readout("", 10.)));
+    columns.push(readout(Cell::End, "", 10.));
     columns
 }
 
@@ -653,14 +772,33 @@ impl Render for Processes {
         let past = self.monitor.read(cx).look().map(|look| look.at);
         let panel = Panel::new(View::Processes.title())
             .icon(View::Processes.icon(), color)
-            .note(format!(
-                "{} groups · {} processes",
-                self.table.groups, self.table.pids
-            ))
-            .child(div().relative().flex_1().min_h_0().child(tree).child(
-                // Beside the rows, not their titles.
-                div().absolute().top(ROW).bottom_0().right_0().child(bar),
-            ));
+            .note(match self.table.of {
+                Some(all) => finder::count(self.table.rows.len(), all),
+                None => format!(
+                    "{} groups · {} processes",
+                    self.table.groups, self.table.pids
+                ),
+            })
+            .trailing(finder::field(self.finder.as_ref(), cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(tree)
+                    .child(
+                        // Beside the rows, not their titles.
+                        div().absolute().top(ROW).bottom_0().right_0().child(bar),
+                    )
+                    .children(
+                        self.table
+                            .rows
+                            .is_empty()
+                            .then_some(self.table.of)
+                            .flatten()
+                            .map(|_| finder::none(cx)),
+                    ),
+            );
         let panel = match past {
             Some(at) => panel.aside(format!("at {}", format::clock(at))),
             None => panel,

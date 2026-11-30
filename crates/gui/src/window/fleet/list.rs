@@ -23,7 +23,8 @@ use crate::layout::{GAP, PANEL_PADDING, ROW};
 use crate::monitor::Monitor;
 use crate::theme::{selected_tone, tone, Hue};
 use crate::window::ending;
-use crate::window::processes::{key_menu_place, row_label, row_line, Press};
+use crate::window::finder;
+use crate::window::processes::{characters, key_menu_place, row_label, row_line, Press, ADVANCE};
 use crate::window::section::{self, Glows, Sections};
 
 const COUNT: Pixels = px(84.);
@@ -32,8 +33,6 @@ const MEMORY: Pixels = px(100.);
 const MACHINE: Pixels = px(72.);
 /// Between a column's name and the one before it.
 const BETWEEN: Pixels = px(20.);
-/// How wide the font's characters are, as a share of its size.
-const ADVANCE: f32 = 0.6;
 const LAST: Pixels = px(12.);
 /// A line's column.
 const LINE: Pixels = px(88.);
@@ -90,6 +89,8 @@ enum Cell {
 /// Draws the list's labels and cells.
 struct Painter {
     table: Rc<Table>,
+    /// The characters there is room for in a name.
+    room: usize,
     /// The machines and their names.
     machines: Vec<Entity<Monitor>>,
     names: Vec<String>,
@@ -108,9 +109,8 @@ impl Painter {
 
     fn label(&self, at: usize, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
-        row_label(row.icon, &row.label, &self.colors, cx, |on| {
-            self.color(at, on)
-        })
+        let label = (&*row.label, &*row.marks, self.room);
+        row_label(row.icon, label, &self.colors, cx, |on| self.color(at, on))
     }
 
     fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
@@ -195,7 +195,7 @@ fn columns(
     own: Option<(Vec<Pixels>, bool)>,
     size: Pixels,
     colors: &Palette,
-) -> Vec<(Cell, Column)> {
+) -> Vec<(Cell, Pixels, Column)> {
     let readout = |title: String, width: Pixels| {
         Column::new(title, width)
             .align(Align::End)
@@ -206,14 +206,14 @@ fn columns(
             .text_color(colors.fg)
             .font_weight(FontWeight::BOLD)
     };
-    let line = |cell| (cell, Column::new("", LINE));
+    let line = |cell| (cell, LINE, Column::new("", LINE));
     let mut lined = false;
     let mut columns = Vec::new();
     match own {
         Some((widths, lines)) => {
             lined = lines;
             for (at, (name, width)) in names.iter().zip(widths).enumerate() {
-                columns.push((Cell::Cpu(at), cpu(name.clone(), width)));
+                columns.push((Cell::Cpu(at), width, cpu(name.clone(), width)));
                 columns.extend(lines.then(|| line(Cell::CpuLine(at))));
             }
         }
@@ -221,14 +221,14 @@ fn columns(
             // The longest name and its CPU.
             let longest = names.iter().map(|name| name.chars().count()).max();
             let width = taken(longest.unwrap_or_default() + 6, size);
-            columns.push((Cell::Busiest, cpu("Busiest CPU".into(), width)));
+            columns.push((Cell::Busiest, width, cpu("Busiest CPU".into(), width)));
         }
     }
-    columns.push((Cell::Count, readout("Processes".into(), COUNT)));
-    columns.push((Cell::Memory, readout("Memory".into(), MEMORY)));
+    columns.push((Cell::Count, COUNT, readout("Processes".into(), COUNT)));
+    columns.push((Cell::Memory, MEMORY, readout("Memory".into(), MEMORY)));
     columns.extend(lined.then(|| line(Cell::MemoryLine)));
     // Memory does not touch the scrollbar.
-    columns.push((Cell::Last, readout("".into(), LAST)));
+    columns.push((Cell::Last, LAST, readout("".into(), LAST)));
     columns
 }
 
@@ -321,8 +321,12 @@ impl Fleet {
         let names: Vec<_> = self.columns.iter().map(|(name, _)| name.clone()).collect();
         let pixels = |size: TextSize| theme.text_size(size).to_pixels(window.rem_size());
         let own = own_columns(&names, pixels(TextSize::Xs), width);
-        let (cells, titles): (Vec<_>, Vec<_>) = columns(&names, own, pixels(TextSize::Sm), &colors)
+        let columns = columns(&names, own, pixels(TextSize::Sm), &colors);
+        let widths = columns.iter().map(|(_, width, _)| *width);
+        let room = characters(width, widths, pixels(TextSize::Sm));
+        let (cells, titles): (Vec<_>, Vec<_>) = columns
             .into_iter()
+            .map(|(cell, _, column)| (cell, column))
             .unzip();
         // A machine that is gone is left out with its column.
         let machines = self.columns.iter().filter_map(|(_, id)| {
@@ -330,6 +334,7 @@ impl Fleet {
             Some(member.monitor.clone())
         });
         let painter = Rc::new(Painter {
+            room,
             table: self.table.clone(),
             machines: machines.collect(),
             names,
@@ -405,20 +410,49 @@ impl Fleet {
         };
         Panel::new(View::Processes.title())
             .icon(View::Processes.icon(), colors.fg_muted)
-            .note(format!(
-                "{} groups · {} processes · CPU per computer",
-                self.table.work, self.table.pids
-            ))
-            .child(div().relative().flex_1().min_h_0().child(tree).child(
-                // Beside the rows, not their titles.
-                div().absolute().top(ROW).bottom_0().right_0().child(bar),
-            ))
+            .note(match self.table.of {
+                Some(all) => finder::count(self.table.rows.len(), all),
+                None => format!(
+                    "{} groups · {} processes · CPU per computer",
+                    self.table.work, self.table.pids
+                ),
+            })
+            .trailing(finder::field(self.finder.as_ref(), cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(tree)
+                    .child(
+                        // Beside the rows, not their titles.
+                        div().absolute().top(ROW).bottom_0().right_0().child(bar),
+                    )
+                    .children(
+                        self.table
+                            .rows
+                            .is_empty()
+                            .then_some(self.table.of)
+                            .flatten()
+                            .map(|_| finder::none(cx)),
+                    ),
+            )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_have_room_for_what_columns_leave() {
+        let room =
+            |width, columns: &[Pixels]| characters(px(width), columns.iter().copied(), px(12.));
+        let columns = [px(100.), px(60.)];
+        assert_eq!(room(129. + 160. + 72. + 1., &columns), 10);
+        assert_eq!(room(129. + 160. + 72. - 1., &columns), 9);
+        assert_eq!(room(50., &columns), 0);
+    }
 
     #[test]
     fn machines_have_columns_where_their_whole_names_fit() {

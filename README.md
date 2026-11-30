@@ -25,6 +25,7 @@
 - The app samples the machine every second and draws the newest sample at the right edge of every chart. It follows the system's light or dark appearance.
 - Each process belongs to the repository its working directory is in. A helper working in another project counts toward that project.
 - Select a row to see its owners, executables, working directory, owning tool and command. Expand it to see what it is made of.
+- Press `/` to find rows by some of their letters, as fzf does, however deep they are. `Enter` shows one in the tree.
 - Right-click a row to expand it, copy what is known about it, open its folder or end its processes.
 - Pick a computer in the toolbar. Connecting uses your system's `ssh`, with its keys, agent and settings, and asks for passwords in the app.
 - Pick a view in the toolbar, press a card, or press `1`–`6`, and `0` for all hosts. `p` pauses and `?` lists every shortcut.
