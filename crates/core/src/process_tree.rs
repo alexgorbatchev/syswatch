@@ -218,7 +218,7 @@ pub fn matches_filter(p: &ProcTick, needle: &str) -> bool {
 }
 
 /// Compute each history point once on ingestion, not once per row/frame.
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GroupTotals {
     pub application: HashMap<GroupKey, f32>,
     pub project: HashMap<GroupKey, f32>,
@@ -226,7 +226,12 @@ pub struct GroupTotals {
 
 impl GroupTotals {
     pub fn new(snap: &Snapshot) -> Self {
-        let forest = Forest::new(snap);
+        Self::of(snap, &Forest::new(snap))
+    }
+
+    /// As [`Self::new`], with the grouping of the snapshot's processes that a
+    /// view may have made already. Samples of the same processes share it.
+    pub fn of(snap: &Snapshot, forest: &Forest) -> Self {
         let totals = |mode| {
             forest
                 .partition(snap, mode)
@@ -389,22 +394,28 @@ fn fingerprint(snap: &Snapshot) -> u64 {
     hasher.finish()
 }
 
-/// The forest for the most recently displayed process table.
+/// The forests of the processes last asked for: those of the latest sample,
+/// and those of a moment of the past while one is shown beside it.
 #[derive(Default)]
-pub struct ForestCache(RefCell<Option<Rc<Forest>>>);
+pub struct ForestCache(RefCell<[Option<Rc<Forest>>; 2]>);
 
 impl ForestCache {
     pub fn get(&self, snap: &Snapshot) -> Rc<Forest> {
         let fingerprint = fingerprint(snap);
         let mut cached = self.0.borrow_mut();
-        match cached.as_ref() {
-            Some(forest) if forest.fingerprint == fingerprint => Rc::clone(forest),
-            _ => {
-                let forest = Rc::new(Forest::with_fingerprint(fingerprint));
-                *cached = Some(Rc::clone(&forest));
-                forest
+        let is = |forest: &Option<Rc<Forest>>| {
+            let forest = forest.as_ref();
+            forest.is_some_and(|forest| forest.fingerprint == fingerprint)
+        };
+        // The one asked for last comes first, and the other one goes for a new.
+        match cached.iter().position(is) {
+            Some(at) => cached.swap(0, at),
+            None => {
+                cached.swap(0, 1);
+                cached[0] = None;
             }
         }
+        Rc::clone(cached[0].get_or_insert_with(|| Rc::new(Forest::with_fingerprint(fingerprint))))
     }
 }
 

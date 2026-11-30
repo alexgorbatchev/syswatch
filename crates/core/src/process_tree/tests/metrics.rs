@@ -320,3 +320,34 @@ fn several_rows_are_chosen_from_where_the_choice_began() {
     state.step_extending(&[], Step::First);
     assert_eq!(chosen(&state), [3]);
 }
+
+#[test]
+fn the_forest_of_a_shown_moment_stays_while_samples_come() {
+    let cache = ForestCache::default();
+    let of = |pid| snapshot(vec![process(pid, "/bin/browser", 1.0)]);
+    let past = of(1);
+    let shown = cache.get(&past);
+    for pid in 2..6 {
+        let sample = of(pid);
+        let grouped = cache.get(&sample);
+        assert!(Rc::ptr_eq(&grouped, &cache.get(&sample)));
+        assert!(Rc::ptr_eq(&shown, &cache.get(&past)));
+    }
+}
+
+#[test]
+fn totals_with_a_shared_forest_are_those_of_the_sample() {
+    let mut snap = snapshot(vec![
+        process(1, "/bin/browser", 80.0),
+        process(2, "/bin/browser", 40.0),
+        process(3, "/bin/editor", 8.0),
+    ]);
+    let forest = Forest::new(&snap);
+    let before = GroupTotals::of(&snap, &forest);
+    assert_eq!(before, GroupTotals::new(&snap));
+    // The same processes, busy otherwise: grouped as before, added up anew.
+    snap.procs[2].cpu_pct = 64.0;
+    let after = GroupTotals::of(&snap, &forest);
+    assert_eq!(after, GroupTotals::new(&snap));
+    assert_ne!(after, before);
+}

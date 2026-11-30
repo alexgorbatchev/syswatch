@@ -48,8 +48,6 @@ impl Size {
 const SECOND: Duration = Duration::from_secs(1);
 /// Seconds drawn in one run. What happens more rarely is among them.
 const SECONDS: u64 = 5;
-/// Samples from one look at the processes to the next.
-const CYCLE: u32 = 3;
 
 /// What lays text out. macOS gives its own to the main thread only.
 pub type Text = Arc<dyn PlatformTextSystem>;
@@ -81,7 +79,7 @@ fn sampling(size: Size) -> anyhow::Result<Row> {
     let processes = processes();
     let cycle = least(size.runs, || {
         cost(|| {
-            for _ in 0..CYCLE {
+            for _ in 0..machine::SCAN {
                 now += SECOND;
                 collector.sample_at(now);
             }
@@ -93,7 +91,7 @@ fn sampling(size: Size) -> anyhow::Result<Row> {
     }
     Ok(Row {
         name: format!("Sampling this computer ({processes} processes)"),
-        every: SECOND * CYCLE,
+        every: SECOND * machine::SCAN as u32,
         like: Reference::System,
         cost: cycle,
         budget: Budget {

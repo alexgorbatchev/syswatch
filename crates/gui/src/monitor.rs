@@ -30,7 +30,8 @@ pub struct Monitor {
     /// The latest sample, once there is one.
     latest: Option<Rc<Snapshot>>,
     look: Option<Look>,
-    /// Process grouping for the displayed sample, shared by redraws.
+    /// Process grouping for the latest and the displayed sample, shared by
+    /// the history and redraws.
     pub forests: ForestCache,
     paused: bool,
     /// Whether the connection was live, and so was told of a pause.
@@ -149,7 +150,9 @@ impl Monitor {
     }
 
     pub fn push(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
-        self.history.push(&snapshot);
+        // Processes are read every few samples and regrouped as rarely.
+        let forest = self.forests.get(&snapshot);
+        self.history.push_with(&snapshot, &forest);
         self.recording.push(&snapshot);
         self.latest = Some(Rc::new(snapshot));
         cx.notify();

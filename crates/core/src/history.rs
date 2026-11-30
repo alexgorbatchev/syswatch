@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime};
 
 use crate::collect::{Ring, Snapshot};
-use crate::process_tree::{GroupKey, GroupMode, GroupTotals};
+use crate::process_tree::{Forest, GroupKey, GroupMode, GroupTotals};
 use crate::series::Samples;
 
 /// Samples kept per scalar series, unless told: two hours of one a second.
@@ -86,6 +86,12 @@ impl History {
     }
 
     pub fn push(&mut self, snap: &Snapshot) {
+        self.push_with(snap, &Forest::new(snap));
+    }
+
+    /// As [`Self::push`], with the grouping of the snapshot's processes, which
+    /// is made once for all samples and views of the same processes.
+    pub fn push_with(&mut self, snap: &Snapshot, forest: &Forest) {
         self.taken += 1;
         self.times.push(snap.t);
         self.cpu.push(f64::from(snap.cpu.usage_pct));
@@ -102,7 +108,7 @@ impl History {
         for (ring, &pct) in self.cores.iter_mut().zip(&snap.cpu.per_core) {
             ring.push(f64::from(pct));
         }
-        self.groups.push(GroupTotals::new(snap));
+        self.groups.push(GroupTotals::of(snap, forest));
     }
 
     /// Samples newer than the last one a lens shows.
@@ -295,5 +301,21 @@ mod tests {
         assert_eq!(history.group(&key, 10), [1.0, 2.0]);
         assert_eq!(history.group(&key, 1), [2.0]);
         assert_eq!(history.group(&GroupKey::Docker, 10), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn samples_of_the_same_processes_share_their_grouping() {
+        let forest = Forest::new(&snap(1));
+        let (mut shared, mut own) = (History::default(), History::default());
+        for secs in 1..=4 {
+            shared.push_with(&snap(secs), &forest);
+            own.push(&snap(secs));
+        }
+        let tree = crate::procs::ProcessTable::expanded(&snap(4));
+        let group = &tree.rows[0].group;
+        let used = shared.group(group, 4);
+        assert_eq!(used, own.group(group, 4));
+        // Each sample's own use, of two cores.
+        assert_eq!(used, [0.5, 1.0, 1.5, 2.0]);
     }
 }

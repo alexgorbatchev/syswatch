@@ -9,6 +9,9 @@ const GIB: u64 = 1 << 30;
 /// Processes of one repository: an editor, its helpers and a shell.
 const IN_A_REPOSITORY: u32 = 10;
 
+/// Samples from one look at the processes to the next.
+pub const SCAN: u64 = 3;
+
 /// The machine `second`s after it was first looked at, with this many processes.
 pub fn at(second: u64, processes: u32, name: &str) -> Snapshot {
     let mut snap = Snapshot {
@@ -48,6 +51,10 @@ pub fn at(second: u64, processes: u32, name: &str) -> Snapshot {
     snap.procs = (0..processes)
         .map(|at| process(at, wave(u64::from(at))))
         .collect();
+    // Between two looks at them one ends and another starts, as on any machine.
+    if let Some(short) = snap.procs.last_mut() {
+        short.pid = 1_000_000 + (second / SCAN) as u32;
+    }
     snap
 }
 
@@ -101,6 +108,17 @@ mod tests {
             at(4, 40, "box").cpu.usage_pct
         );
         assert_ne!(at(3, 40, "box").t, at(4, 40, "box").t);
+    }
+
+    #[test]
+    fn a_process_is_replaced_between_two_looks_at_them() {
+        let pids = |second| {
+            let procs = at(second, 40, "box").procs;
+            procs.iter().map(|process| process.pid).collect::<Vec<_>>()
+        };
+        assert_eq!(pids(3), pids(5));
+        assert_ne!(pids(5), pids(6));
+        assert_eq!(pids(5)[..39], pids(6)[..39]);
     }
 
     #[test]
