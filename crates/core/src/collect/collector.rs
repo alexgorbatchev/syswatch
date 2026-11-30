@@ -69,6 +69,13 @@ fn device_io() -> Option<(u64, u64)> {
     None
 }
 
+/// Read how busy the processors are and how much memory is taken. Use alone:
+/// nothing shows a core's frequency, which is a file a core.
+fn refresh_use(sys: &mut System) {
+    sys.refresh_cpu_usage();
+    sys.refresh_memory();
+}
+
 /// Refresh only fields `collect_procs` reads. Users and commands never change
 /// once set; executables and working directories are re-read every scan so
 /// exec/chdir update application and project attribution.
@@ -235,9 +242,7 @@ impl Collector {
         // is heavy and refreshes on its own ~3 s budget so the outer
         // loop can run at sub-second tick rates without paying for a
         // full process scan every frame.
-        // Use alone: nothing shows a core's frequency, which is a file a core.
-        self.sys.refresh_cpu_usage();
-        self.sys.refresh_memory();
+        refresh_use(&mut self.sys);
         // 1.5s -> 3s: halves the amortized cost of the heaviest single
         // stage in the collector (a full /proc scan for cpu/mem/disk_usage
         // over every process) for a staleness bound most `top`-family
@@ -1131,22 +1136,56 @@ mod tests {
         line.trim().parse().ok()
     }
 
-    /// A sample between two looks at the processes is taken every second.
+    /// One file lists every interface; another tells whether each is up.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_sample_without_processes_reads_a_file_an_interface() {
-        let start = Instant::now();
+    fn interfaces_take_a_read_each_beside_their_list() {
         let mut collector = Collector::new(1000, Probes::PROCESSES);
-        collector.sample_at(start);
         let Some(before) = reads() else {
             return;
         };
-        let sample = collector.sample_at(start + std::time::Duration::from_secs(1));
+        let interfaces = collector.collect_net(1.0).len() as u64;
         let read = reads().unwrap() - before;
-        // Whether each is up, and the end of that file.
-        let interfaces = 2 * sample.net.len() as u64;
-        // The machine's own files, the list of volumes and this count.
-        assert!(read <= interfaces + 64, "{read} reads");
+        // Each file ends with a read of nothing; the list comes in pieces.
+        assert!(read <= 2 * interfaces + 16, "{read} reads of {interfaces}");
+    }
+
+    /// sysinfo reads six files of each interface, which Linux does not use.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn interfaces_are_not_read_through_sysinfo_as_well() {
+        let received = |collector: &Collector| {
+            let local = collector.nets.iter().find(|(name, _)| *name == "lo");
+            local.map(|(_, data)| data.total_received())
+        };
+        let mut collector = Collector::new(1000, Probes::PROCESSES);
+        let Some(before) = received(&collector) else {
+            return;
+        };
+        // Something for the machine to receive from itself.
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let to = socket.local_addr().unwrap();
+        assert_eq!(socket.send_to(&[0; 1024], to).unwrap(), 1024);
+        collector.sample();
+        assert_eq!(received(&collector), Some(before));
+    }
+
+    /// A machine has a file for each core's frequency.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn use_is_read_without_each_core_s_frequency() {
+        let mut sys = System::new();
+        sys.refresh_cpu_all();
+        // Use is not read again before it can have changed.
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+        let cores = sys.cpus().len() as u64;
+        let Some(before) = reads() else {
+            return;
+        };
+        refresh_use(&mut sys);
+        let read = reads().unwrap() - before;
+        // Two files, the longer with a line a core, and this count.
+        assert!(read <= 16 + cores / 4, "{read} reads with {cores} cores");
     }
 
     #[test]
@@ -1300,23 +1339,29 @@ Inter-|   Receive                                                |  Transmit
     #[cfg(target_os = "linux")]
     #[test]
     fn a_replaced_program_stays_marked() {
+        use std::process::{Command, Stdio};
         let path = std::env::var_os("PATH").unwrap();
-        let sleep = std::env::split_paths(&path)
-            .map(|dir| dir.join("sleep"))
+        let shell = std::env::split_paths(&path)
+            .map(|dir| dir.join("sh"))
             .find(|file| file.is_file())
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let copy = dir.path().join("sleep");
+        let copy = dir.path().join("shell");
         // Another process copies it: one that a test starts meanwhile would
         // inherit the open file, and what is open for writing cannot be run.
-        let mut cp = std::process::Command::new("cp");
-        assert!(cp.arg(sleep).arg(&copy).status().unwrap().success());
-        let child = Ended(std::process::Command::new(&copy).arg("30").spawn().unwrap());
+        let mut cp = Command::new("cp");
+        assert!(cp.arg(shell).arg(&copy).status().unwrap().success());
+        // It waits for a line that never comes.
+        let mut waiting = Command::new(&copy);
+        waiting.args(["-c", "read line"]).stdin(Stdio::piped());
+        let child = Ended(waiting.spawn().unwrap());
+        let pid = child.0.id();
         std::fs::remove_file(&copy).unwrap();
         let mut collector = Collector::new(1000, Probes::PROCESSES);
-        let row = row(&mut collector, child.0.id());
-        let exe = row.exe.unwrap();
-        assert_eq!(exe, format!("{} (deleted)", copy.display()));
+        let row = row(&mut collector, pid);
+        let marked = format!("{} (deleted)", copy.display());
+        let link = std::fs::read_link(format!("/proc/{pid}/exe"));
+        assert_eq!(row.exe, Some(marked), "{} {link:?}", row.state);
     }
 
     #[test]
