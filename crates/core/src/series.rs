@@ -71,7 +71,7 @@ impl Series {
         };
         let current = values.last().copied().unwrap_or(0.0);
         let step = step(columns);
-        let mut points: Vec<f64> = Vec::new();
+        let mut points: Vec<f64> = Vec::with_capacity(values.len().div_ceil(step) + 1);
         let mut open = None;
         for (at, value) in (first..).zip(values) {
             let point = at / step;

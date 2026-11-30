@@ -100,7 +100,7 @@ fn singleton_directory_keeps_its_process_beneath_an_expandable_folder() {
 fn singleton_checkouts_keep_their_paths_and_separate_process_rows() {
     let snap = snapshot(vec![
         checked_out(100, "/bin/yazi", "/work/main"),
-        checked_out(200, "/bin/node", "/work/feature"),
+        checked_out(200, "/bin/node", "/other/feature"),
     ]);
     let visible = expand_all(&snap, GroupMode::Project);
     assert_eq!(visible.len(), 5);
@@ -112,7 +112,7 @@ fn singleton_checkouts_keep_their_paths_and_separate_process_rows() {
             .iter()
             .map(|r| r.label.as_str())
             .collect::<Vec<_>>(),
-        ["/work/feature", "/work/main"]
+        ["/other/feature", "/work/main"]
     );
     assert_eq!(
         visible

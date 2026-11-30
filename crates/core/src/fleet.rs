@@ -14,7 +14,7 @@ use crate::process_tree::{
     display_path, name_order, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Step,
     Totals, Tree, TreeGroup, TreeRow, TreeState,
 };
-use crate::procs::{self, Details, Items, Part, Span, Used};
+use crate::procs::{self, Details, Items, Kind, Part, Span, Used};
 use crate::signal::Target;
 use crate::tone::Tone;
 
@@ -241,6 +241,8 @@ pub struct Table {
 pub struct Subject {
     /// The selected row.
     pub row: Row,
+    /// The path that the row is, where it is one.
+    pub path: Option<String>,
     /// The rows it stands for.
     pub rows: usize,
     pub label: String,
@@ -262,6 +264,10 @@ struct Drawn<'a> {
     of: Vec<(usize, &'a ProcTick)>,
     /// The row of its machine's own tree.
     own: Option<(usize, TreeRow<'a>)>,
+    /// The group of that machine that has it.
+    group: Option<&'a TreeGroup<'a>>,
+    /// The machines it is on, with the group each has of it.
+    parts: Vec<(usize, &'a TreeGroup<'a>)>,
 }
 
 /// A group on the machines it runs on.
@@ -389,6 +395,12 @@ impl Table {
                 },
                 of: work.members(),
                 own: None,
+                group: None,
+                parts: {
+                    let mut parts = work.on.clone();
+                    parts.sort_by_key(|(at, _)| *at);
+                    parts
+                },
             });
             if expanded {
                 for (at, group) in &work.on {
@@ -403,8 +415,8 @@ impl Table {
         let of: Vec<_> = chosen.iter().map(|at| &rows[*at]).collect();
         Self {
             details: match (selected, of.len()) {
-                (Some(at), 0 | 1) => details(&rows[at], machines),
-                (Some(_), _) => several(&of, machines),
+                (Some(at), 0 | 1) => details(&rows[at], machines, &trees),
+                (Some(_), _) => several(&of),
                 (None, _) => Details::default(),
             },
             subject: selected.map(|at| subject(&rows[at].row, &of, machines)),
@@ -463,7 +475,7 @@ fn on_machine<'a>(
     work: &Work<'_>,
     (at, machines): (usize, &[Machine<'_>]),
     tree: &Tree<'a, '_>,
-    group: &TreeGroup<'a>,
+    group: &'a TreeGroup<'a>,
     state: &State,
 ) {
     let machine = &machines[at];
@@ -511,6 +523,8 @@ fn on_machine<'a>(
                 group: group.key.clone(),
             },
         )),
+        group: Some(group),
+        parts: Vec::new(),
     });
     if !expanded {
         return;
@@ -542,6 +556,8 @@ fn on_machine<'a>(
             },
             of: row.members.iter().map(|process| (at, *process)).collect(),
             own: Some((at, row)),
+            group: Some(group),
+            parts: Vec::new(),
         });
     }
 }
@@ -564,7 +580,12 @@ fn whereabouts(group: &TreeGroup<'_>, snap: &Snapshot) -> Option<String> {
 }
 
 /// What a machine uses of a row.
-fn part(at: usize, of: &[(usize, &ProcTick)], machines: &[Machine<'_>]) -> Option<Part> {
+fn part(
+    at: usize,
+    key: RowKey,
+    of: &[(usize, &ProcTick)],
+    machines: &[Machine<'_>],
+) -> Option<Part> {
     let mine = || of.iter().filter(|(on, _)| *on == at).map(|(_, p)| *p);
     let count = mine().count();
     if count == 0 {
@@ -574,9 +595,10 @@ fn part(at: usize, of: &[(usize, &ProcTick)], machines: &[Machine<'_>]) -> Optio
     let share = share(&totals);
     Some(Part {
         name: machines[at].name.to_owned(),
+        id: machines[at].id.to_owned(),
+        key,
         cpu: share.text,
         tone: share.tone,
-        share: (totals.cpu_pct.unwrap_or(0.) / 100.).clamp(0., 1.),
         memory: format::bytes(totals.mem_rss),
         count,
     })
@@ -592,15 +614,10 @@ fn once<'a>(rows: &[&Drawn<'a>]) -> Vec<(usize, &'a ProcTick)> {
 }
 
 /// What is used on each machine, and by how many processes in all.
-fn together(
-    title: String,
-    kind: &str,
-    of: &[(usize, &ProcTick)],
-    machines: &[Machine<'_>],
-) -> Details {
+fn together(title: String, kind: Kind, of: &[(usize, &ProcTick)]) -> Details {
     let mut details = Details {
         title,
-        kind: kind.into(),
+        kind,
         ..Details::default()
     };
     details.add("Processes", of.len().to_string());
@@ -610,17 +627,14 @@ fn together(
         label: "Memory",
         value: format::bytes(resident),
         of: "in all".into(),
-        share: None,
         tone: Tone::Primary,
     });
-    let parts = (0..machines.len()).filter_map(|at| part(at, of, machines));
-    details.machines.extend(parts);
     details
 }
 
-fn several(rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Details {
+fn several(rows: &[&Drawn<'_>]) -> Details {
     let title = format!("{} rows", rows.len());
-    let mut details = together(title, "Selected", &once(rows), machines);
+    let mut details = together(title, Kind::Selected, &once(rows));
     details.add_list(
         "Rows",
         Items::Names,
@@ -629,11 +643,15 @@ fn several(rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Details {
     details
 }
 
-fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>]) -> Details {
+fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>], trees: &[Tree<'_, '_>]) -> Details {
     let label = &drawn.row.label[0].text;
     let Some((at, row)) = &drawn.own else {
-        let mut details = together(label.clone(), "Computers", &drawn.of, machines);
+        let mut details = together(label.clone(), Kind::Computers, &drawn.of);
         details.icon = Some(drawn.row.icon);
+        let parts = drawn.parts.iter().filter_map(|(at, group)| {
+            part(*at, RowKey::Group(group.key.clone()), &drawn.of, machines)
+        });
+        details.machines.extend(parts);
         return details;
     };
     let machine = &machines[*at];
@@ -643,6 +661,8 @@ fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>]) -> Details {
         value: machine.name.to_owned(),
     };
     details.facts.insert(0, on);
+    details.machine = Some(machine.id.to_owned());
+    details.tree = procs::inside(&trees[*at], drawn.group, &row.key);
     details
 }
 
@@ -661,6 +681,11 @@ fn subject(row: &Row, rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Subject 
         label: match rows.len() {
             0 | 1 => row.label[0].text.clone(),
             several => format!("{several} rows"),
+        },
+        path: match &row.key {
+            Key::Work(GroupKey::Directory { path }) => Some(path.clone()),
+            Key::Row(_, key) => key.path().map(str::to_owned),
+            _ => None,
         },
         rows: rows.len().max(1),
         on: on.collect(),

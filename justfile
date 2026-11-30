@@ -48,6 +48,10 @@ coverage: core::coverage terminal::coverage gui::coverage profiling::coverage
 # Measure what the app costs while idle, and fail over a budget
 profile: profiling::run
 
+# Take the pictures of a made-up computer that the README shows
+snaps:
+    just gui screenshots "{{ justfile_directory() }}/docs/images" overview processes-light kill-tooltip all-hosts-wide
+
 # Validate without modifying files
 check: fmt-check lint test profile
 

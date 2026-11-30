@@ -51,6 +51,7 @@ fn open_all(cx: &mut TestAppContext) -> (Entity<MainWindow>, &mut VisualTestCont
     let mut far = machine(1);
     far.procs[0].cpu_pct = 640.;
     far.host.hostname = "far.example".into();
+    far.host.home = Some("/work".into());
     monitor("web", &view, cx).update(cx, |monitor, cx| {
         monitor.take(Event::Status(LIVE), cx);
         monitor.push(far, cx);
@@ -174,7 +175,7 @@ fn keys_move_through_the_work_and_open_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let shown = rows(&view, cx);
     assert_eq!(shown.len(), 4);
-    assert_eq!(shown[1], "web  /work/repo00", "the busier first");
+    assert_eq!(shown[1], "web  ~/repo00", "the busier first");
     assert_eq!(table(&view, cx).selected, Some(1));
     cx.simulate_keystrokes("enter");
     assert_eq!(rows(&view, cx).len(), 5);
@@ -210,6 +211,15 @@ fn rows_are_pressed_and_have_a_menu(cx: &mut TestAppContext) {
     cx.simulate_click(at, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(rows(&view, cx).len(), 5);
+    // A checkout there is copied by its path.
+    let at = chevron(2, cx) + aside;
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    assert!(item("Copy Name", cx).is_none());
+    choose("Copy Path", cx);
+    let path = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(path.as_deref(), Some("/work/repo00"));
     let at = chevron(1, cx) + aside;
     cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());

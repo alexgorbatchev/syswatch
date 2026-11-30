@@ -3,7 +3,7 @@
 # What It Does
 
 - **One window**: CPU, memory, network, disks and processes share an overview, and each has a page of its own.
-- **Projects, not PIDs**: Processes group by repository, checkout, tool and helper, so a build and everything it spawned read as one row.
+- **Projects, not PIDs**: Processes group by repository, checkout, tool and helper, so a build and everything it spawned read as one row. Each row has the lines of its CPU and memory.
 - **Containers stay together**: Docker containers and their processes form their own group.
 - **Whole-machine numbers**: CPU percentages are shares of the machine, so rows compare directly.
 - **The last two hours**: Press a chart to see the whole window as it was at that moment, processes included.
@@ -25,7 +25,7 @@
 
 # How it Really Works
 
-- Repositories are identified from the local `origin` remote without contacting it. Repositories without a network remote combine by directory name, with a row for each checkout.
+- Repositories are identified from the local `origin` remote without contacting it. Repositories without a network remote combine by directory name, with a row for each checkout, nested in the folders that several share.
 - Chart statistics cover exactly what is visible: a peak that has scrolled off is not reported. Time labels come from measured sample times.
 - Process CPU and memory refresh every three seconds, aggregate readings every second, so the two can differ within a frame.
 - Processes without a known working directory group by application. `[system]` marks groups made only of operating system helpers, which sort last.

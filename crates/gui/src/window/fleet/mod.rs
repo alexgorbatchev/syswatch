@@ -11,8 +11,10 @@ use gpui::{
     div, prelude::*, App, Context, Entity, EventEmitter, Pixels, Point, Render, ScrollHandle,
     ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window,
 };
+use gpui_components::Sections as Headers;
 use syswatch_core::fleet::{Key, Machine, State, Subject, Table};
 use syswatch_core::process_tree::{ForestCache, Step};
+use syswatch_core::procs;
 use syswatch_core::signal::Signal;
 
 use crate::command::Command;
@@ -66,7 +68,7 @@ pub struct Fleet {
     page: ScrollHandle,
     scroll: UniformListScrollHandle,
     menu: Option<list::RowMenu>,
-    details: ScrollHandle,
+    details: details::State,
     glows: Glows<Key>,
 }
 
@@ -100,7 +102,7 @@ impl Fleet {
             page: ScrollHandle::new(),
             scroll: UniformListScrollHandle::new(),
             menu: None,
-            details: ScrollHandle::new(),
+            details: details::State::default(),
             glows: Glows::default(),
         }
     }
@@ -194,7 +196,7 @@ impl Fleet {
     /// Apply a selection command and keep the selection in view.
     pub(super) fn run(&mut self, command: Command, cx: &mut Context<Self>) {
         let height = self.scroll.0.borrow().base_handle.bounds().size.height;
-        let page = (((height - section::OVER) / ROW).floor() as usize).max(1);
+        let page = (((height - section::bar(&self.headers())) / ROW).floor() as usize).max(1);
         let row = self.table.selected.and_then(|at| self.table.rows.get(at));
         let expanded = row.is_some_and(|row| row.expanded);
         let step = match command {
@@ -215,11 +217,46 @@ impl Fleet {
         self.reveal();
     }
 
+    /// Where rows have headers.
+    fn headers(&self) -> Headers {
+        section::headers(self.table.rows.iter().map(|row| row.section.is_some()))
+    }
+
+    /// Where the details learn more.
+    fn source(&self, cx: &mut Context<Self>) -> details::Source {
+        let machines: Vec<_> = self
+            .members
+            .iter()
+            .map(|member| (member.id.clone(), member.monitor.clone()))
+            .collect();
+        let find = move |id: &str| {
+            let found = machines.iter().find(|(machine, _)| machine == id)?;
+            Some(found.1.clone())
+        };
+        let (about, machine) = (find.clone(), self.table.details.machine.clone());
+        let this = cx.entity();
+        details::Source {
+            recent: Rc::new(move |id, key, cx| Some(find(id?)?.read(cx).recent(key))),
+            about: Rc::new(move |key, cx| {
+                let monitor = about(machine.as_deref()?)?;
+                let monitor = monitor.read(cx);
+                let snap = monitor.shown()?;
+                procs::about(snap, &monitor.forests.get(snap), key)
+            }),
+            toggle: Rc::new(move |key, cx| {
+                this.update(cx, |this, cx| {
+                    this.details.toggle(key.clone());
+                    cx.notify();
+                });
+            }),
+        }
+    }
+
     /// Scroll to the selected row.
     fn reveal(&self) {
         if let Some(selected) = self.table.selected {
-            self.scroll
-                .scroll_to_item(selected, ScrollStrategy::Nearest);
+            let place = self.headers().place(selected);
+            self.scroll.scroll_to_item(place, ScrollStrategy::Nearest);
         }
     }
 
@@ -237,7 +274,7 @@ impl Fleet {
             Press::Stretch => self.state.extend(&self.table, row),
             Press::Along => self.state.flip(key),
         }
-        self.details = ScrollHandle::new();
+        self.details = details::State::default();
         self.rebuild(cx);
     }
 
@@ -278,7 +315,8 @@ impl Render for Fleet {
         let height = tiles_height(self.members.len(), width);
         let least = processes_height(width);
         let list = self.list(details::list_width(width), window, cx);
-        let list = details::with(list, &self.table.details, None, &self.details, width, cx);
+        let source = self.source(cx);
+        let list = details::with(list, &self.table.details, &self.details, source, width, cx);
         let content = div()
             .flex()
             .flex_col()

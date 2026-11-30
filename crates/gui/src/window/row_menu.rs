@@ -103,6 +103,10 @@ fn copies(subject: &Subject) -> Menu {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         })),
     };
+    // Of a path, only all of it is worth copying.
+    if let Some(path) = subject.key.path() {
+        return item(Menu::new(), "Path", Some(path.to_owned()));
+    }
     let menu = item(Menu::new(), "Name", Some(subject.label.clone()));
     let menu = item(menu, "PID", subject.pid.map(|pid| pid.to_string()));
     let menu = item(menu, "Command", subject.command.clone());

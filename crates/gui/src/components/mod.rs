@@ -2,6 +2,7 @@
 
 mod bars;
 mod chart;
+mod glyph;
 mod marked;
 mod message;
 mod meter;
@@ -12,6 +13,7 @@ mod stat;
 
 pub use bars::bars;
 pub use chart::{chart, Growth, Trace};
+pub use glyph::glyph;
 pub use marked::marked;
 pub use message::message;
 pub use meter::meter;

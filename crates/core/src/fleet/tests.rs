@@ -125,26 +125,28 @@ fn the_same_work_on_several_machines_is_one_row() {
     assert_eq!(table.details.title, "owner/engine");
     assert_eq!(table.details.fact("Processes"), Some("3"));
     assert_eq!(table.details.used("CPU"), None, "shares are not added up");
+    assert!(table.details.tree.is_empty());
+    let ids: Vec<_> = table
+        .details
+        .machines
+        .iter()
+        .map(|part| &*part.id)
+        .collect();
+    assert_eq!(ids, ["", "mac"], "in the order of the machines");
+    let key = RowKey::Group(engine());
+    assert!(table.details.machines.iter().all(|part| part.key == key));
     assert_eq!(table.details.used("Memory"), Some("3.0 MB"));
     let parts: Vec<_> = table
         .details
         .machines
         .iter()
-        .map(|part| {
-            (
-                &*part.name,
-                &*part.cpu,
-                part.share,
-                &*part.memory,
-                part.count,
-            )
-        })
+        .map(|part| (&*part.name, &*part.cpu, &*part.memory, part.count))
         .collect();
     assert_eq!(
         parts,
         [
-            ("box", "13%", 0.13, "2.0 MB", 2),
-            ("build-mac", "61%", 0.61, "1.0 MB", 1)
+            ("box", "13%", "2.0 MB", 2),
+            ("build-mac", "61%", "1.0 MB", 1)
         ]
     );
 }
@@ -330,6 +332,9 @@ fn the_selection_moves_and_stays_near_what_is_gone() {
     assert_eq!(shown.details.title, "owner/engine");
     assert_eq!(shown.details.fact("Computer"), Some("build-mac"));
     assert_eq!(shown.details.list("Programs"), ["/usr/bin/cargo"]);
+    assert_eq!(shown.details.machine.as_deref(), Some("mac"));
+    let inside: Vec<_> = shown.details.tree.iter().map(|row| row.text()).collect();
+    assert_eq!(inside, ["~/src/engine", "cargo"], "on that machine alone");
     // The Mac went away: the next row is the box's.
     let shown = table(&snaps[..1], &mut state);
     assert_eq!(

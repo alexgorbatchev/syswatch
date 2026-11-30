@@ -3,16 +3,17 @@
 use std::time::{Duration, Instant};
 
 use ely_core::theme::{ActiveTheme as _, Mix as _, Radius};
-use gpui::{div, prelude::*, px, rems, AnyElement, App, Pixels, Rems};
+use gpui::{div, prelude::*, px, rems, AnyElement, App, Hsla, Pixels, Rems};
+use gpui_components::Sections as Headers;
 use syswatch_core::procs::Section;
 
-/// How far a section's line reaches over its first row, with its title.
-pub(super) const OVER: Pixels = px(7.);
+/// The header of the section scrolled to, held over the rows.
+const BAR: Pixels = px(20.);
 /// The line before a title, which begins where rows have their icons.
 const LEAD: Pixels = px(22.);
 /// Beside a title.
 const SPACE: Pixels = px(8.);
-/// Titles fit between the names of two rows.
+/// Titles are no rows.
 const TITLE: Rems = rems(9. / 16.);
 /// How long a section takes to light up under the pointer, and to fade.
 const FADE: Duration = Duration::from_millis(180);
@@ -64,36 +65,57 @@ impl Sections {
         self.rows[self.starts[row]?].as_ref()
     }
 
-    /// The line over the first row of a section, with the section's title over
-    /// the names. Sections of one CPU band are divided less than bands are.
-    pub fn line(&self, row: usize, cx: &App) -> Option<AnyElement> {
-        let (section, lit) = (self.rows[row].as_ref()?, self.lit[row]);
-        let colors = &cx.theme().colors;
-        let quiet = match section.within {
+    /// A section's header, by its first row: a line with the section's title over
+    /// the names. Sections of one CPU band are divided less than bands are. Tells
+    /// when the pointer comes over it or leaves.
+    pub fn header(
+        &self,
+        row: usize,
+        held: bool,
+        hover: impl Fn(bool, &mut App) + 'static,
+        cx: &App,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let colors = &theme.colors;
+        let lit = self.lit[row];
+        let (title, within) = match &self.rows[row] {
+            Some(section) => (section.title.clone(), section.within),
+            None => Default::default(),
+        };
+        let quiet = match within {
             true => colors.border,
             false => colors.border_strong,
         };
         let stroke = || div().h(px(1.)).bg(quiet.mix(&colors.fg_subtle, lit / 2.));
-        let line = div()
-            .debug_selector(move || format!("section-{row}"))
-            .h(OVER * 2.)
+        let place = if held { "held" } else { "section" };
+        div()
+            .id((place, row))
+            .debug_selector(move || format!("{place}-{row}"))
+            .size_full()
+            .relative()
             .flex()
             .items_center()
+            // Rows scroll under it.
+            .when(held, |header| header.bg(colors.surface))
+            .when(lit > 0., |header| {
+                let radius = theme.radius(Radius::Md);
+                let fill = div().absolute().inset_0().bg(tint(lit, colors.fg));
+                header.child(fill.rounded_t(radius))
+            })
             .child(stroke().flex_none().w(LEAD))
             .child(
                 div()
-                    .debug_selector(move || format!("section-title-{row}"))
+                    .debug_selector(move || format!("{place}-title-{row}"))
                     .flex_none()
                     .px(SPACE)
                     .whitespace_nowrap()
-                    .line_height(OVER * 2.)
                     .text_size(TITLE)
-                    // Some lie on a selected row.
                     .text_color(colors.fg_muted.mix(&colors.fg, lit))
-                    .child(section.title.clone()),
+                    .child(title),
             )
-            .child(stroke().flex_1());
-        Some(line.into_any_element())
+            .child(stroke().flex_1())
+            .on_hover(move |over, _, cx| hover(*over, cx))
+            .into_any_element()
     }
 
     /// What a row of a lit section has behind it.
@@ -108,10 +130,27 @@ impl Sections {
         let fill = div()
             .debug_selector(move || format!("section-tint-{row}"))
             .size_full()
-            .bg(theme.colors.fg.opacity(TINT * lit))
-            .when(self.starts[row] == Some(row), |fill| fill.rounded_t(radius))
+            .bg(tint(lit, theme.colors.fg))
             .when(last, |fill| fill.rounded_b(radius));
         Some(fill.into_any_element())
+    }
+}
+
+fn tint(lit: f32, color: Hsla) -> Hsla {
+    color.opacity(TINT * lit)
+}
+
+/// Where rows have headers, which some rows start.
+pub(super) fn headers(begins: impl IntoIterator<Item = bool>) -> Headers {
+    let begins = begins.into_iter().enumerate();
+    Headers::new(begins.filter(|(_, begins)| *begins).map(|(row, _)| row))
+}
+
+/// What is kept free over the rows for the header held there.
+pub(super) fn bar(headers: &Headers) -> Pixels {
+    match headers.is_empty() {
+        true => px(0.),
+        false => BAR,
     }
 }
 
@@ -147,7 +186,8 @@ impl<S> Glow<S> {
 /// Which section the pointer is in, and how lit that one and those it left are.
 /// Rows are told apart by `K`.
 pub(super) struct Glows<K, S = Section> {
-    pointed: Option<K>,
+    /// A row, or the header over it.
+    pointed: Option<(K, bool)>,
     glows: Vec<Glow<S>>,
 }
 
@@ -162,12 +202,19 @@ impl<K, S> Default for Glows<K, S> {
 
 impl<K: PartialEq, S: PartialEq> Glows<K, S> {
     /// The pointer came over a row, or left one, which it may have done for
-    /// another.
-    pub fn hover(&mut self, row: K, over: bool, section: Option<S>, now: Instant) {
+    /// another. Or it did so with the header over the row.
+    pub fn hover(
+        &mut self,
+        (row, header): (K, bool),
+        over: bool,
+        section: Option<S>,
+        now: Instant,
+    ) {
+        let place = (row, header);
         if over {
-            self.pointed = Some(row);
+            self.pointed = Some(place);
             self.light(section, now);
-        } else if self.pointed.as_ref() == Some(&row) {
+        } else if self.pointed.as_ref() == Some(&place) {
             self.pointed = None;
             self.light(None, now);
         }
@@ -175,7 +222,7 @@ impl<K: PartialEq, S: PartialEq> Glows<K, S> {
 
     /// The row pointed at may be in another section by now, or gone.
     pub fn follow(&mut self, find: impl FnOnce(&K) -> Option<S>, now: Instant) {
-        if let Some(row) = &self.pointed {
+        if let Some((row, _)) = &self.pointed {
             let section = find(row);
             if section.is_none() {
                 self.pointed = None;
@@ -230,33 +277,39 @@ mod tests {
         let at = |millis| start + Duration::from_millis(millis);
         let mut glows = Glows::default();
         assert!(!glows.moving(start));
-        glows.hover(1, true, Some('a'), start);
+        glows.hover((1, false), true, Some('a'), start);
         assert_eq!(glows.level(&'a', start), 0.);
         let early = glows.level(&'a', at(60));
         assert!(early > 0.3 && early < 1., "{early}");
         assert!(glows.moving(at(60)) && !glows.moving(at(180)));
         assert_eq!(glows.level(&'a', at(180)), 1.);
         // Another row of it changes nothing, whichever is told first.
-        glows.hover(2, true, Some('a'), at(300));
-        glows.hover(1, false, Some('a'), at(300));
+        glows.hover((2, false), true, Some('a'), at(300));
+        glows.hover((1, false), false, Some('a'), at(300));
         assert!(!glows.moving(at(300)));
-        glows.hover(2, false, Some('a'), at(400));
-        glows.hover(3, true, Some('a'), at(400));
+        glows.hover((2, false), false, Some('a'), at(400));
+        glows.hover((3, false), true, Some('a'), at(400));
         assert_eq!(glows.level(&'a', at(400)), 1.);
         assert_eq!(glows.level(&'a', at(700)), 1.);
+        // Nor does the header over it.
+        glows.hover((3, true), true, Some('a'), at(800));
+        glows.hover((3, false), false, Some('a'), at(800));
+        glows.hover((3, false), true, Some('a'), at(900));
+        glows.hover((3, true), false, Some('a'), at(900));
+        assert_eq!(glows.level(&'a', at(950)), 1.);
         // Into another section: one fades as the other lights.
-        glows.hover(4, true, Some('b'), at(1000));
-        glows.hover(3, false, Some('a'), at(1000));
+        glows.hover((4, false), true, Some('b'), at(1000));
+        glows.hover((3, false), false, Some('a'), at(1000));
         let levels = |glows: &Glows<i32, char>, millis| {
             (glows.level(&'a', at(millis)), glows.level(&'b', at(millis)))
         };
         assert_eq!(levels(&glows, 1000), (1., 0.));
         assert_eq!(levels(&glows, 1180), (0., 1.));
         // Turned back half way, it goes on from there.
-        glows.hover(4, false, Some('b'), at(2000));
+        glows.hover((4, false), false, Some('b'), at(2000));
         let half = glows.level(&'b', at(2060));
         assert!(half > 0. && half < 1., "{half}");
-        glows.hover(4, true, Some('b'), at(2060));
+        glows.hover((4, false), true, Some('b'), at(2060));
         assert_eq!(levels(&glows, 2060), (0., half));
         assert_eq!(levels(&glows, 2240), (0., 1.));
     }
@@ -265,7 +318,7 @@ mod tests {
     fn the_light_follows_the_row_pointed_at() {
         let now = Instant::now();
         let mut glows = Glows::default();
-        glows.hover(7, true, Some('a'), now);
+        glows.hover((7, false), true, Some('a'), now);
         glows.follow(|_| Some('b'), now + FADE);
         let later = now + FADE * 2;
         assert_eq!(

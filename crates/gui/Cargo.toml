@@ -22,7 +22,7 @@ dirs = "5"
 # The component library of t3code-rust, and its extensions. Ely requires this
 # exact GPUI release.
 ely-core = { version = "=0.2.0", default-features = false }
-gpui-components = { git = "https://github.com/alexgorbatchev/gpui-components", rev = "762d975ae904f5d219bae964ca41886f38ed4f20" }
+gpui-components = { git = "https://github.com/alexgorbatchev/gpui-components", rev = "b87a201e585125d595fe3457d41583c64dfc6c0e" }
 # The published snapshot of Zed's GPUI. The platform crate is pinned to the
 # same release because the two share unversioned internals.
 gpui = { package = "gpui-pre", version = "=0.3.10" }

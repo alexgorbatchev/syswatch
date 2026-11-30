@@ -408,11 +408,13 @@ fn losing_rows_while_scrolled_to_the_end_keeps_the_list_full(cx: &mut TestAppCon
 fn scrollbars_keep_to_what_they_scroll(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(60)));
     let row = drawn("column-tree-row-", 0, "", &view, cx).expect("a drawn row");
+    let held = cx.debug_bounds("column-tree-held").expect("a header");
+    assert_eq!(held.bottom(), row.top());
     let thumb = cx
         .debug_bounds("scrollbar-thumb")
         .expect("the list's thumb");
     assert!(
-        (thumb.top() - (row.top() - section::OVER)).abs() < px(1.),
+        (thumb.top() - held.top()).abs() < px(1.),
         "under the titles: {thumb:?}, {row:?}"
     );
     cx.simulate_resize(size(px(700.), px(400.)));

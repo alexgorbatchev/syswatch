@@ -20,6 +20,8 @@ pub fn at(second: u64, processes: u32, name: &str) -> Snapshot {
     };
     // Different each second, and the same again in another run.
     let wave = |at: u64| ((second * 37 + at * 101) % 97) as f32;
+    // Processes are looked at more rarely.
+    let look = |at: u64| ((second / SCAN * 37 + at * 101) % 97) as f32;
     snap.host.hostname = name.into();
     snap.host.home = Some("/home/me".into());
     snap.host.cpu_cores = 16;
@@ -49,7 +51,7 @@ pub fn at(second: u64, processes: u32, name: &str) -> Snapshot {
         })
         .collect();
     snap.procs = (0..processes)
-        .map(|at| process(at, wave(u64::from(at))))
+        .map(|at| process(at, look(u64::from(at))))
         .collect();
     // Between two looks at them one ends and another starts, as on any machine.
     if let Some(short) = snap.procs.last_mut() {

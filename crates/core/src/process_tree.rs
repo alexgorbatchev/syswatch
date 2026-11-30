@@ -1,6 +1,6 @@
 //! Process grouping shared by every process view, independent of terminal rendering.
 use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,11 +12,13 @@ mod docker;
 mod icons;
 mod location;
 mod ownership;
+mod places;
 pub(crate) mod rank;
 mod tree;
 
 use choice::Choice;
 use ownership::{Ownership, OwnershipIndex};
+use places::Place;
 use rank::Rank;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -219,47 +221,6 @@ pub fn matches_filter(p: &ProcTick, needle: &str) -> bool {
         || p.user.to_lowercase().contains(needle)
 }
 
-/// Compute each history point once on ingestion, not once per row/frame.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GroupTotals {
-    pub application: HashMap<GroupKey, f32>,
-    pub project: HashMap<GroupKey, f32>,
-}
-
-impl GroupTotals {
-    pub fn new(snap: &Snapshot) -> Self {
-        Self::of(snap, &Forest::new(snap))
-    }
-
-    /// As [`Self::new`], with the grouping of the snapshot's processes that a
-    /// view may have made already. Samples of the same processes share it.
-    pub fn of(snap: &Snapshot, forest: &Forest) -> Self {
-        let totals = |mode| {
-            forest
-                .partition(snap, mode)
-                .groups
-                .iter()
-                .filter_map(|group| {
-                    let members = group.members.iter().map(|&i| &snap.procs[i]);
-                    let cpu = Totals::of(snap, members).cpu_pct.filter(|v| *v > 0.0)?;
-                    Some((group.key.clone(), cpu))
-                })
-                .collect()
-        };
-        Self {
-            application: totals(GroupMode::Application),
-            project: totals(GroupMode::Project),
-        }
-    }
-    pub fn get(&self, mode: GroupMode, key: &GroupKey) -> f32 {
-        let totals = match mode {
-            GroupMode::Application => &self.application,
-            GroupMode::Project => &self.project,
-        };
-        totals.get(key).copied().unwrap_or(0.0)
-    }
-}
-
 pub fn machine_pct(snap: &Snapshot, raw: f32) -> Option<f32> {
     let cores = snap.cpu.per_core.len().max(snap.host.cpu_cores as usize);
     (cores > 0).then(|| raw / cores as f32)
@@ -362,6 +323,22 @@ impl Forest {
         }
     }
 
+    /// The top-level groups by project: the key of each, a fingerprint of what its
+    /// members are and their places in the snapshot.
+    pub(crate) fn projects<'a>(
+        &'a self,
+        snap: &'a Snapshot,
+    ) -> impl Iterator<Item = (&'a GroupKey, u64, &'a [usize])> {
+        let groups = &self.partition(snap, GroupMode::Project).groups;
+        groups.iter().map(|group| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            for &member in &group.members {
+                identify(&snap.procs[member], &mut hasher);
+            }
+            (&group.key, hasher.finish(), &*group.members)
+        })
+    }
+
     fn partition(&self, snap: &Snapshot, mode: GroupMode) -> &Partition {
         debug_assert_eq!(self.fingerprint, fingerprint(snap));
         let cell = match mode {
@@ -389,11 +366,15 @@ fn fingerprint(snap: &Snapshot) -> u64 {
     snap.procs.len().hash(&mut hasher);
     snap.host.home.hash(&mut hasher);
     for p in &snap.procs {
-        (p.pid, p.ppid, p.start_time, p.scope).hash(&mut hasher);
-        (&p.name, &p.cmd, &p.exe, &p.cwd).hash(&mut hasher);
-        (&p.project, &p.docker_container).hash(&mut hasher);
+        identify(p, &mut hasher);
     }
     hasher.finish()
+}
+
+fn identify(p: &ProcTick, hasher: &mut impl Hasher) {
+    (p.pid, p.ppid, p.start_time, p.scope).hash(hasher);
+    (&p.name, &p.cmd, &p.exe, &p.cwd).hash(hasher);
+    (&p.project, &p.docker_container).hash(hasher);
 }
 
 /// The forests of the processes last asked for: those of the latest sample,
@@ -599,6 +580,16 @@ pub enum RowKey {
     Application(Box<RowKey>, GroupKey),
     Helper(Box<RowKey>, Vec<String>),
     Process(u32, Option<SystemTime>),
+}
+
+impl RowKey {
+    /// The path that the row is, where it is one.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::Directory(_, path) | Self::Group(GroupKey::Directory { path }) => Some(path),
+            _ => None,
+        }
+    }
 }
 
 /// One view's selection and expansion over a tree.
@@ -860,6 +851,19 @@ impl<'s, 'f> Tree<'s, 'f> {
         rank(self.snap, self.order, parts)
     }
 
+    /// One group by its key.
+    pub(crate) fn group(&self, key: &GroupKey) -> Option<TreeGroup<'s>> {
+        let groups = &self.forest.partition(self.snap, self.mode).groups;
+        let found = groups.iter().find(|group| &group.key == key)?;
+        let part = Part {
+            key: found.key.clone(),
+            label: found.label.clone(),
+            icon: found.icon,
+            members: found.members.iter().map(|&i| &self.snap.procs[i]).collect(),
+        };
+        rank(self.snap, self.order, [part]).pop()
+    }
+
     /// Rows with only the branches `state` expands.
     pub fn rows(&self, groups: &[TreeGroup<'s>], state: &TreeState) -> Vec<TreeRow<'s>> {
         self.build_rows(groups, Expansion::Only(&state.expanded))
@@ -959,42 +963,66 @@ impl<'s> Build<'s, '_> {
                 checkouts.entry(&project.checkout).or_default().push(p);
             }
         }
-        let mut checkouts: Vec<_> = checkouts
+        let home = self.snap.host.home.as_deref();
+        let places = places::nest(checkouts.keys().copied(), home);
+        self.append_places(rows, group, &checkouts, (None, places), 1);
+    }
+
+    /// Checkouts of a repository, and the folders that several of them are in.
+    fn append_places(
+        &self,
+        rows: &mut Vec<TreeRow<'s>>,
+        group: &TreeGroup<'s>,
+        checkouts: &BTreeMap<&str, Vec<&'s ProcTick>>,
+        (folder, places): (Option<&str>, Vec<Place<'_>>),
+        depth: usize,
+    ) {
+        let mut entries: Vec<_> = places
             .into_iter()
-            .map(|(path, procs)| {
-                let totals = Totals::of(self.snap, procs.iter().copied());
-                (
-                    path,
-                    procs,
-                    totals,
-                    display_path(path, self.snap.host.home.as_deref()),
-                )
+            .map(|place| {
+                let members: Vec<&ProcTick> = place
+                    .checkouts()
+                    .into_iter()
+                    .flat_map(|path| checkouts[path].iter().copied())
+                    .collect();
+                let totals = Totals::of(self.snap, members.iter().copied());
+                let label = match folder {
+                    // Within the folder above.
+                    Some(folder) => place.path()[folder.len()..].trim_start_matches('/').into(),
+                    None => display_path(place.path(), self.snap.host.home.as_deref()),
+                };
+                (place, members, totals, label)
             })
             .collect();
-        checkouts.sort_by(|a, b| {
+        entries.sort_by(|a, b| {
             system_only(&a.1)
                 .cmp(&system_only(&b.1))
                 .then_with(|| usage_order(self.order, &a.2, &a.3, &b.2, &b.3))
         });
-        for (path, procs, totals, label) in checkouts {
+        for (place, members, totals, label) in entries {
+            let path = place.path();
             let key = RowKey::Directory(group.key.clone(), path.into());
-            let row = TreeRow {
+            rows.push(TreeRow {
                 key: key.clone(),
                 label,
                 icon: '\u{f07b}',
-                depth: 1,
+                depth,
                 totals,
-                count: procs.len(),
+                count: members.len(),
                 process: None,
                 owner: None,
-                members: procs.clone(),
+                members: members.clone(),
                 group: group.key.clone(),
+            });
+            if !self.expansion.contains(&key) {
+                continue;
             }
-            .collapse_single(&self.ownership);
-            let expandable = row.process.is_none();
-            rows.push(row);
-            if expandable && self.expansion.contains(&key) {
-                self.append_applications(rows, &procs, &key, 2);
+            match place {
+                Place::Checkout(_) => self.append_applications(rows, &members, &key, depth + 1),
+                Place::Folder(path, places) => {
+                    let within = (Some(path), places);
+                    self.append_places(rows, group, checkouts, within, depth + 1);
+                }
             }
         }
     }

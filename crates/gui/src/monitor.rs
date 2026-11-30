@@ -7,20 +7,20 @@ use std::time::{Duration, SystemTime};
 use gpui::{Context, EventEmitter, Task};
 use syswatch_core::collect::{CollectorHandle, Probes, Snapshot};
 use syswatch_core::config::HistorySettings;
-use syswatch_core::history::{History, Lens};
-use syswatch_core::panels::{recent, shares};
-use syswatch_core::process_tree::{ForestCache, GroupKey, GroupMode, GroupTotals};
+use syswatch_core::history::{History, Lens, ROW_LOOKS};
+use syswatch_core::panels::RowUse;
+use syswatch_core::process_tree::{Forest, ForestCache, RowKey};
 use syswatch_core::recording::Recording;
 use syswatch_core::remote::askpass::{Prompt, Question};
 use syswatch_core::remote::{Connection, Event, Measure, Request, Status};
-use syswatch_core::series::Series;
+use syswatch_core::row_history::RowTotals;
 use syswatch_core::signal::{self, Refusal, Signal, Target};
 
 use crate::preferences::kept_samples;
 use crate::TICK_MS;
 
-/// Samples in a group's CPU history.
-const RECENT_SAMPLES: usize = 60;
+/// Seconds of the past that rows show.
+const RECENT_SECS: u64 = 60;
 
 #[derive(Default)]
 pub struct Monitor {
@@ -52,8 +52,8 @@ pub struct Look {
     /// The last moment charts show. They stay as they were when it was picked.
     until: SystemTime,
     snapshot: Rc<Snapshot>,
-    /// What groups used in the moments up to it.
-    groups: Vec<GroupTotals>,
+    /// What rows used in the moments up to it.
+    rows: Vec<RowTotals>,
     /// How many of those there could be.
     most: usize,
 }
@@ -212,8 +212,8 @@ impl Monitor {
         };
         let newest = self.history.newest().unwrap_or(at);
         let every = self.recording.settings().every_secs.max(1);
-        let most = (RECENT_SAMPLES as u64 / every).max(2) as usize;
-        let groups = self.recording.before(at, most);
+        let most = (RECENT_SECS / every).clamp(2, ROW_LOOKS as u64) as usize;
+        let before = self.recording.before(at, most);
         self.look = Some(Look {
             at,
             until: match &self.look {
@@ -221,7 +221,9 @@ impl Monitor {
                 None => newest.max(at),
             },
             snapshot: Rc::new(snapshot),
-            groups: groups.map(|snap| GroupTotals::new(&snap)).collect(),
+            rows: before
+                .map(|snap| RowTotals::of(&snap, &Forest::new(&snap)))
+                .collect(),
             most,
         });
         cx.notify();
@@ -253,16 +255,16 @@ impl Monitor {
         }
     }
 
-    /// A group's CPU up to what is shown.
-    pub fn recent(&self, group: &GroupKey) -> Series {
-        let Some(look) = &self.look else {
-            return recent(&self.history, group, RECENT_SAMPLES);
-        };
-        let percentages = look
-            .groups
-            .iter()
-            .map(|totals| f64::from(totals.get(GroupMode::Project, group)));
-        shares(percentages.collect(), look.most)
+    /// What a row used up to what is shown.
+    pub fn recent(&self, row: &RowKey) -> RowUse {
+        let total = self.shown().map_or(0, |snap| snap.mem.total_bytes);
+        match &self.look {
+            None => RowUse::new(&self.history.row(row), ROW_LOOKS, total),
+            Some(look) => {
+                let used: Vec<_> = look.rows.iter().map(|rows| rows.get(row)).collect();
+                RowUse::new(&used, look.most, total)
+            }
+        }
     }
 
     /// Take in what a connection reports.

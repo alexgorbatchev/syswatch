@@ -22,12 +22,15 @@ fn mixed() -> Snapshot {
     snap
 }
 
+/// A section's header among the rows, or the one held over them.
 fn line(row: usize, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(format!("section-{row}").leak())
+        .or_else(|| cx.debug_bounds(format!("held-{row}").leak()))
 }
 
 fn title(row: usize, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(format!("section-title-{row}").leak())
+        .or_else(|| cx.debug_bounds(format!("held-title-{row}").leak()))
 }
 
 /// The middle of each top-level row, from its chevron.
@@ -59,26 +62,56 @@ fn lines_divide_rows_that_rank_apart(cx: &mut TestAppContext) {
             titled("System"),
         ]
     );
-    assert_eq!(
-        line(0, cx).unwrap().size.height,
-        px(14.),
-        "room for a title"
-    );
     for row in [0, 1, 3, 4] {
-        let between = middle(row, &view, cx) - ROW / 2.;
-        let found = line(row, cx).expect("a line");
-        assert_eq!(found.center().y, between, "row {row}");
+        let found = line(row, cx).expect("a header");
+        let over = middle(row, &view, cx) - ROW / 2.;
+        assert_eq!(found.bottom(), over, "row {row}");
         let title = title(row, cx).expect("its title");
-        assert_eq!(title.center().y, between, "row {row}");
-        assert!(title.left() > found.left() && title.right() < found.right());
+        assert!(
+            (title.center().y - found.center().y).abs() < px(1.),
+            "in its middle"
+        );
+        // The first has no space over it, the others have as much as under them.
+        let height = if row == 0 { px(20.) } else { ROW };
+        assert_eq!(found.size.height, height, "row {row}");
     }
     assert!(line(2, cx).is_none() && title(2, cx).is_none());
-    // Rows keep their distance.
-    let rows: Vec<_> = (0..4).map(|row| middle(row, &view, cx)).collect();
     assert!(
-        rows.windows(2).all(|two| two[1] - two[0] == ROW),
-        "{rows:?}"
+        cx.debug_bounds("section-0").is_none(),
+        "the first one is held"
     );
+    let rows: Vec<_> = (0..5).map(|row| middle(row, &view, cx)).collect();
+    let apart: Vec<_> = rows.windows(2).map(|two| two[1] - two[0]).collect();
+    assert_eq!(apart, [ROW * 2., ROW, ROW * 2., ROW * 2.]);
+}
+
+#[gpui::test]
+fn the_header_scrolled_to_is_held_over_the_rows(cx: &mut TestAppContext) {
+    let mut snap = machine(60);
+    for process in &mut snap.procs[..20] {
+        process.cpu_pct = 320.;
+    }
+    let (view, _, cx) = open(cx, Some(snap));
+    cx.simulate_keystrokes("6");
+    cx.run_until_parked();
+    let held = |cx: &mut VisualTestContext| {
+        let of = |row: usize, cx: &mut VisualTestContext| {
+            cx.debug_bounds(format!("held-{row}").leak())
+                .map(|held| held.top())
+        };
+        (of(0, cx), of(10, cx))
+    };
+    let (first, second) = held(cx);
+    assert!(first.is_some() && second.is_none());
+    cx.simulate_keystrokes("end");
+    cx.run_until_parked();
+    let (gone, second) = held(cx);
+    assert_eq!((gone, second), (None, first), "in the same place");
+    // The last row is in view, past the headers.
+    assert_eq!(selected(&view, cx), "owner/repo59");
+    let last = drawn("column-tree-row-", 59, "", &view, cx).expect("the last row");
+    let panel = cx.debug_bounds("panel-Processes").unwrap();
+    assert!(last.bottom() <= panel.bottom(), "{last:?} {panel:?}");
 }
 
 #[gpui::test]
@@ -160,17 +193,26 @@ fn sections_move_with_their_rows(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_press_on_a_line_is_the_rows(cx: &mut TestAppContext) {
+fn a_header_is_no_row(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(mixed()));
-    let title = title(3, cx).unwrap();
-    for (y, row) in [(px(3.), 3), (px(-3.), 2)] {
-        let at = point(title.center().x, title.center().y + y);
-        cx.simulate_click(at, Modifiers::none());
+    cx.simulate_keystrokes("down");
+    for row in [0, 3] {
+        let title = title(row, cx).unwrap().center();
+        cx.simulate_click(title, Modifiers::none());
         cx.run_until_parked();
         view.read_with(cx, |view, cx| {
-            assert_eq!(view.processes().read(cx).table().selected, Some(row));
+            assert_eq!(view.processes().read(cx).table().selected, Some(1));
         });
     }
+    // It lights its section up.
+    let title = title(3, cx).unwrap().center();
+    cx.simulate_mouse_move(title, None, Modifiers::none());
+    pass(20, cx);
+    assert_eq!(tinted(cx), [3]);
+    let row = point(title.x, middle(3, &view, cx));
+    cx.simulate_mouse_move(row, None, Modifiers::none());
+    pass(300, cx);
+    assert_eq!(tinted(cx), [3], "and so does the row under it");
 }
 
 #[gpui::test]
@@ -187,7 +229,7 @@ fn all_hosts_have_sections_too(cx: &mut TestAppContext) {
         assert!(line(row, cx).is_some() && title(row, cx).is_some(), "{row}");
     }
     assert!(line(2, cx).is_none());
-    let middle = line(3, cx).unwrap().center() + point(px(0.), ROW / 2.);
+    let middle = line(3, cx).unwrap().center() + point(px(0.), ROW);
     cx.simulate_mouse_move(middle, None, Modifiers::none());
     pass(20, cx);
     assert_eq!(tinted(cx), [3]);

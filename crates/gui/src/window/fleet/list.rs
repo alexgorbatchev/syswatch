@@ -85,9 +85,11 @@ impl Painter {
         }
     }
 
-    fn label(&self, at: usize) -> AnyElement {
+    fn label(&self, at: usize, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
-        row_label(row.icon, &row.label, &self.colors, |on| self.color(at, on))
+        row_label(row.icon, &row.label, &self.colors, cx, |on| {
+            self.color(at, on)
+        })
     }
 
     fn cell(&self, at: usize, column: usize) -> AnyElement {
@@ -183,9 +185,10 @@ impl Fleet {
         let Some(selected) = self.table.selected else {
             return;
         };
-        self.scroll
-            .scroll_to_item(selected, ScrollStrategy::Nearest);
-        let at = key_menu_place(selected, &self.scroll);
+        let headers = self.headers();
+        let place = headers.place(selected);
+        self.scroll.scroll_to_item(place, ScrollStrategy::Nearest);
+        let at = key_menu_place(selected, &headers, &self.scroll);
         self.open_menu(selected, at, cx);
     }
 
@@ -214,8 +217,11 @@ impl Fleet {
             menu = menu.item(item);
         }
         if subject.rows == 1 {
-            let name = subject.label.clone();
-            menu = menu.item(MenuItem::new("Copy Name").icon(IconName::Copy).on_click(
+            let (label, name) = match &subject.path {
+                Some(path) => ("Copy Path", path.clone()),
+                None => ("Copy Name", subject.label.clone()),
+            };
+            menu = menu.item(MenuItem::new(label).icon(IconName::Copy).on_click(
                 move |_, cx: &mut App| {
                     cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
                 },
@@ -254,6 +260,9 @@ impl Fleet {
         let sections = Rc::new(self.sections(window, cx));
         let (lines, tints) = (sections.clone(), sections.clone());
         let (hovered, hover) = (self.table.clone(), cx.entity());
+        let (titled, title_hover) = (self.table.clone(), cx.entity());
+        let headers = self.headers();
+        let bar = section::bar(&headers);
         let theme = cx.theme();
         let colors = theme.colors.clone();
         let small = theme.text_size(TextSize::Xs);
@@ -278,15 +287,27 @@ impl Fleet {
                 title.pl_2().text_size(small).text_color(quiet)
             })
             .columns(titles.into_iter().map(|column| column.text_size(small)))
-            .label(move |row, _, _| labels.label(row))
-            .above(section::OVER, move |row, _, cx| lines.line(row, cx))
+            .label(move |row, _, cx| labels.label(row, cx))
+            .sections(headers, bar, move |row, held, _, cx| {
+                let (key, section) = (titled.rows[row].key.clone(), lines.of(row).cloned());
+                let this = title_hover.clone();
+                let hover = move |over, cx: &mut App| {
+                    this.update(cx, |this, cx| {
+                        let now = cx.background_executor().now();
+                        let place = (key.clone(), true);
+                        this.glows.hover(place, over, section.clone(), now);
+                        cx.notify();
+                    });
+                };
+                lines.header(row, held, hover, cx)
+            })
             .behind(move |row, _, cx| tints.tint(row, cx))
             .on_hover(move |row, over, _, cx| {
                 let key = hovered.rows[row].key.clone();
                 let section = sections.of(row).cloned();
                 hover.update(cx, |this, cx| {
                     let now = cx.background_executor().now();
-                    this.glows.hover(key, over, section, now);
+                    this.glows.hover((key, false), over, section, now);
                     cx.notify();
                 });
             })

@@ -1,6 +1,5 @@
 use super::*;
 use crate::collect::{DiskUsageTick, FanTick, InterfaceTick, ThermalZone};
-use crate::process_tree::GroupKey;
 use std::time::SystemTime;
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -205,10 +204,14 @@ fn a_mount_point_is_one_volume() {
 }
 
 #[test]
-fn recent_history_is_perceptually_scaled() {
-    let series = recent(&history(3), &GroupKey::Docker, 5);
-    assert_eq!(series.values, [0.0, 0.0, 0.0]);
-    assert_eq!(series.ceiling, 1.0);
+fn rows_are_perceptually_scaled() {
+    let used = [(0.0, 0), (25.0, 25), (100.0, 1)].map(|(cpu, memory)| Use { cpu, memory });
+    let row = RowUse::new(&used, 5, 100);
+    assert_eq!(row.cpu.values, [0.0, 0.5, 1.0]);
+    assert_eq!(row.memory.values, [0.0, 0.5, 0.1]);
+    assert_eq!((row.cpu.ceiling, row.cpu.axis), (1.0, 5));
+    // Before the memory is known, nothing is drawn over the edge.
+    assert_eq!(RowUse::new(&used, 5, 0).memory.ceiling, 1.0);
 }
 
 #[test]

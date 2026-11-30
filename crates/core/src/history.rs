@@ -3,13 +3,14 @@
 use std::time::{Duration, SystemTime};
 
 use crate::collect::{Ring, Snapshot};
-use crate::process_tree::{Forest, GroupKey, GroupMode, GroupTotals};
+use crate::process_tree::{Forest, RowKey};
+use crate::row_history::{look, RowTotals, Rows, Use};
 use crate::series::Samples;
 
 /// Samples kept per scalar series, unless told: two hours of one a second.
 const SAMPLES: usize = 7200;
-/// Samples of per-group CPU. Each holds every group, so it stays short.
-const GROUP_SAMPLES: usize = 120;
+/// Looks at the processes. Each holds every row, so there are few.
+pub const ROW_LOOKS: usize = 20;
 
 /// The stretch of the past a graph shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +46,10 @@ pub struct History {
     pub disk_write: Ring<f64>,
     /// One ring per logical core, 0..=100.
     pub cores: Vec<Ring<f64>>,
-    groups: Ring<GroupTotals>,
+    rows: Ring<RowTotals>,
+    known: Rows,
+    /// The processes last taken in.
+    look: Option<u64>,
 }
 
 impl Default for History {
@@ -62,7 +66,9 @@ impl Default for History {
             disk_read: ring(),
             disk_write: ring(),
             cores: Vec::new(),
-            groups: Ring::new(GROUP_SAMPLES),
+            rows: Ring::new(ROW_LOOKS),
+            known: Rows::default(),
+            look: None,
         }
     }
 }
@@ -108,7 +114,11 @@ impl History {
         for (ring, &pct) in self.cores.iter_mut().zip(&snap.cpu.per_core) {
             ring.push(f64::from(pct));
         }
-        self.groups.push(GroupTotals::of(snap, forest));
+        // Processes are looked at every few samples.
+        let look = look(snap);
+        if self.look.replace(look) != Some(look) {
+            self.rows.push(self.known.totals(snap, forest));
+        }
     }
 
     /// Samples newer than the last one a lens shows.
@@ -169,14 +179,9 @@ impl History {
         self.times.last().copied()
     }
 
-    /// A top-level project group's whole-machine CPU, oldest first.
-    pub fn group(&self, key: &GroupKey, samples: usize) -> Vec<f64> {
-        let mut values: Vec<f64> = (0..samples)
-            .map_while(|back| self.groups.nth_back(back))
-            .map(|totals| f64::from(totals.get(GroupMode::Project, key)))
-            .collect();
-        values.reverse();
-        values
+    /// What a row used at the last looks at the processes, oldest first.
+    pub fn row(&self, key: &RowKey) -> Vec<Use> {
+        self.rows.iter().map(|totals| totals.get(key)).collect()
     }
 }
 
@@ -184,6 +189,7 @@ impl History {
 mod tests {
     use super::*;
     use crate::collect::{InterfaceTick, ProcTick};
+    use crate::process_tree::GroupKey;
 
     fn snap(secs: u64) -> Snapshot {
         let mut snap = Snapshot {
@@ -290,32 +296,27 @@ mod tests {
     }
 
     #[test]
-    fn group_history_is_whole_machine_and_oldest_first() {
+    fn rows_have_a_sample_for_each_look_at_the_processes() {
         let mut history = History::default();
-        for secs in [2, 4] {
-            history.push(&snap(secs));
-        }
-        let key = GroupKey::Directory {
+        let key = RowKey::Group(GroupKey::Directory {
             path: "/work".into(),
-        };
-        assert_eq!(history.group(&key, 10), [1.0, 2.0]);
-        assert_eq!(history.group(&key, 1), [2.0]);
-        assert_eq!(history.group(&GroupKey::Docker, 10), [0.0, 0.0]);
-    }
-
-    #[test]
-    fn samples_of_the_same_processes_share_their_grouping() {
-        let forest = Forest::new(&snap(1));
-        let (mut shared, mut own) = (History::default(), History::default());
-        for secs in 1..=4 {
-            shared.push_with(&snap(secs), &forest);
-            own.push(&snap(secs));
+        });
+        // The processes of second 2 are still shown in the next sample.
+        let mut again = snap(3);
+        again.procs = snap(2).procs;
+        for snap in [snap(2), again, snap(4)] {
+            history.push(&snap);
         }
-        let tree = crate::procs::ProcessTable::expanded(&snap(4));
-        let group = &tree.rows[0].group;
-        let used = shared.group(group, 4);
-        assert_eq!(used, own.group(group, 4));
-        // Each sample's own use, of two cores.
-        assert_eq!(used, [0.5, 1.0, 1.5, 2.0]);
+        let cpu = |key: &RowKey| -> Vec<f32> {
+            let used = history.row(key);
+            used.iter().map(|used| used.cpu).collect()
+        };
+        assert_eq!(cpu(&key), [1.0, 2.0], "of two cores");
+        assert_eq!(cpu(&RowKey::Group(GroupKey::Docker)), [0.0, 0.0]);
+        for second in 5..60 {
+            history.push(&snap(second));
+        }
+        assert_eq!(history.row(&key).len(), ROW_LOOKS);
+        assert_eq!(history.row(&key).last().unwrap().cpu, 29.5);
     }
 }

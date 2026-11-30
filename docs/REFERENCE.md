@@ -196,7 +196,7 @@ and is blank before two samples exist.
 CPU and memory use fixed axes, so the space above the trace is headroom. Network
 and disk scale to their visible peak; the scale rises at once and falls slowly.
 Download and upload, and reads and writes, mirror around one axis and share one
-scale. Core charts and the CPU history column use a square-root scale so light
+scale. Core charts and the lines of rows use a square-root scale so light
 activity stays visible.
 
 A colour identifies what a chart shows. Cores turn amber from 80%. Memory bars turn
@@ -219,7 +219,7 @@ same. `[` also looks back from the present. The process list names the moment to
 Charts stay where they were when the moment was picked and mark it. Measuring and
 recording go on meanwhile, each computer on its own, and a host that was lost can still
 be looked back at. Processes of the past cannot be ended, as they may be others by now.
-The CPU history column shows the minute up to the moment.
+The lines of rows show the minute up to the moment.
 
 The settings, in the computer menu and in the SysWatch menu on macOS, choose how close
 moments are and how long they are kept:
@@ -261,7 +261,9 @@ is not offered counts as the nearest one that is:
 
 ## Process tree
 
-Rows run repository → checkout → tool → helpers and PIDs. A known working
+Rows run repository → checkout → tool → helpers and PIDs. Checkouts that share a folder
+are in a row of it, such as `~/.worktrees/project`, unless all they share is the home
+directory or the root. A known working
 directory outside Git gets its own row; processes without one group by
 application. The filesystem root is not a location. The app and
 `syswatch procs tree` show the same tree; the command expands all of it.
@@ -277,8 +279,9 @@ with one PID become that process.
 - **CPU** is a whole-machine percentage: one busy core of eight is 13%. It is
   amber from 30% and red from 70%.
 - **Memory** is resident memory summed over the row, gray below 1 GB (1024³ bytes).
-- **CPU history** is a top-level row's. Deeper rows have none, and idle rows draw it
-  in gray.
+- The lines beside CPU and memory are the last minute of every row, open or not, on a
+  square-root scale of the machine. Idle rows and memory under 1 GB draw them in gray.
+  Windows too narrow for names and lines leave the lines out.
 
 Labels are light gray below 10% CPU, normal from 10% and red from 30%. Container IDs,
 `(deleted)` and `[system]` stay gray. `(deleted)` means the running executable
@@ -294,12 +297,11 @@ band repositories come first; rows then sort by name, with `~` paths first. The
 selection follows its process: into a group when a singleton becomes one, or to a
 nearby row when it exits.
 
-In the app a line with a small title over the names marks where each of these groups
-begins: a CPU band such as `40–45% CPU` or `Under 5% CPU`, and `System`. A fainter line
-titled `Folders and apps` parts them from the repositories of the same band. The group
-under the pointer lights up as a whole. In All Hosts the band is that of the host that
-is busiest with the row. The lines take no rows, so the list keeps its height as bands
-come and go.
+In the app a header marks where each of these groups begins: a CPU band such as
+`40–45% CPU` or `Under 5% CPU`, and `System`. A fainter one titled `Folders and apps`
+parts them from the repositories of the same band. The header of the group scrolled to
+stays over the rows, and the group under the pointer lights up as a whole. In All Hosts
+the band is that of the host that is busiest with the row.
 
 `[system]` marks rows made only of operating system and session helpers such as
 systemd, sshd, ssh-agent, gpg-agent and D-Bus. Executable names decide, not
@@ -342,20 +344,21 @@ as host processes.
 
 ### Details
 
-Details tell what the selected row is and uses. What is not known is left out. CPU,
-memory and GPU come first, as parts of what the machine has, with the CPU history of a
-top-level row. Each of the busiest processes has a bar of its part of the row's CPU.
-Paths show what they end with over where that is, which is cut at its start; point at
-one, or at a command, for a button that copies it whole.
+Details tell what the selected row is and uses. What is not known is left out, and what
+is shown stays where it is as use changes.
 
-- **A process**: its PID, parent, owning tool and user; its state, CPU, memory, disk
-  activity, GPU and threads; peak, swapped and reserved memory; how long it has run; its
-  repository, container, folder, program and whole command.
-- **A group**: how many processes it has and what they use together, their users, the
-  busiest five, every checkout of a repository and the programs.
+- **Every row**: its name, cut at its start where it does not fit; what sort of thing it
+  is, with an (i) that says what that means; its CPU and memory, with lines of the last
+  minute.
+- **Rows with rows in them**: the same tree as the list's, of that row alone. Point at a
+  row in it for its lines, path and facts, and at the (i) for the row's own.
+- **A process**: its PID, parent, owning tool and user; its state, GPU, disk activity and
+  threads; peak, swapped and reserved memory; how long it has run; its repository,
+  container, folder, program and whole command. Paths show what they end with over where
+  that is; point at one, or at a command, for a button that copies it whole.
 - **Several rows**: the same for all of them, each process counted once though one row
   holds another.
-- **All Hosts**: the CPU, memory and processes of a row on each host.
+- **All Hosts**: a row's lines on each host.
 
 ## Command
 

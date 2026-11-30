@@ -1,0 +1,231 @@
+//! What each row of the process tree used over time.
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use crate::collect::Snapshot;
+use crate::process_tree::{machine_pct, Forest, GroupMode, Metric, RowKey, Tree};
+
+/// What a row used at one look at the processes.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Use {
+    /// Of the whole machine, in percent.
+    pub cpu: f32,
+    /// Resident memory in bytes.
+    pub memory: u64,
+}
+
+/// What every row of the tree used at one look at the processes, open or not.
+/// Rows are known by a number made of their key, which takes far less than it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RowTotals(HashMap<u64, Use>);
+
+fn number(key: &RowKey) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl RowTotals {
+    pub fn of(snap: &Snapshot, forest: &Forest) -> Self {
+        Rows::default().totals(snap, forest)
+    }
+
+    /// Nothing where there was no such row.
+    pub fn get(&self, key: &RowKey) -> Use {
+        self.0.get(&number(key)).copied().unwrap_or_default()
+    }
+}
+
+/// Which processes each row stands for. Building the tree takes long, so it is
+/// built again only of groups whose processes are others than before.
+#[derive(Default)]
+pub(crate) struct Rows(HashMap<u64, Group>);
+
+struct Group {
+    /// What its processes are.
+    print: u64,
+    /// Each row's number and the PIDs it stands for.
+    rows: Vec<(u64, Box<[u32]>)>,
+    /// Whether it was there at the last look.
+    met: bool,
+}
+
+impl Rows {
+    pub fn totals(&mut self, snap: &Snapshot, forest: &Forest) -> RowTotals {
+        for group in self.0.values_mut() {
+            group.met = false;
+        }
+        let mut others = Vec::new();
+        for (key, print, members) in forest.projects(snap) {
+            let number = number(&RowKey::Group(key.clone()));
+            match self.0.get_mut(&number) {
+                Some(group) if group.print == print => group.met = true,
+                _ => others.push((number, print, key, members)),
+            }
+        }
+        self.0.retain(|_, group| group.met);
+        if !others.is_empty() {
+            let tree = Tree::new(snap, forest, GroupMode::Project, Metric::Cpu);
+            for (number, print, key, members) in others {
+                let Some(group) = tree.group(key) else {
+                    continue;
+                };
+                let pids = members.iter().map(|&at| snap.procs[at].pid).collect();
+                // A group of one process is shown as that process, and as a group
+                // again once there is another.
+                let whole = number;
+                let mut rows = vec![(whole, pids)];
+                let below = tree.expanded_rows(std::slice::from_ref(&group));
+                rows.extend(below.iter().filter_map(|row| {
+                    let number = self::number(&row.key);
+                    let pids = || row.members.iter().map(|process| process.pid).collect();
+                    (number != whole).then(|| (number, pids()))
+                }));
+                let met = true;
+                self.0.insert(number, Group { print, rows, met });
+            }
+        }
+        let used: HashMap<u32, Use> = snap
+            .procs
+            .iter()
+            .map(|process| {
+                let used = Use {
+                    cpu: machine_pct(snap, process.cpu_pct.max(0.)).unwrap_or(0.),
+                    memory: process.mem_rss,
+                };
+                (process.pid, used)
+            })
+            .collect();
+        let rows = || self.0.values().flat_map(|group| &group.rows);
+        let mut totals = HashMap::with_capacity(rows().count());
+        for (number, pids) in rows() {
+            let mut all = Use::default();
+            for used in pids.iter().filter_map(|pid| used.get(pid)) {
+                all.cpu += used.cpu;
+                all.memory += used.memory;
+            }
+            totals.insert(*number, all);
+        }
+        RowTotals(totals)
+    }
+}
+
+/// Tells a look at the processes from the one before by what they use.
+pub fn look(snap: &Snapshot) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    // What shares are of.
+    snap.cpu.per_core.len().hash(&mut hasher);
+    for process in &snap.procs {
+        process.pid.hash(&mut hasher);
+        process.cpu_pct.to_bits().hash(&mut hasher);
+        process.mem_rss.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collect::ProcTick;
+    use crate::procs::ProcessTable;
+
+    fn snap() -> Snapshot {
+        let process = |pid, ppid, name: &str, cpu| ProcTick {
+            pid,
+            ppid,
+            name: name.into(),
+            exe: Some(format!("/usr/bin/{name}")),
+            cwd: Some("/work".into()),
+            cpu_pct: cpu,
+            mem_rss: 100,
+            ..ProcTick::default()
+        };
+        let mut snap = Snapshot {
+            procs: vec![
+                process(1, 0, "zed", 40.),
+                process(2, 1, "helper", 20.),
+                process(3, 1, "helper", 20.),
+            ],
+            ..Snapshot::default()
+        };
+        snap.cpu.per_core = vec![0.; 4];
+        snap
+    }
+
+    #[test]
+    fn every_row_has_what_it_used() {
+        let snap = snap();
+        let totals = RowTotals::of(&snap, &Forest::new(&snap));
+        let rows = ProcessTable::expanded(&snap).rows;
+        assert!(rows.len() >= 5, "{rows:?}");
+        for row in &rows {
+            let used = totals.get(&row.key);
+            assert_eq!(used.memory, 100 * row.count as u64, "{}", row.text());
+            assert_eq!(format!("{:.0}%", used.cpu), row.cpu.text);
+        }
+        assert_eq!(
+            totals.get(&RowKey::Process(9, None)),
+            Use::default(),
+            "there is no such row"
+        );
+    }
+
+    #[test]
+    fn a_group_keeps_its_history_when_it_shrinks_to_one_process() {
+        let mut one = snap();
+        one.procs.truncate(1);
+        one.procs[0].cwd = None;
+        let rows = ProcessTable::expanded(&one).rows;
+        assert!(matches!(rows[0].key, RowKey::Process(..)));
+        let totals = RowTotals::of(&one, &Forest::new(&one));
+        let group = RowKey::Group(rows[0].group.clone());
+        assert_eq!(totals.get(&group), totals.get(&rows[0].key));
+        assert_eq!(totals.get(&group).cpu, 10.);
+    }
+
+    #[test]
+    fn only_groups_that_changed_are_looked_into_again() {
+        let mut rows = Rows::default();
+        let mut snap = snap();
+        for (pid, folder) in [(10, "/other"), (11, "/third")] {
+            snap.procs.push(ProcTick {
+                pid,
+                cwd: Some(folder.into()),
+                ..snap.procs[0].clone()
+            });
+        }
+        let made = |rows: &Rows| {
+            let mut made: Vec<_> = rows.0.values().map(|group| group.rows.as_ptr()).collect();
+            made.sort_unstable();
+            made
+        };
+        rows.totals(&snap, &Forest::new(&snap));
+        let first = made(&rows);
+        assert_eq!(first.len(), 3);
+        // They use more, and are the same.
+        snap.procs[1].cpu_pct = 80.;
+        let totals = rows.totals(&snap, &Forest::new(&snap));
+        assert_eq!(totals, RowTotals::of(&snap, &Forest::new(&snap)));
+        assert_eq!(made(&rows), first);
+        // Another process in one group, and one group fewer.
+        snap.procs[1].pid = 99;
+        snap.procs.pop();
+        let totals = rows.totals(&snap, &Forest::new(&snap));
+        assert_eq!(totals, RowTotals::of(&snap, &Forest::new(&snap)));
+        let last = made(&rows);
+        assert_eq!(last.len(), 2);
+        assert!(last.iter().any(|group| first.contains(group)));
+        assert_eq!(totals.get(&RowKey::Process(2, None)), Use::default());
+        assert_eq!(totals.get(&RowKey::Process(99, None)).memory, 100);
+    }
+
+    #[test]
+    fn looks_differ_by_what_is_used() {
+        let (first, mut later) = (snap(), snap());
+        later.t += std::time::Duration::from_secs(1);
+        assert_eq!(look(&first), look(&later));
+        later.procs[1].mem_rss += 1;
+        assert_ne!(look(&first), look(&later));
+    }
+}

@@ -221,10 +221,19 @@ fn group_details_tell_what_it_is_made_of() {
     snap.procs[2].user = "root".into();
     snap.procs[0].io_write_rate = 4096.;
     let found = details_for(&snap, |row| row.depth == 0 && row.count == 3);
-    assert_eq!((&*found.title, &*found.kind), ("owner/repo", "Repository"));
+    assert_eq!(
+        (&*found.title, found.kind),
+        ("owner/repo", Kind::Repository)
+    );
+    assert!(found.kind.meaning().contains("every checkout"));
     assert_eq!(
         facts(&found),
-        ["Processes: 3", "Writing: 4.0 KB/s", "Users: alex, root",]
+        [
+            "Processes: 3",
+            "Reading: 0 B/s",
+            "Writing: 4.0 KB/s",
+            "Users: alex, root",
+        ]
     );
     assert_eq!(found.list("Checkouts"), ["/work/repo"]);
     assert_eq!(
@@ -237,54 +246,26 @@ fn group_details_tell_what_it_is_made_of() {
         (Some("37%"), Some("1.5 GB"))
     );
     let cpu = &found.used[0];
-    assert_eq!(
-        (&*cpu.of, cpu.share, cpu.tone),
-        ("of 4 threads", Some(0.37), Tone::Warn)
-    );
-    let memory = &found.used[1];
-    assert_eq!(
-        (&*memory.of, memory.share),
-        ("", None),
-        "the machine's is not known"
-    );
-    let busy: Vec<_> = found
-        .busiest
-        .iter()
-        .map(|busy| {
-            (
-                &*busy.name,
-                busy.pid,
-                &*busy.cpu,
-                (busy.share * 100.).round(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        busy,
-        [
-            ("zed", 10, "20%", 54.),
-            ("rust-analyzer", 11, "15%", 41.),
-            ("rust-analyzer", 12, "2%", 5.),
-        ]
-    );
+    assert_eq!((&*cpu.of, cpu.tone), ("of 4 threads", Tone::Warn));
+    assert_eq!(found.used[1].of, "", "the machine's is not known");
     snap.mem.total_bytes = 6 * 1024 * 1024 * 1024;
     let found = details_for(&snap, |row| row.depth == 0 && row.count == 3);
     let memory = &found.used[1];
-    assert_eq!((&*memory.of, memory.share), ("of 6.0 GB", Some(0.25)));
+    assert_eq!(memory.of, "of 6.0 GB");
     let checkout = details_for(&snap, |row| row.label == "/work/repo");
-    assert_eq!(checkout.kind, "Checkout");
+    assert_eq!(checkout.kind, Kind::Checkout);
     assert_eq!(checkout.list("Folder"), ["/work/repo"]);
     let tool = details_for(&snap, |row| row.label == "zed" && row.count == 3);
-    assert_eq!(tool.kind, "Application");
+    assert_eq!(tool.kind, Kind::Application);
     let container = details_for(&snap, |row| matches!(row.key, RowKey::Container(_)));
-    assert_eq!(container.kind, "Container");
+    assert_eq!(container.kind, Kind::Container);
     assert_eq!(container.fact("Container"), Some("abcdef123456789"));
     assert_eq!(container.fact("User"), Some("alex"));
     let docker = details_for(&snap, |row| row.label == "Docker");
-    assert_eq!(docker.kind, "Containers");
+    assert_eq!(docker.kind, Kind::Containers);
     snap.procs[4].cwd = Some("/srv/data".into());
     let folder = details_for(&snap, |row| row.label == "/srv/data");
-    assert_eq!(folder.kind, "Folder");
+    assert_eq!(folder.kind, Kind::Folder);
 }
 
 #[test]
@@ -298,7 +279,10 @@ fn process_details_tell_everything_known() {
     process.mem_peak = Some(2048);
     process.gpu_pct = Some(12.);
     let found = details_for(&snap, |row| row.process.is_some_and(|p| p.pid == 11));
-    assert_eq!((&*found.title, &*found.kind), ("rust-analyzer", "Process"));
+    assert_eq!(
+        (&*found.title, found.kind),
+        ("rust-analyzer", Kind::Process)
+    );
     assert_eq!(
         facts(&found),
         [
@@ -307,6 +291,9 @@ fn process_details_tell_everything_known() {
             "Tool: zed (10)",
             "User: alex",
             "State: Sleeping",
+            "GPU: 12%",
+            "Reading: 0 B/s",
+            "Writing: 0 B/s",
             "Threads: 7",
             "Peak memory: 2.0 KB",
             "Address space: 1.0 MB",
@@ -315,7 +302,6 @@ fn process_details_tell_everything_known() {
         ]
     );
     assert_eq!(found.used("CPU"), Some("15%"));
-    assert_eq!(found.used("GPU"), Some("12%"));
     assert_eq!(found.used[0].tone, Tone::Primary);
     assert_eq!(found.list("Folder"), ["/work/repo/sub"]);
     assert_eq!(found.list("Program"), ["/usr/bin/rust-analyzer"]);
@@ -330,12 +316,20 @@ fn process_details_tell_everything_known() {
     };
     bare.cpu.per_core.clear();
     let found = details_for(&bare, |row| row.process.is_some_and(|p| p.pid == 20));
-    assert_eq!(facts(&found), ["PID: 20", "Container: abcdef123456789"]);
+    assert_eq!(
+        facts(&found),
+        [
+            "PID: 20",
+            "Reading: 0 B/s",
+            "Writing: 0 B/s",
+            "Container: abcdef123456789"
+        ]
+    );
     assert_eq!(
         (found.used("CPU"), found.used("Memory")),
-        (None, Some("0 B"))
+        (Some("n/a"), Some("0 B"))
     );
-    assert_eq!((found.lists.len(), found.busiest.len()), (0, 0));
+    assert_eq!(found.lists, []);
 }
 
 #[test]
@@ -371,6 +365,141 @@ fn long_lists_say_how_much_more_there_is() {
         (13, 0),
         "one more is no shorter"
     );
+}
+
+/// The tree of the details with the row `find` finds selected.
+fn inside_of(snap: &Snapshot, find: impl Fn(&ProcessRow) -> bool) -> Vec<String> {
+    let forest = Forest::new(snap);
+    let mut state = TreeState::default();
+    let all = ProcessTable::expanded(snap).rows;
+    for row in all.iter().filter(|row| row.expandable) {
+        state.expanded.insert(row.key.clone());
+    }
+    state.selected = all.iter().find(|row| find(row)).map(|row| row.key.clone());
+    let table = ProcessTable::navigable(snap, &forest, &mut state);
+    assert!(table.details.tree.iter().all(|row| row.section.is_none()));
+    outline(&table.details.tree)
+}
+
+#[test]
+fn details_have_the_tree_in_the_row_alone() {
+    let snap = machine();
+    assert_eq!(
+        inside_of(&snap, |row| row.text() == "owner/repo"),
+        [
+            "/work/repo",
+            "  zed",
+            "    zed",
+            "    rust-analyzer",
+            "      rust-analyzer",
+            "      rust-analyzer",
+        ]
+    );
+    let helpers = inside_of(&snap, |row| row.text() == "rust-analyzer" && row.count == 2);
+    assert_eq!(helpers, ["rust-analyzer", "rust-analyzer"]);
+    assert!(inside_of(&snap, |row| row.pid == Some(11)).is_empty());
+    // It is the same when branches are closed, also in what is closed.
+    let forest = Forest::new(&snap);
+    let closed = ProcessTable::navigable(&snap, &forest, &mut TreeState::default());
+    assert_eq!(closed.details.title, "owner/repo");
+    assert_eq!(closed.details.tree.len(), 6);
+}
+
+#[test]
+fn several_rows_have_their_trees_one_after_another() {
+    let snap = machine();
+    let forest = Forest::new(&snap);
+    let mut state = TreeState::default();
+    let first = ProcessTable::navigable(&snap, &forest, &mut state);
+    let keys: Vec<_> = first.rows.iter().map(|row| row.key.clone()).collect();
+    state.expanded.insert(keys[0].clone());
+    let open = ProcessTable::navigable(&snap, &forest, &mut state);
+    let keys: Vec<_> = open.rows.iter().map(|row| row.key.clone()).collect();
+    // The repository, the checkout in it and Docker.
+    state.choose(keys[0].clone());
+    state.extend(&keys, 2);
+    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    assert!(table.details.tree.iter().all(|row| row.section.is_none()));
+    let found = outline(&table.details.tree);
+    assert_eq!(found[..2], ["owner/repo", "  /work/repo"]);
+    assert_eq!(found[7], "Docker", "{found:?}");
+    let named = |name: &str| found.iter().filter(|row| row.trim() == name).count();
+    assert_eq!(named("/work/repo"), 1, "it is in the repository's");
+}
+
+#[test]
+fn checkouts_are_in_the_folders_they_share() {
+    let mut snap = machine();
+    snap.host.home = Some("/home/me".into());
+    let places = [
+        "/home/me/.worktrees/repo/one",
+        "/home/me/.worktrees/repo/two",
+        "/home/me/src/repo",
+    ];
+    for (process, place) in snap.procs.iter_mut().zip(places) {
+        process.project.as_mut().unwrap().checkout = place.into();
+    }
+    let rows = ProcessTable::expanded(&snap).rows;
+    let labels: Vec<_> = rows
+        .iter()
+        .filter(|row| matches!(row.key, RowKey::Directory(..)))
+        .map(|row| (row.depth, row.text(), row.cpu.text.clone()))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            (1, "~/.worktrees/repo".to_owned(), "35%".to_owned()),
+            (2, "one".into(), "20%".into()),
+            (2, "two".into(), "15%".into()),
+            (1, "~/src/repo".into(), "2%".into()),
+        ]
+    );
+    let kind = |label: &str| details_for(&snap, |row| row.label == label).kind;
+    assert_eq!(kind("~/.worktrees/repo"), Kind::Folder);
+    assert_eq!(
+        (kind("one"), kind("~/src/repo")),
+        (Kind::Checkout, Kind::Checkout)
+    );
+    // A press opens the folder, and each stands for its own path.
+    let found = subject_of(&snap, |row| row.text() == "two");
+    assert_eq!(
+        found.folder.as_deref(),
+        Some("/home/me/.worktrees/repo/two")
+    );
+    let found = subject_of(&snap, |row| row.text() == "~/.worktrees/repo");
+    assert_eq!(found.folder.as_deref(), Some("/home/me/.worktrees/repo"));
+    assert_eq!(found.targets.len(), 2);
+}
+
+#[test]
+fn any_row_can_be_asked_about() {
+    let snap = machine();
+    let forest = Forest::new(&snap);
+    let key = RowKey::Process(11, None);
+    let found = about(&snap, &forest, &key).expect("a process");
+    assert_eq!(found.fact("PID"), Some("11"));
+    assert_eq!(found.key, Some(key));
+    assert_eq!(about(&snap, &forest, &RowKey::Process(99, None)), None);
+}
+
+#[test]
+fn every_kind_says_what_it_is() {
+    use std::collections::HashSet;
+    let kinds = [
+        Kind::Repository,
+        Kind::Checkout,
+        Kind::Folder,
+        Kind::Application,
+        Kind::Containers,
+        Kind::Container,
+        Kind::Process,
+        Kind::Selected,
+        Kind::Computers,
+    ];
+    let names: HashSet<_> = kinds.iter().map(|kind| kind.name()).collect();
+    let meanings: HashSet<_> = kinds.iter().map(|kind| kind.meaning()).collect();
+    assert_eq!((names.len(), meanings.len()), (kinds.len(), kinds.len()));
+    assert!(meanings.iter().all(|meaning| meaning.ends_with('.')));
 }
 
 #[test]

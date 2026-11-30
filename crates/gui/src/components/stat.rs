@@ -2,7 +2,18 @@
 
 use ely_core::theme::{ActiveTheme as _, TextSize};
 use ely_core::typography::Ellipsis;
-use gpui::{div, prelude::*, px, App, Div, FontWeight, Hsla, SharedString};
+use gpui::{div, prelude::*, px, App, Div, FontWeight, Hsla, Pixels, SharedString};
+
+/// What sizes are told in.
+const REM: Pixels = px(16.);
+
+/// How far text of a size stands over the end of a line as tall as any.
+fn baseline(size: Pixels, cx: &App) -> Pixels {
+    let text = cx.text_system();
+    let font = text.resolve_font(&gpui::font(crate::FONT));
+    let (up, down) = (text.ascent(font, size), text.descent(font, size).abs());
+    down - (up + down) / 2.
+}
 
 /// A panel's main reading, with its unit or direction beside it.
 pub fn headline(
@@ -12,10 +23,12 @@ pub fn headline(
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
+    let size = |size: TextSize| theme.text_size(size).to_pixels(REM);
+    let raised = baseline(size(TextSize::Xs), cx) - baseline(size(TextSize::Xl), cx);
     div()
         .flex()
         .flex_none()
-        .items_baseline()
+        .items_start()
         .gap_1p5()
         .whitespace_nowrap()
         .child(
@@ -25,7 +38,7 @@ pub fn headline(
                 .text_color(color)
                 .child(value.into()),
         )
-        .child(quiet(unit, cx))
+        .child(quiet(unit, cx).relative().top(raised))
 }
 
 /// A label over its value.

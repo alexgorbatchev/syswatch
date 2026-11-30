@@ -24,8 +24,9 @@ over SSH, with their own commands or with a copy of the CLI.
 - Full validation: `just check`, which includes the profiling gate, `just profile`.
   Coverage gate: `just coverage`.
 - Find where idle CPU goes, on Linux: read `scripts/profile/AGENTS.md` first.
-- Render the app's states to PNG without a display:
-  `just gui screenshots [directory] [samples]`.
+- Render the app's states to PNG without a display, of a made-up computer:
+  `just gui screenshots <absolute directory> [state ...]`; `just snaps` renews those in
+  the README. `just gui screenshots-live` shows this computer, for nobody else to see.
 - Build into `bin/`: `just build`. Package the app into `dist/`:
   `just gui package [target]`; `scripts/smoke-app.sh` launches a package.
 - On Linux run GUI cargo commands through `just`: its recipes find libraries
@@ -62,6 +63,8 @@ over SSH, with their own commands or with a copy of the CLI.
   working directory, nested by folder under the one at the top of the home
   directory or root. The filesystem root is not a location: processes there
   group by application. A helper in another project belongs to its own project.
+- Nest a repository's checkouts by the folders their paths share, never by the home
+  directory or the root alone.
 - Combine local repositories without a network origin by repository directory
   name, preserving each checkout path as a separate child row. Keep remote
   repositories identified by host and repository.
@@ -81,15 +84,15 @@ over SSH, with their own commands or with a copy of the CLI.
   including local repositories and repositories hosted outside GitHub.
   Sort remaining rows by name, with `~` paths before other names.
   Preserve selection and expansion as CPU usage changes row positions.
-- Mark where these groups begin with a line between rows, its small title over the
-  names after a bit of line, fainter within a band, and never with rows of their own:
-  they would shift the list every time a row changes bands. Light up the whole group
-  under the pointer, with a transition. Derive groups from the `Rank` that sorts rows.
+- Mark where these groups begin with a header, its small title over the names after a
+  bit of line, fainter within a band, with space around it. Hold the header of the group
+  scrolled to over the rows. Light up the whole group under the pointer, with a
+  transition. Derive groups from the `Rank` that sorts rows.
 - "System" means OS/session infrastructure such as systemd, sshd, ssh-agent,
   gpg-agent, and D-Bus. PostgreSQL, Redis, Docker, VMs, and development tools stay
   with tools regardless of root ownership or OS installation paths.
-- Show whole-machine CPU percentages without `.0`, resident memory, and CPU
-  history. Match the CPU view's warning/critical colors. Memory below 1 GB is
+- Show whole-machine CPU percentages without `.0`, resident memory, and a line of both
+  for every row at every depth, in the list and the details. Match the CPU view's warning/critical colors. Memory below 1 GB is
   gray, using the app's 1024-based units.
 - Color the app's first-column labels by each row's whole-machine CPU: light
   gray below 10%, clearly brighter than other gray text, normal foreground (white on
@@ -97,8 +100,11 @@ over SSH, with their own commands or with a copy of the CLI.
   and red from 30%. Group labels use aggregate CPU; PID labels use their own.
   Render container IDs and `[system]` badges in gray at every CPU level.
   Preserve contrast on selected rows.
-- Show paths in details on one line each, cut at their start, and keep every scrollbar
-  clear of what it scrolls.
+- Cut labels and paths at their start, on one line, and keep every scrollbar clear of
+  what it scrolls.
+- Give details of every row the same heading: name, kind and an (i) that explains the
+  kind. Nothing in them comes and goes as use changes. Show a row's own tree, with paths
+  and facts in the tooltips of its rows.
 - Keep details of the selected rows always open beside the list, or under it in
   narrow windows, with the first row selected at first. Never cut a host's name in
   a column header.
@@ -180,6 +186,8 @@ over SSH, with their own commands or with a copy of the CLI.
   `skills/syswatch/SKILL.md` and its `last_modified` in the same change as any
   CLI command, argument, flag, default, output, environment variable or side
   effect.
+- Show only the made-up computer of `crates/gui/examples/screenshots/demo.rs` in anything
+  public. Renew the README's pictures with `just snaps` when what they show changes.
 - Persist standing guidance here by updating the relevant rule in place. Keep
   task history, progress, handoffs, and temporary approvals out of this file.
 - Never publish releases, tags, packages, or production deployments without

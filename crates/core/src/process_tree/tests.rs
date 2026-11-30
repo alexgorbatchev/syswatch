@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 mod docker;
 use crate::collect::{CpuTick, ProcTick, ProcessScope, ProjectIdentity, Snapshot};
@@ -39,6 +40,47 @@ fn snapshot(procs: Vec<ProcTick>) -> Snapshot {
         },
         procs,
         ..Default::default()
+    }
+}
+
+/// What each group uses, by mode.
+#[derive(Debug, Clone, PartialEq)]
+struct GroupTotals {
+    application: HashMap<GroupKey, f32>,
+    project: HashMap<GroupKey, f32>,
+}
+
+impl GroupTotals {
+    fn new(snap: &Snapshot) -> Self {
+        Self::of(snap, &Forest::new(snap))
+    }
+
+    /// As [`Self::new`], with the grouping of the snapshot's processes that a
+    /// view may have made already. Samples of the same processes share it.
+    fn of(snap: &Snapshot, forest: &Forest) -> Self {
+        let totals = |mode| {
+            forest
+                .partition(snap, mode)
+                .groups
+                .iter()
+                .filter_map(|group| {
+                    let members = group.members.iter().map(|&i| &snap.procs[i]);
+                    let cpu = Totals::of(snap, members).cpu_pct.filter(|v| *v > 0.0)?;
+                    Some((group.key.clone(), cpu))
+                })
+                .collect()
+        };
+        Self {
+            application: totals(GroupMode::Application),
+            project: totals(GroupMode::Project),
+        }
+    }
+    fn get(&self, mode: GroupMode, key: &GroupKey) -> f32 {
+        let totals = match mode {
+            GroupMode::Application => &self.application,
+            GroupMode::Project => &self.project,
+        };
+        totals.get(key).copied().unwrap_or(0.0)
     }
 }
 
@@ -173,7 +215,7 @@ fn system_priority_applies_to_projects_checkouts_and_nested_applications() {
             "github.com",
             match p.pid {
                 1..=3 => "/work/user",
-                4 => "/work/system",
+                4 => "/srv/system",
                 _ => "/work/separate",
             },
         ));
@@ -199,7 +241,7 @@ fn system_priority_applies_to_projects_checkouts_and_nested_applications() {
             .filter(|r| r.depth == 1)
             .map(|r| r.label.as_str())
             .collect::<Vec<_>>(),
-        ["/work/user", "/work/system"]
+        ["/work/user", "/srv/system"]
     );
     assert_eq!(
         expanded
@@ -620,7 +662,7 @@ fn checkout_applications_aggregate_and_expand_independently() {
         p.project = Some(project(
             "github.com",
             if p.pid == 4 {
-                "/work/feature"
+                "/other/feature"
             } else {
                 "/work/main"
             },

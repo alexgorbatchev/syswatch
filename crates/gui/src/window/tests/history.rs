@@ -216,14 +216,14 @@ fn groups_have_the_history_up_to_the_moment(cx: &mut TestAppContext) {
         rows.iter()
             .find(|row| row.text() == "owner/repo02")
             .expect("a repository")
-            .group
+            .key
             .clone()
     });
     monitor.update(cx, |monitor, cx| {
-        assert_eq!(monitor.recent(&group).values.len(), 60);
+        assert_eq!(monitor.recent(&group).cpu.axis, 20);
         // It began at 120; a minute is twelve moments.
         monitor.look_at(at(145), cx);
-        let recent = monitor.recent(&group);
+        let recent = monitor.recent(&group).cpu;
         assert_eq!((recent.values.len(), recent.axis), (12, 12));
         let idle = recent.values.iter().filter(|value| **value == 0.).count();
         assert_eq!(idle, 6, "{:?}", recent.values);

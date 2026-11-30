@@ -188,6 +188,33 @@ fn a_process_offers_everything_known_about_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_path_is_copied_whole(cx: &mut TestAppContext) {
+    let mut snap = machine(1);
+    for (process, place) in snap.procs.iter_mut().zip(["one", "two"]) {
+        process.project.as_mut().unwrap().checkout = format!("/trees/repo/{place}");
+    }
+    let (view, _, cx) = open(cx, Some(snap));
+    press(0, &view, cx);
+    choose("Expand All", cx);
+    let labelled = |label: &str, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let rows = &view.processes().read(cx).table().rows;
+            rows.iter()
+                .position(|row| row.text() == label)
+                .expect(label)
+        })
+    };
+    for (label, path) in [("/trees/repo", "/trees/repo"), ("two", "/trees/repo/two")] {
+        let row = labelled(label, cx);
+        press(row, &view, cx);
+        choose("Copy", cx);
+        assert!(item("Name", cx).is_none() && item("Folder Path", cx).is_none());
+        choose("Path", cx);
+        assert_eq!(copied(cx).as_deref(), Some(path));
+    }
+}
+
+#[gpui::test]
 fn a_group_offers_only_what_it_has(cx: &mut TestAppContext) {
     let mut snap = machine(1);
     for process in &mut snap.procs {

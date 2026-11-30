@@ -10,6 +10,7 @@ use std::time::Duration;
 use crate::collect::{MemPressureLevel, PowerTick, PressureTick, Snapshot};
 use crate::format;
 use crate::history::{History, Lens};
+use crate::row_history::Use;
 use crate::series::{perceptual, Series};
 
 /// Near where processors start to throttle.
@@ -348,15 +349,26 @@ impl HostPanel {
     }
 }
 
-/// A group's recent share of the machine, perceptually scaled to 0..=1.
-pub fn recent(history: &History, group: &crate::process_tree::GroupKey, columns: usize) -> Series {
-    shares(history.group(group, columns), columns)
+/// A row's use of the machine over the last looks at its processes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowUse {
+    pub cpu: Series,
+    pub memory: Series,
 }
 
-/// Whole-machine percentages, perceptually scaled to 0..=1.
-pub fn shares(percentages: Vec<f64>, columns: usize) -> Series {
-    let shares = percentages.into_iter().map(|pct| perceptual(pct / 100.0));
-    Series::fixed(shares, columns, 1.0)
+impl RowUse {
+    /// `used`, oldest first, where there are `most` looks at the processes and
+    /// `total` memory. Scaled so that what uses little can be told from nothing.
+    pub fn new(used: &[Use], most: usize, total: u64) -> Self {
+        let shares = |share: &dyn Fn(&Use) -> f64| {
+            let shares: Vec<f64> = used.iter().map(|used| perceptual(share(used))).collect();
+            Series::fixed(shares, most, 1.0)
+        };
+        Self {
+            cpu: shares(&|used| f64::from(used.cpu) / 100.0),
+            memory: shares(&|used| used.memory as f64 / total.max(1) as f64),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ pub mod process_tree;
 pub mod procs;
 pub mod recording;
 pub mod remote;
+pub mod row_history;
 pub mod series;
 pub mod signal;
 pub mod tone;

@@ -246,11 +246,11 @@ fn project_view_places_helpers_by_their_own_checkout_or_missing_location() {
     });
     let missing = child(102, 101, "/bin/git", 8.0);
     let mut another = child(200, 0, "/bin/pi", 8.0);
-    another.project = Some(project("github.com", "/work/feature"));
-    another.cwd = Some("/work/feature/tool".into());
+    another.project = Some(project("github.com", "/other/feature"));
+    another.cwd = Some("/other/feature/tool".into());
     let mut same_checkout = child(201, 200, "/bin/node", 8.0);
     same_checkout.project = another.project.clone();
-    same_checkout.cwd = Some("/work/feature/helpers".into());
+    same_checkout.cwd = Some("/other/feature/helpers".into());
     let snap = snapshot(vec![owner, different, missing, another, same_checkout]);
     let grouped = groups(&snap, GroupMode::Project);
     assert_eq!(grouped.len(), 3);

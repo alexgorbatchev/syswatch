@@ -1,0 +1,451 @@
+//! A made-up computer, the same each time. Nothing of it is anybody's.
+
+use std::time::{Duration, SystemTime};
+
+use syswatch_core::collect::{
+    DiskUsageTick, FanTick, InterfaceTick, PressureTick, ProcTick, ProcessScope, ProjectIdentity,
+    Snapshot, ThermalZone,
+};
+
+const GIB: u64 = 1 << 30;
+const MIB: u64 = 1 << 20;
+const CORES: usize = 16;
+const HOME: &str = "/home/robin";
+/// Seconds from one look at the processes to the next.
+const LOOK: u64 = 3;
+
+/// How busy something is: a share of one core, around which it moves.
+#[derive(Clone, Copy)]
+struct Load {
+    cpu: f32,
+    memory: u64,
+}
+
+fn load(cpu: f32, memory: u64) -> Load {
+    Load { cpu, memory }
+}
+
+/// Moves between -1 and 1 with the seconds, differently for each `seed`.
+fn wave(second: u64, seed: u32) -> f32 {
+    let (second, seed) = (second as f32, seed as f32);
+    (second / (7. + seed % 5.) + seed).sin() * 0.6 + (second / (2.3 + seed % 3.) + seed).sin() * 0.4
+}
+
+/// Between -1 and 1, and different each time, for each `seed`.
+fn noise(at: u64, seed: u32) -> f32 {
+    let mixed = (at + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(seed + 1) << 32;
+    let mixed = (mixed ^ mixed >> 29).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    (mixed >> 40) as f32 / (1 << 23) as f32 - 1.
+}
+
+struct Machine {
+    second: u64,
+    procs: Vec<ProcTick>,
+}
+
+impl Machine {
+    /// Add a process, and tell its PID.
+    fn add(&mut self, parent: u32, name: &str, exe: &str, place: &Place<'_>, used: Load) -> u32 {
+        let pid = 2_000 + self.procs.len() as u32 * 7;
+        let look = self.second / LOOK * LOOK;
+        let cpu = match used.cpu {
+            idle if idle <= 0. => 0.,
+            cpu => (cpu * (1. + wave(look, pid) * 0.3 + noise(look, pid) * 0.35)).max(0.),
+        };
+        let cwd = match place.within {
+            "" => place.checkout.map(str::to_owned),
+            within => place
+                .checkout
+                .map(|checkout| format!("{checkout}/{within}")),
+        };
+        self.procs.push(ProcTick {
+            pid,
+            ppid: parent,
+            user: place.user.into(),
+            name: name.into(),
+            cmd: format!("{exe} {}", place.arguments).trim().to_owned(),
+            exe: Some(exe.into()),
+            cwd,
+            project: place.repo.map(|repo| ProjectIdentity {
+                host: "github.com".into(),
+                repo: repo.into(),
+                checkout: place.checkout.unwrap_or_default().into(),
+            }),
+            docker_container: place.container.map(str::to_owned),
+            scope: place.scope,
+            cpu_pct: cpu,
+            mem_rss: (used.memory as f32 * (1. + wave(look / 10, pid) * 0.03)) as u64,
+            mem_virt: used.memory * 6,
+            threads: Some(4 + pid % 23),
+            state: if cpu > 60. { 'R' } else { 'S' },
+            start_time: Some(start() - Duration::from_secs(u64::from(pid) * 13)),
+            io_write_rate: f64::from(cpu) * 9_000.,
+            ..ProcTick::default()
+        });
+        pid
+    }
+}
+
+/// Where processes work.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    repo: Option<&'a str>,
+    checkout: Option<&'a str>,
+    within: &'a str,
+    container: Option<&'a str>,
+    scope: ProcessScope,
+    user: &'a str,
+    arguments: &'a str,
+}
+
+impl<'a> Place<'a> {
+    fn nowhere() -> Self {
+        Self {
+            repo: None,
+            checkout: None,
+            within: "",
+            container: None,
+            scope: ProcessScope::Tool,
+            user: "robin",
+            arguments: "",
+        }
+    }
+
+    fn repo(repo: &'a str, checkout: &'a str) -> Self {
+        Self {
+            repo: Some(repo),
+            checkout: Some(checkout),
+            ..Self::nowhere()
+        }
+    }
+}
+
+/// When it was first looked at.
+pub fn start() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_780_000_000)
+}
+
+/// A build that runs for part of the time.
+fn building(second: u64) -> f32 {
+    let at = second as f32 % 300.;
+    (1. - ((at - 150.) / 40.).powi(4)).max(0.)
+}
+
+/// The computer `second`s after it was first looked at.
+pub fn at(second: u64) -> Snapshot {
+    let build = building(second);
+    let mut machine = Machine {
+        second,
+        procs: Vec::new(),
+    };
+    processes(&mut machine, build);
+    let look = second / LOOK;
+    let mut snap = Snapshot {
+        t: start() + Duration::from_secs(second),
+        procs: machine.procs,
+        ..Snapshot::default()
+    };
+    snap.host.hostname = "studio".into();
+    snap.host.os = "Linux".into();
+    snap.host.home = Some(HOME.into());
+    snap.host.cpu_model = "Ryzen 9 9950X 16-Core Processor".into();
+    snap.host.cpu_cores = CORES as u32;
+    snap.host.uptime_secs = 9 * 86_400 + 4 * 3_600 + second;
+    let total: f32 = snap.procs.iter().map(|process| process.cpu_pct).sum();
+    let usage =
+        (total / CORES as f32 + 4. + wave(second, 4) * 2. + noise(second, 1) * 3.).clamp(1., 99.);
+    snap.cpu.usage_pct = usage;
+    snap.cpu.load_1 = usage * CORES as f32 / 100. + 0.4;
+    snap.cpu.per_core = (0..CORES as u32)
+        .map(|core| (usage * (1. + noise(second, core * 3) * 0.6)).clamp(1., 100.))
+        .collect();
+    snap.mem.total_bytes = 64 * GIB;
+    let resident: u64 = snap.procs.iter().map(|process| process.mem_rss).sum();
+    snap.mem.used_bytes = resident + 5 * GIB + (build * 3. * GIB as f32) as u64;
+    snap.mem.available_bytes = snap.mem.total_bytes - snap.mem.used_bytes;
+    snap.mem.swap_total_bytes = 8 * GIB;
+    snap.mem.swap_used_bytes = 96 * MIB;
+    let burst = wave(look / 4, 9).max(0.).powi(6);
+    snap.net = vec![InterfaceTick {
+        name: "enp5s0".into(),
+        is_up: true,
+        rx_rate: f64::from(0.4 + noise(second, 2).abs() + burst * 22.) * 1e6,
+        tx_rate: f64::from(0.1 + noise(second / 2, 8).abs() * 0.5) * 1e6,
+        ..InterfaceTick::default()
+    }];
+    snap.disk_io.read_rate = f64::from(1. + noise(second / 3, 3).abs() * 18.) * 1e6;
+    snap.disk_io.write_rate = f64::from(
+        2. + build * 120. * (1. + noise(second / 2, 6) * 0.5) + noise(second, 6).abs() * 14.,
+    ) * 1e6;
+    snap.disks = [
+        ("/", "nvme0n1p2", 1_900, 61.),
+        ("/data", "nvme1n1", 3_800, 83.),
+    ]
+    .map(|(mount, device, gib, pct)| DiskUsageTick {
+        mount_point: mount.into(),
+        device: device.into(),
+        fs_type: "ext4".into(),
+        total_bytes: gib * GIB,
+        used_bytes: (gib as f32 * pct / 100.) as u64 * GIB,
+        usage_pct: pct,
+        ..DiskUsageTick::default()
+    })
+    .to_vec();
+    snap.power.thermal_zones = vec![ThermalZone {
+        name: "cpu".into(),
+        temp_c: 46. + usage * 0.38,
+    }];
+    snap.power.fans = vec![FanTick {
+        name: "cpu".into(),
+        rpm: 900 + (usage * 9.) as u32,
+        ..FanTick::default()
+    }];
+    snap.pressure = Some(PressureTick {
+        cpu_some: build * 14.,
+        ..PressureTick::default()
+    });
+    snap
+}
+
+fn processes(machine: &mut Machine, build: f32) {
+    let system = Place {
+        scope: ProcessScope::System,
+        user: "root",
+        ..Place::nowhere()
+    };
+    let init = machine.add(
+        0,
+        "systemd",
+        "/usr/lib/systemd/systemd",
+        &system,
+        load(0.4, 14 * MIB),
+    );
+    machine.add(
+        init,
+        "dbus-daemon",
+        "/usr/bin/dbus-daemon",
+        &system,
+        load(0.2, 7 * MIB),
+    );
+    machine.add(init, "sshd", "/usr/sbin/sshd", &system, load(0., 9 * MIB));
+    storefront(machine, init, build);
+    api(machine, init, build);
+    for (repo, checkout, editor) in [
+        (
+            "acme/design-system",
+            "/home/robin/code/design-system",
+            false,
+        ),
+        (
+            "acme/infrastructure",
+            "/home/robin/code/infrastructure",
+            true,
+        ),
+        ("robin/dotfiles", "/home/robin/.dotfiles", false),
+        ("robin/recipes", "/home/robin/code/recipes", true),
+        ("robin/photo-tools", "/home/robin/code/photo-tools", false),
+    ] {
+        let place = Place::repo(repo, checkout);
+        let shell = machine.add(init, "zsh", "/usr/bin/zsh", &place, load(0., 8 * MIB));
+        if editor {
+            let editor = machine.add(shell, "zed", "/usr/bin/zed", &place, load(6., 410 * MIB));
+            machine.add(
+                editor,
+                "terraform-ls",
+                "/usr/bin/terraform-ls",
+                &place,
+                load(1., 90 * MIB),
+            );
+        } else {
+            machine.add(
+                shell,
+                "lazygit",
+                "/usr/bin/lazygit",
+                &place,
+                load(0.4, 36 * MIB),
+            );
+        }
+    }
+    let folder = |path: &'static str| Place {
+        checkout: Some(path),
+        ..Place::nowhere()
+    };
+    let notes = folder("/home/robin/notes");
+    let shell = machine.add(init, "zsh", "/usr/bin/zsh", &notes, load(0., 8 * MIB));
+    machine.add(
+        shell,
+        "helix",
+        "/usr/bin/helix",
+        &notes,
+        load(0.6, 58 * MIB),
+    );
+    let data = folder("/data/datasets/birds");
+    let python = machine.add(
+        init,
+        "python3",
+        "/usr/bin/python3",
+        &data,
+        load(95., 5 * GIB),
+    );
+    for _ in 0..3 {
+        machine.add(
+            python,
+            "python3",
+            "/usr/bin/python3",
+            &data,
+            load(18., 700 * MIB),
+        );
+    }
+    containers(machine, init);
+    let browser = machine.add(
+        init,
+        "firefox",
+        "/usr/lib/firefox/firefox",
+        &Place::nowhere(),
+        load(22., 900 * MIB),
+    );
+    for tab in 0..7 {
+        let used = load(2. + tab as f32, (180 + tab * 40) * MIB);
+        machine.add(
+            browser,
+            "Isolated Web Co",
+            "/usr/lib/firefox/firefox",
+            &Place::nowhere(),
+            used,
+        );
+    }
+    for (name, exe, used) in [
+        ("slack", "/usr/lib/slack/slack", load(3., 620 * MIB)),
+        ("spotify", "/usr/bin/spotify", load(2.5, 380 * MIB)),
+        ("pipewire", "/usr/bin/pipewire", load(1.5, 40 * MIB)),
+        ("caddy", "/usr/bin/caddy", load(0.3, 48 * MIB)),
+    ] {
+        machine.add(init, name, exe, &Place::nowhere(), used);
+    }
+}
+
+/// A repository with worktrees, one of which is tested deep down.
+fn storefront(machine: &mut Machine, init: u32, build: f32) {
+    const REPO: &str = "acme/storefront";
+    let main = Place::repo(REPO, "/home/robin/code/storefront");
+    let editor = machine.add(init, "zed", "/usr/bin/zed", &main, load(14., 780 * MIB));
+    let server = machine.add(editor, "node", "/usr/bin/node", &main, load(9., 640 * MIB));
+    machine.add(
+        server,
+        "esbuild",
+        "/home/robin/code/storefront/node_modules/esbuild/bin/esbuild",
+        &main,
+        load(3., 70 * MIB),
+    );
+    let checkout = Place::repo(REPO, "/home/robin/.worktrees/storefront/checkout-flow");
+    let shell = machine.add(init, "zsh", "/usr/bin/zsh", &checkout, load(0., 8 * MIB));
+    let agent = machine.add(
+        shell,
+        "claude",
+        "/usr/bin/claude",
+        &checkout,
+        load(5., 340 * MIB),
+    );
+    let just = machine.add(agent, "just", "/usr/bin/just", &checkout, load(0., 6 * MIB));
+    let sh = machine.add(just, "dash", "/usr/bin/dash", &checkout, load(0., 2 * MIB));
+    let bun = machine.add(
+        sh,
+        "bun",
+        "/usr/bin/bun",
+        &checkout,
+        load(20. + 40. * build, 410 * MIB),
+    );
+    for _ in 0..4 {
+        let used = load(24. + 70. * build, 320 * MIB);
+        machine.add(
+            bun,
+            "chrome-headless",
+            "/opt/chrome/chrome-headless-shell",
+            &checkout,
+            used,
+        );
+    }
+    let dark = Place::repo(REPO, "/home/robin/.worktrees/storefront/dark-mode");
+    let shell = machine.add(init, "zsh", "/usr/bin/zsh", &dark, load(0., 8 * MIB));
+    let agent = machine.add(shell, "codex", "/usr/bin/codex", &dark, load(4., 290 * MIB));
+    machine.add(agent, "rg", "/usr/bin/rg", &dark, load(6., 12 * MIB));
+    let search = Place::repo(
+        REPO,
+        "/home/robin/.worktrees/storefront/search-results-page",
+    );
+    let shell = machine.add(init, "zsh", "/usr/bin/zsh", &search, load(0., 8 * MIB));
+    machine.add(shell, "vite", "/usr/bin/node", &search, load(5., 480 * MIB));
+}
+
+/// A repository that is built now and then.
+fn api(machine: &mut Machine, init: u32, build: f32) {
+    let api = Place::repo("acme/api", "/home/robin/code/api");
+    let shell = machine.add(init, "zsh", "/usr/bin/zsh", &api, load(0., 8 * MIB));
+    let editor = machine.add(init, "zed", "/usr/bin/zed", &api, load(8., 620 * MIB));
+    machine.add(
+        editor,
+        "rust-analyzer",
+        "/usr/bin/rust-analyzer",
+        &api,
+        load(16., 2 * GIB),
+    );
+    let cargo = machine.add(
+        shell,
+        "cargo",
+        "/usr/bin/cargo",
+        &api,
+        load(4. * build, 60 * MIB),
+    );
+    for _ in 0..4 {
+        machine.add(
+            cargo,
+            "rustc",
+            "/usr/bin/rustc",
+            &api,
+            load(98. * build, 520 * MIB),
+        );
+    }
+}
+
+fn containers(machine: &mut Machine, init: u32) {
+    let docker = |id: &'static str| Place {
+        container: Some(id),
+        user: "root",
+        ..Place::nowhere()
+    };
+    let daemon = machine.add(
+        init,
+        "dockerd",
+        "/usr/bin/dockerd",
+        &Place {
+            user: "root",
+            ..Place::nowhere()
+        },
+        load(1., 130 * MIB),
+    );
+    let postgres = docker("4f1a2b7c9d3e5f60718293a4b5c6d7e8f901234567890abcdef1234567890ab");
+    let first = machine.add(
+        daemon,
+        "postgres",
+        "/usr/lib/postgresql/bin/postgres",
+        &postgres,
+        load(7., 260 * MIB),
+    );
+    for _ in 0..4 {
+        machine.add(
+            first,
+            "postgres",
+            "/usr/lib/postgresql/bin/postgres",
+            &postgres,
+            load(5., 90 * MIB),
+        );
+    }
+    let redis = docker("9c8b7a6f5e4d3c2b1a09f8e7d6c5b4a3928170605f4e3d2c1b0a9f8e7d6c5b4a");
+    machine.add(
+        daemon,
+        "redis-server",
+        "/usr/bin/redis-server",
+        &redis,
+        load(3., 48 * MIB),
+    );
+}

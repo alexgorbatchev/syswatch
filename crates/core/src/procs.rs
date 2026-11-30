@@ -6,7 +6,7 @@ use crate::collect::{ProcTick, Snapshot};
 use crate::format;
 use crate::process_tree::rank::Rank;
 use crate::process_tree::{
-    self, machine_pct, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Totals, Tree,
+    self, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Totals, Tree, TreeGroup,
     TreeRow, TreeState,
 };
 use crate::signal::Target;
@@ -72,6 +72,63 @@ pub struct Fact {
     pub value: String,
 }
 
+/// What sort of thing a row is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Kind {
+    Repository,
+    Checkout,
+    Folder,
+    Application,
+    Containers,
+    Container,
+    #[default]
+    Process,
+    /// Several rows.
+    Selected,
+    /// A group on all the machines it runs on.
+    Computers,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Repository => "Repository",
+            Self::Checkout => "Checkout",
+            Self::Folder => "Folder",
+            Self::Application => "Application",
+            Self::Containers => "Containers",
+            Self::Container => "Container",
+            Self::Process => "Process",
+            Self::Selected => "Selected",
+            Self::Computers => "Computers",
+        }
+    }
+
+    /// What that is, for people.
+    pub fn meaning(self) -> &'static str {
+        match self {
+            Self::Repository => {
+                "A Git repository: every checkout of it on this computer, with all that \
+                 works in them."
+            }
+            Self::Checkout => {
+                "One working copy of a Git repository, a clone or a worktree, with all that \
+                 works in it. A repository can have several."
+            }
+            Self::Folder => "All that works in a folder and in those in it.",
+            Self::Application => "One program and the helpers it started.",
+            Self::Containers => "Every Docker container.",
+            Self::Container => "One container, with the processes in it.",
+            Self::Process => "One process.",
+            Self::Selected => "All the rows you selected, each process counted once.",
+            Self::Computers => {
+                "The same work on every computer it runs on. Computers differ, so their CPU \
+                 is not added up."
+            }
+        }
+    }
+}
+
 /// How much of a resource is used.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Used {
@@ -79,29 +136,19 @@ pub struct Used {
     pub value: String,
     /// All there is of it, where that is known.
     pub of: String,
-    /// What part that is, 0..=1.
-    pub share: Option<f32>,
     pub tone: Tone,
-}
-
-/// A process among the busiest.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Busy {
-    pub name: String,
-    pub pid: u32,
-    pub cpu: String,
-    /// Of what they all use, 0..=1.
-    pub share: f32,
 }
 
 /// What one of several machines uses.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
+    /// The machine's identity.
+    pub id: String,
     pub name: String,
+    /// The row it is there.
+    pub key: RowKey,
     pub cpu: String,
     pub tone: Tone,
-    /// Of that machine's CPU, 0..=1.
-    pub share: f32,
     pub memory: String,
     pub count: usize,
 }
@@ -131,13 +178,17 @@ pub struct Details {
     pub title: String,
     /// The row's.
     pub icon: Option<char>,
-    /// What sort of thing it is.
-    pub kind: String,
+    pub kind: Kind,
+    /// The row, where it is one of a machine's tree.
+    pub key: Option<RowKey>,
+    /// The machine that has it, among several.
+    pub machine: Option<String>,
     pub used: Vec<Used>,
     pub facts: Vec<Fact>,
-    pub busiest: Vec<Busy>,
     pub machines: Vec<Part>,
     pub lists: Vec<List>,
+    /// The rows in it, all branches open, the outermost at no depth.
+    pub tree: Vec<ProcessRow>,
 }
 
 impl Details {
@@ -192,8 +243,6 @@ impl Details {
 
 /// Items of a list told one by one.
 const LISTED: usize = 12;
-/// The busiest processes of a group.
-const BUSIEST: usize = 5;
 
 /// What can be done with the chosen rows: the processes they stand for and what
 /// they run.
@@ -245,8 +294,17 @@ impl ProcessTable {
         let of = |at: &[usize]| at.iter().map(|at| &rows[*at]).collect::<Vec<_>>();
         Self {
             details: match (selected, chosen.len()) {
-                (Some(index), 0 | 1) => details(&rows[index], snap),
-                (Some(_), _) => several(&of(&chosen), snap),
+                (Some(index), 0 | 1) => Details {
+                    tree: inside(&tree, group_of(&groups, &rows, index), &rows[index].key),
+                    ..details(&rows[index], snap)
+                },
+                (Some(_), _) => Details {
+                    tree: outermost(&rows, &chosen)
+                        .into_iter()
+                        .flat_map(|at| with(&tree, group_of(&groups, &rows, at), &rows[at].key))
+                        .collect(),
+                    ..several(&of(&chosen), snap)
+                },
                 (None, _) => Details::default(),
             },
             subject: match (selected, chosen.len()) {
@@ -274,6 +332,73 @@ impl ProcessTable {
             ..Self::default()
         }
     }
+}
+
+/// The group a row is in.
+fn group_of<'a, 's>(
+    groups: &'a [TreeGroup<'s>],
+    rows: &[TreeRow<'s>],
+    at: usize,
+) -> Option<&'a TreeGroup<'s>> {
+    let outer = rows[..=at].iter().filter(|row| row.depth == 0).count();
+    groups.get(outer.checked_sub(1)?)
+}
+
+/// Those of the chosen rows that are in no other.
+fn outermost(rows: &[TreeRow<'_>], chosen: &[usize]) -> Vec<usize> {
+    let mut found: Vec<usize> = Vec::new();
+    for &at in chosen {
+        let within = found.last().is_some_and(|&outer| {
+            let between = &rows[outer + 1..=at];
+            between.iter().all(|row| row.depth > rows[outer].depth)
+        });
+        if !within {
+            found.push(at);
+        }
+    }
+    found
+}
+
+/// A row of a group and those in it, all branches open, the row at no depth.
+fn with(tree: &Tree<'_, '_>, group: Option<&TreeGroup<'_>>, key: &RowKey) -> Vec<ProcessRow> {
+    let Some(group) = group else {
+        return Vec::new();
+    };
+    let rows = tree.expanded_rows(std::slice::from_ref(group));
+    let Some(at) = rows.iter().position(|row| &row.key == key) else {
+        return Vec::new();
+    };
+    let depth = rows[at].depth;
+    let below = rows[at + 1..].iter().take_while(|row| row.depth > depth);
+    let end = at + 1 + below.count();
+    let mut found = present(&rows[at..end], |_| true);
+    for row in &mut found {
+        row.depth -= depth;
+        row.section = None;
+    }
+    found
+}
+
+/// The rows in a row of a group, all branches open, the outermost at no depth.
+pub(crate) fn inside(
+    tree: &Tree<'_, '_>,
+    group: Option<&TreeGroup<'_>>,
+    key: &RowKey,
+) -> Vec<ProcessRow> {
+    let mut found = with(tree, group, key);
+    found.drain(..found.len().min(1));
+    for row in &mut found {
+        row.depth -= 1;
+    }
+    found
+}
+
+/// What is known of the row with `key`, wherever it is in the tree.
+pub fn about(snap: &Snapshot, forest: &Forest, key: &RowKey) -> Option<Details> {
+    let tree = Tree::new(snap, forest, GroupMode::Project, Metric::Cpu);
+    let groups = tree.groups(None);
+    let rows = tree.expanded_rows(&groups);
+    Some(details(rows.iter().find(|row| &row.key == key)?, snap))
 }
 
 /// The branches under `key`, at every depth.
@@ -447,7 +572,7 @@ pub(crate) fn several(rows: &[&TreeRow<'_>], snap: &Snapshot) -> Details {
     let members = once(rows);
     let mut details = Details {
         title: format!("{} rows", rows.len()),
-        kind: "Selected".into(),
+        kind: Kind::Selected,
         ..Details::default()
     };
     details.add("Processes", members.len().to_string());
@@ -461,7 +586,6 @@ pub(crate) fn several(rows: &[&TreeRow<'_>], snap: &Snapshot) -> Details {
         Items::Names,
         rows.iter().map(|row| row.label.clone()),
     );
-    busiest(&mut details, &members, snap);
     details
 }
 
@@ -472,24 +596,21 @@ fn percent(pct: f32) -> String {
 }
 
 fn usage(details: &mut Details, totals: &Totals, snap: &Snapshot) {
-    let rate = |rate: f64| match rate >= 1. {
-        true => format!("{}/s", format::bytes(rate as u64)),
-        false => String::new(),
-    };
+    let rate = |rate: f64| format!("{}/s", format::bytes(rate.max(0.) as u64));
     let load = |pct: f32| match Tone::cpu(pct) {
         Tone::Good => Tone::Primary,
         on => on,
     };
-    details.used.extend(totals.cpu_pct.map(|pct| Used {
+    details.used.push(Used {
         label: "CPU",
-        value: percent(pct),
+        value: totals.cpu_pct.map_or_else(|| "n/a".into(), percent),
         of: match snap.cpu.per_core.len() {
+            0 => String::new(),
             1 => "of 1 thread".into(),
             threads => format!("of {threads} threads"),
         },
-        share: Some((pct / 100.).clamp(0., 1.)),
-        tone: load(pct),
-    }));
+        tone: totals.cpu_pct.map_or(Tone::Muted, load),
+    });
     let total = snap.mem.total_bytes;
     details.used.push(Used {
         label: "Memory",
@@ -498,36 +619,23 @@ fn usage(details: &mut Details, totals: &Totals, snap: &Snapshot) {
             0 => String::new(),
             total => format!("of {}", format::bytes(total)),
         },
-        share: (total > 0).then(|| (totals.mem_rss as f64 / total as f64).min(1.) as f32),
         tone: Tone::Primary,
     });
     let gpu = totals.gpu_pct.filter(|pct| *pct >= 0.5);
-    details.used.extend(gpu.map(|pct| Used {
-        label: "GPU",
-        value: format!("{pct:.0}%"),
-        of: String::new(),
-        share: Some((pct / 100.).clamp(0., 1.)),
-        tone: load(pct),
-    }));
+    details.add(
+        "GPU",
+        gpu.map(|pct| format!("{pct:.0}%")).unwrap_or_default(),
+    );
     details.add("Reading", rate(totals.io_read_rate));
     details.add("Writing", rate(totals.io_write_rate));
 }
 
-fn busiest(details: &mut Details, members: &[&ProcTick], snap: &Snapshot) {
-    let mut busy: Vec<_> = members
-        .iter()
-        .filter_map(|p| Some((machine_pct(snap, p.cpu_pct)?, p)))
-        .filter(|(pct, _)| *pct >= 0.05)
-        .collect();
-    busy.sort_by(|(a, _), (b, _)| b.total_cmp(a));
-    let all: f32 = busy.iter().map(|(pct, _)| pct).sum();
-    let told = busy.iter().take(BUSIEST).map(|(pct, process)| Busy {
-        name: process.name.clone(),
-        pid: process.pid,
-        cpu: percent(*pct),
-        share: pct / all,
-    });
-    details.busiest.extend(told);
+/// Whether a directory is a checkout, rather than a folder that some are in.
+fn is_checkout(row: &TreeRow<'_>, path: &str) -> bool {
+    let checkouts = row.members.iter().filter_map(|p| p.project.as_ref());
+    checkouts
+        .into_iter()
+        .any(|project| project.checkout == path)
 }
 
 fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
@@ -537,14 +645,16 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
         title: row.label.clone(),
         icon: Some(row.icon),
         kind: match &row.key {
-            RowKey::Container(_) => "Container",
-            RowKey::Group(GroupKey::Docker) => "Containers",
-            RowKey::Group(GroupKey::Project { .. }) => "Repository",
-            RowKey::Directory(GroupKey::Project { .. }, _) => "Checkout",
-            RowKey::Directory(..) | RowKey::Group(GroupKey::Directory { .. }) => "Folder",
-            _ => "Application",
-        }
-        .into(),
+            RowKey::Container(_) => Kind::Container,
+            RowKey::Group(GroupKey::Docker) => Kind::Containers,
+            RowKey::Group(GroupKey::Project { .. }) => Kind::Repository,
+            RowKey::Directory(GroupKey::Project { .. }, path) if is_checkout(row, path) => {
+                Kind::Checkout
+            }
+            RowKey::Directory(..) | RowKey::Group(GroupKey::Directory { .. }) => Kind::Folder,
+            _ => Kind::Application,
+        },
+        key: Some(row.key.clone()),
         ..Details::default()
     };
     details.add("Processes", row.count.to_string());
@@ -572,7 +682,6 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
         let checkouts = paths(&|p| Some(shown(&p.project.as_ref()?.checkout)));
         details.add_list("Checkouts", Items::Paths, checkouts);
     }
-    busiest(&mut details, &row.members, snap);
     let programs = paths(&|p| Some(shown(p.exe.as_deref()?)));
     details.add_list("Programs", Items::Paths, programs);
     details
@@ -588,7 +697,8 @@ fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details
     let mut details = Details {
         title: row.label.clone(),
         icon: Some(row.icon),
-        kind: "Process".into(),
+        kind: Kind::Process,
+        key: Some(row.key.clone()),
         ..Details::default()
     };
     details.add("PID", process.pid.to_string());

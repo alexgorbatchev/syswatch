@@ -1,6 +1,12 @@
 //! Render the app's states to PNG files without a display.
 //!
-//! `cargo run -p syswatch-gui --example screenshots -- <directory> [samples]`
+//! `cargo run -p syswatch-gui --example screenshots -- <directory> [state ...]`
+//!
+//! Every state unless some are named, of a made-up computer that is the same each
+//! time. With `SNAPS_LIVE` set to a number, so many samples of this computer are
+//! shown instead: keep those pictures to yourself.
+
+mod demo;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -53,10 +59,11 @@ const LARGE: (f32, f32) = (1400., 940.);
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let directory = PathBuf::from(args.next().context("pass an output directory")?);
-    let samples = args
-        .next()
-        .and_then(|samples| samples.to_str()?.parse().ok())
-        .unwrap_or(20);
+    let wanted: Vec<String> = args.filter_map(|name| name.into_string().ok()).collect();
+    let live: Option<usize> = match std::env::var("SNAPS_LIVE") {
+        Ok(samples) => Some(samples.parse().context("SNAPS_LIVE is a number")?),
+        Err(_) => None,
+    };
     std::fs::create_dir_all(&directory)?;
 
     let platform = gpui_platform::current_platform(true);
@@ -67,16 +74,16 @@ fn main() -> anyhow::Result<()> {
     );
     cx.update(syswatch_gui::init)?;
     let monitor = cx.update(|cx| cx.new(|_| Monitor::default()));
-    let mut collector = Collector::new(500, Probes::APP);
-    let mut far = Snapshot::default();
-    let mut taken = Vec::new();
-    for _ in 0..samples {
-        std::thread::sleep(Duration::from_millis(500));
-        let snapshot = collector.sample();
-        far = snapshot.clone();
-        taken.push(snapshot.clone());
+    let taken = match live {
+        Some(samples) => sampled(samples),
+        None => (0..DEMO_SECONDS).map(demo::at).collect(),
+    };
+    let mut far = taken.last().cloned().context("a sample")?;
+    for snapshot in taken.clone() {
         cx.update(|cx| monitor.update(cx, |monitor, cx| monitor.push(snapshot, cx)));
     }
+    // The last of them is enough for what is made of them.
+    let taken = taken[taken.len().saturating_sub(120)..].to_vec();
     let past = cx.update(|cx| cx.new(|_| Monitor::default()));
     cx.update(|cx| past.update(cx, |past, cx| example_past(&taken, past, cx)));
     far.host.hostname = "web".into();
@@ -116,7 +123,14 @@ fn main() -> anyhow::Result<()> {
     })
     .map_err(anyhow::Error::msg)?;
 
-    for (name, appearance, (width, height), steps) in states() {
+    let names: Vec<_> = states().into_iter().map(|state| state.0).collect();
+    if let Some(unknown) = wanted.iter().find(|name| !names.contains(&name.as_str())) {
+        anyhow::bail!("no state {unknown}; there are {}", names.join(", "));
+    }
+    let states = states().into_iter();
+    let states =
+        states.filter(|state| wanted.is_empty() || wanted.iter().any(|name| name == state.0));
+    for (name, appearance, (width, height), steps) in states {
         let root = monitor.clone();
         let hosts = match name {
             "hosts-none" | "add-host-none" => no_hosts.clone(),
@@ -219,6 +233,8 @@ fn main() -> anyhow::Result<()> {
             cx.update(|cx| handle.update(cx, |_, window, _| window.refresh()))?;
             cx.run_until_parked();
         }
+        // Sections light up by the app's clock.
+        cx.advance_clock(Duration::from_millis(300));
         // Chevrons turn in real time, and end on the frame after.
         std::thread::sleep(Duration::from_millis(300));
         cx.update(|cx| handle.update(cx, |_, window, _| window.refresh()))?;
@@ -283,6 +299,18 @@ fn states() -> Vec<State> {
             light,
             LARGE,
             vec![Run(Command::Show(View::Processes)), first(), Point(300., 560.)],
+        ),
+        (
+            "processes-light",
+            light,
+            LARGE,
+            vec![
+                Run(Command::Show(View::Processes)),
+                first(),
+                toggle(),
+                next(),
+                toggle(),
+            ],
         ),
         (
             "processes",
@@ -631,6 +659,19 @@ fn states() -> Vec<State> {
             vec![Host("web", live(true), true)],
         ),
     ]
+}
+
+/// So long the made-up computer has been looked at: to the end of its second build.
+const DEMO_SECONDS: u64 = 478;
+
+/// Samples of this computer.
+fn sampled(samples: usize) -> Vec<Snapshot> {
+    let mut collector = Collector::new(500, Probes::APP);
+    let sample = |_| {
+        std::thread::sleep(Duration::from_millis(500));
+        collector.sample()
+    };
+    (0..samples).map(sample).collect()
 }
 
 /// A quarter of an hour made of samples taken over a few seconds, with a burst

@@ -152,19 +152,23 @@ fn details_are_beside_the_list_or_under_it(cx: &mut TestAppContext) {
         cx.debug_bounds("details-Memory").unwrap(),
     );
     assert!(cpu.top() > title.bottom() && cpu.top() == memory.top());
-    assert!(
-        memory.right() < panel.right() - px(20.),
-        "clear of the scrollbar"
+    assert!(memory.right() < panel.right());
+    // What sort of thing it is, in its middle its icon.
+    let (kind, icon) = (
+        cx.debug_bounds("details-kind").unwrap(),
+        cx.debug_bounds("details-icon").unwrap(),
     );
-    let history = cx.debug_bounds("details-history").expect("a group's CPU");
-    assert!(history.top() > cpu.bottom());
+    assert!(kind.top() >= title.bottom() && kind.left() == title.left());
+    assert!(icon.right() < title.left() && icon.size.width == icon.size.height);
+    // Every row has the same of them.
     cx.simulate_keystrokes("enter down");
     cx.run_until_parked();
     assert_eq!(details(&view, cx).title, "/work/repo00");
-    assert!(
-        cx.debug_bounds("details-history").is_none(),
-        "deeper rows have none of their own"
+    assert_eq!(
+        cx.debug_bounds("details-title").unwrap().origin,
+        title.origin
     );
+    assert_eq!(cx.debug_bounds("details-CPU"), Some(cpu));
     cx.simulate_keystrokes("up enter");
     cx.run_until_parked();
     cx.simulate_resize(size(px(800.), px(1100.)));
@@ -175,11 +179,69 @@ fn details_are_beside_the_list_or_under_it(cx: &mut TestAppContext) {
     assert!(panel.bottom() <= px(1100.));
     cx.simulate_keystrokes("shift-down");
     assert_eq!(details(&view, cx).title, "2 rows");
-    cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("details-history").is_none(),
-        "two have none"
+}
+
+#[gpui::test]
+fn details_have_the_rows_in_the_row(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(3)));
+    let tree = |cx: &mut VisualTestContext| -> Vec<String> {
+        view.read_with(cx, |view, cx| {
+            let table = view.processes().read(cx).table();
+            let rows = table.details.tree.iter();
+            rows.map(|row| format!("{:?}", row.key)).collect()
+        })
+    };
+    let keys = tree(cx);
+    assert_eq!(
+        keys.len(),
+        4,
+        "its checkout, tool and two processes: {keys:?}"
     );
+    let row = |at: usize, cx: &mut VisualTestContext| {
+        cx.debug_bounds(format!("column-tree-row-inside {}", keys[at]).leak())
+    };
+    let panel = cx.debug_bounds("panel-Details").unwrap();
+    for at in 0..4 {
+        let row = row(at, cx).expect("a row");
+        assert!(row.left() > panel.left() && row.right() <= panel.right());
+    }
+    // Branches close, and stay so between samples.
+    let chevron = format!("column-tree-chevron-inside {}", keys[0]).leak();
+    let at = cx.debug_bounds(chevron).unwrap().center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(row(0, cx).is_some() && row(1, cx).is_none());
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(row(3, cx).is_some());
+    // A process has no rows, and all there is to it instead.
+    cx.simulate_keystrokes("enter down enter down enter down");
+    cx.run_until_parked();
+    assert!(tree(cx).is_empty());
+    assert!(row(0, cx).is_none());
+}
+
+#[gpui::test]
+fn rows_in_the_details_tell_more_when_pointed_at(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(3)));
+    let key = view.read_with(cx, |view, cx| {
+        let table = view.processes().read(cx).table();
+        format!("{:?}", table.details.tree[2].key)
+    });
+    let row = format!("column-tree-chevron-inside {key}").leak();
+    let at = cx.debug_bounds(row).expect("a row").center() + point(px(30.), px(0.));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tip").is_some(), "its path and facts");
+    // So does what sort of thing it is.
+    let kind = cx.debug_bounds("details-kind").unwrap().center();
+    cx.simulate_mouse_move(point(px(700.), px(20.)), None, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(kind, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tip").is_some());
 }
 
 #[gpui::test]
