@@ -201,7 +201,7 @@ over SSH, with their own commands or with a copy of the CLI.
   CLI command, argument, flag, default, output, environment variable or side
   effect.
 - Show only the made-up computer of `crates/gui/examples/screenshots/demo.rs` in anything
-  public. Renew the README's pictures with `just snaps` when what they show changes.
+  public. Renew the README's pictures with `just snaps` only for a release.
 - Persist standing guidance here by updating the relevant rule in place. Keep
   task history, progress, handoffs, and temporary approvals out of this file.
 - Never publish releases, tags, packages, or production deployments without

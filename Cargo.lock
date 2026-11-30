@@ -2269,7 +2269,7 @@ dependencies = [
 [[package]]
 name = "gpui-components"
 version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/gpui-components?rev=5d61c6ff996346d1e61177f28ff653f38b828492#5d61c6ff996346d1e61177f28ff653f38b828492"
+source = "git+https://github.com/alexgorbatchev/gpui-components?rev=49ba5f8ec8065db522963643a6d089c956ac4f99#49ba5f8ec8065db522963643a6d089c956ac4f99"
 dependencies = [
  "ely-core",
  "gpui-pre",
@@ -6865,7 +6865,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
