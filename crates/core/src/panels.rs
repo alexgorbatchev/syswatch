@@ -371,18 +371,30 @@ impl RowUse {
     /// Of a machine with `total` memory. Scaled so that what uses little can be told
     /// from nothing.
     pub fn new(history: &History, key: &RowKey, total: u64) -> Self {
+        Self {
+            cpu: Self::cpu(history, key),
+            memory: Self::memory(history, key, total),
+        }
+    }
+
+    /// Its CPU alone.
+    pub fn cpu(history: &History, key: &RowKey) -> Series {
+        Self::series(history, key, |used| f64::from(used.cpu) / 100.0)
+    }
+
+    /// Its memory alone.
+    pub fn memory(history: &History, key: &RowKey, total: u64) -> Series {
+        let total = total.max(1) as f64;
+        Self::series(history, key, |used| used.memory as f64 / total)
+    }
+
+    fn series(history: &History, key: &RowKey, share: impl Fn(&Use) -> f64) -> Series {
         let used = history.row(key);
         let axis = history.axis();
         let place = |t| axis.as_ref()?.place(t);
-        let shares = |share: &dyn Fn(&Use) -> f64| {
-            let points = used.iter().filter_map(|(t, used)| Some((place(*t)?, used)));
-            let points = points.map(|(place, used)| (place, perceptual(share(used))));
-            Series::fixed(points, 0.0, 1.0)
-        };
-        Self {
-            cpu: shares(&|used| f64::from(used.cpu) / 100.0),
-            memory: shares(&|used| used.memory as f64 / total.max(1) as f64),
-        }
+        let points = used.iter().filter_map(|(t, used)| Some((place(*t)?, used)));
+        let points = points.map(|(place, used)| (place, perceptual(share(used))));
+        Series::fixed(points, 0.0, 1.0)
     }
 
     /// The memory of one row on several machines, each with its history, the row of its

@@ -144,7 +144,7 @@ fn drawing(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
             View::AllHosts,
             Budget {
                 time: Duration::from_millis(44),
-                allocations: Some(97_000),
+                allocations: Some(104_000),
             },
         ),
     ] {
@@ -195,7 +195,8 @@ impl App {
             .map_err(anyhow::Error::msg)?;
         let preferences = cx.update(|cx| cx.new(|_| Preferences::new(None)));
         let (monitor, saved) = (own.clone(), hosts);
-        let window = cx.open_window(size(px(1400.), px(940.)), |window, cx| {
+        // Wide enough for the lines of every row on every machine.
+        let window = cx.open_window(size(px(2400.), px(940.)), |window, cx| {
             cx.new(|cx| MainWindow::new(monitor, saved, preferences, window, cx))
         })?;
         cx.run_until_parked();

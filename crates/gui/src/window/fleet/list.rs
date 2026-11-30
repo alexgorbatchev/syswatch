@@ -146,7 +146,7 @@ impl Painter {
             },
             Cell::CpuLine(machine) => match (&row.cpu[machine], &row.own[machine]) {
                 (Some(share), Some(own)) => {
-                    let series = self.machines[machine].read(cx).recent_now(own).cpu;
+                    let series = RowUse::cpu(&self.machines[machine].read(cx).history, own);
                     self.line(at, series, Tone::label(share.cpu), Hue::Cpu)
                 }
                 _ => nothing(),

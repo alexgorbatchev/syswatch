@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, Sections as Headers, TreeRow};
 use syswatch_core::format;
+use syswatch_core::panels::RowUse;
 use syswatch_core::process_tree::{RowKey, Step, TreeState};
 use syswatch_core::procs::{self, branches_below, Kind, ProcessRow, ProcessTable, Span, Subject};
 use syswatch_core::row_history::look;
@@ -511,10 +512,15 @@ impl Painter {
     /// What a row used over time.
     fn line(&self, at: usize, cell: Cell, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
-        let used = self.monitor.read(cx).recent(&row.key);
+        let monitor = self.monitor.read(cx);
+        let history = monitor.charts();
         let (series, on, hue) = match cell {
-            Cell::MemoryLine => (used.memory, row.memory.tone, Hue::Memory),
-            _ => (used.cpu, row.tone(), Hue::Cpu),
+            Cell::MemoryLine => {
+                let total = monitor.shown().map_or(0, |snap| snap.mem.total_bytes);
+                let series = RowUse::memory(history, &row.key, total);
+                (series, row.memory.tone, Hue::Memory)
+            }
+            _ => (RowUse::cpu(history, &row.key), row.tone(), Hue::Cpu),
         };
         let chosen = self.table.chosen.contains(&at);
         row_line(series, on, hue, chosen, &self.colors)
