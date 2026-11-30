@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use ely_core::theme::{ActiveTheme as _, Mix as _, Radius};
+use ely_core::theme::{ActiveTheme as _, Radius};
 use gpui::{div, prelude::*, px, rems, AnyElement, App, Hsla, Pixels, Rems};
 use gpui_components::Sections as Headers;
 use syswatch_core::procs::Section;
@@ -75,9 +75,7 @@ impl Sections {
         hover: impl Fn(bool, &mut App) + 'static,
         cx: &App,
     ) -> AnyElement {
-        let theme = cx.theme();
-        let colors = &theme.colors;
-        let lit = self.lit[row];
+        let colors = &cx.theme().colors;
         let (title, within) = match &self.rows[row] {
             Some(section) => (section.title.clone(), section.within),
             None => Default::default(),
@@ -86,22 +84,16 @@ impl Sections {
             true => colors.border,
             false => colors.border_strong,
         };
-        let stroke = || div().h(px(1.)).bg(quiet.mix(&colors.fg_subtle, lit / 2.));
+        let stroke = || div().h(px(1.)).bg(quiet);
         let place = if held { "held" } else { "section" };
         div()
             .id((place, row))
             .debug_selector(move || format!("{place}-{row}"))
             .size_full()
-            .relative()
             .flex()
             .items_center()
             // Rows scroll under it.
             .when(held, |header| header.bg(colors.surface))
-            .when(lit > 0., |header| {
-                let radius = theme.radius(Radius::Md);
-                let fill = div().absolute().inset_0().bg(tint(lit, colors.fg));
-                header.child(fill.rounded_t(radius))
-            })
             .child(stroke().flex_none().w(LEAD))
             .child(
                 div()
@@ -110,7 +102,7 @@ impl Sections {
                     .px(SPACE)
                     .whitespace_nowrap()
                     .text_size(TITLE)
-                    .text_color(colors.fg_muted.mix(&colors.fg, lit))
+                    .text_color(colors.fg_muted)
                     .child(title),
             )
             .child(stroke().flex_1())
@@ -118,7 +110,7 @@ impl Sections {
             .into_any_element()
     }
 
-    /// What a row of a lit section has behind it.
+    /// What a row of a lit section has behind it. Its header has nothing.
     pub fn tint(&self, row: usize, cx: &App) -> Option<AnyElement> {
         let lit = self.lit[row];
         if lit <= 0. {
@@ -126,11 +118,13 @@ impl Sections {
         }
         let theme = cx.theme();
         let radius = theme.radius(Radius::Md);
+        let first = self.starts[row] == Some(row);
         let last = self.starts.get(row + 1) != Some(&self.starts[row]);
         let fill = div()
             .debug_selector(move || format!("section-tint-{row}"))
             .size_full()
             .bg(tint(lit, theme.colors.fg))
+            .when(first, |fill| fill.rounded_t(radius))
             .when(last, |fill| fill.rounded_b(radius));
         Some(fill.into_any_element())
     }

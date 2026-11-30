@@ -89,8 +89,8 @@ over SSH, with their own commands or with a copy of the CLI.
   Preserve selection and expansion as rows move.
 - Mark where these groups begin with a header, its small title over the names after a
   bit of line, fainter within a tier, with space around it. Hold the header of the group
-  scrolled to over the rows. Light up the whole group under the pointer, with a
-  transition. Derive groups from the `Rank` that sorts rows.
+  scrolled to over the rows. Light up all rows of the group under the
+  pointer, not its header, with a transition. Derive groups from the `Rank` that sorts rows.
 - "System" means OS/session infrastructure such as systemd, sshd, ssh-agent,
   gpg-agent, and D-Bus. PostgreSQL, Redis, Docker, VMs, and development tools stay
   with tools regardless of root ownership or OS installation paths.

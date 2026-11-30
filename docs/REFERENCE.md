@@ -323,8 +323,8 @@ rows keep their tiers; what they use is still that of now.
 
 In the app a header marks where each tier begins, and `System`. A fainter one titled
 `Folders and apps` parts them from the repositories of the same tier. The header of the
-group scrolled to stays over the rows, and the group under the pointer lights up as a
-whole. In All Hosts a row has the highest of its hosts' tiers. A moment of the past
+group scrolled to stays over the rows, and the rows of the group under the pointer light
+up together. In All Hosts a row has the highest of its hosts' tiers. A moment of the past
 ranks by the minute before it. The command has no past to go by, and ranks by the second
 it measures.
 

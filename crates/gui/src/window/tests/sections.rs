@@ -254,6 +254,11 @@ fn the_section_under_the_pointer_lights_up(cx: &mut TestAppContext) {
     assert_eq!(tinted(cx), [1, 2], "every row of it");
     point_at(1, &view, cx);
     assert_eq!(tinted(cx), [1, 2]);
+    let first = cx.debug_bounds("section-tint-1").unwrap();
+    assert!(
+        first.top() >= line(1, cx).unwrap().bottom(),
+        "not its header"
+    );
     for _ in 0..3 {
         cx.executor().advance_clock(Duration::from_millis(15));
         let frames = cx.update(|window, cx| window.simulate_next_frame(cx));
