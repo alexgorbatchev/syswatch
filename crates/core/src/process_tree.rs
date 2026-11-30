@@ -12,10 +12,12 @@ mod docker;
 mod icons;
 mod location;
 mod ownership;
+pub(crate) mod rank;
 mod tree;
 
 use choice::Choice;
 use ownership::{Ownership, OwnershipIndex};
+use rank::Rank;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -554,14 +556,14 @@ fn rank<'s>(
             }
         })
         .collect();
+    let rank = |group: &TreeGroup<'_>| Rank {
+        system: system_only(&group.members),
+        used: order.key(&group.totals),
+        repository: rank::is_repository(&group.key),
+    };
     groups.sort_by(|a, b| {
-        system_only(&a.members)
-            .cmp(&system_only(&b.members))
-            .then_with(|| order.key(&b.totals).total_cmp(&order.key(&a.totals)))
-            .then_with(|| {
-                matches!(b.key, GroupKey::Project { .. })
-                    .cmp(&matches!(a.key, GroupKey::Project { .. }))
-            })
+        rank(a)
+            .compare(rank(b))
             .then_with(|| name_order(&a.label, &b.label))
             .then(a.key.cmp(&b.key))
     });

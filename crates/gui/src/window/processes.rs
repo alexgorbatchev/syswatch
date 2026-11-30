@@ -18,6 +18,7 @@ use syswatch_core::tone::Tone;
 
 use super::details;
 use super::row_menu::{self, Allowed, Asked};
+use super::section;
 use crate::command::{Command, View};
 use crate::components::{chart, Panel, Trace};
 use crate::layout::ROW;
@@ -232,7 +233,7 @@ impl Processes {
 
     fn visible_rows(&self) -> usize {
         let height = self.scroll.0.borrow().base_handle.bounds().size.height;
-        (height / ROW).floor() as usize
+        ((height - section::OVER) / ROW).floor() as usize
     }
 
     /// The process hierarchy and its columns.
@@ -247,6 +248,9 @@ impl Processes {
         let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
         let small = cx.theme().text_size(TextSize::Xs);
         let (labels, cells) = (painter.clone(), painter);
+        let sections = self.table.clone();
+        let columns = columns(width, colors);
+        let after = section::past_names(&columns);
         let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
         let chosen = self.table.chosen.clone();
         ColumnTree::new("processes", rows)
@@ -254,12 +258,12 @@ impl Processes {
                 // Over the labels, past the chevrons.
                 title.pl_2().text_size(small).text_color(quiet)
             })
-            .columns(
-                columns(width, colors)
-                    .into_iter()
-                    .map(|column| column.text_size(small)),
-            )
+            .columns(columns.into_iter().map(|column| column.text_size(small)))
             .label(move |row, _, _| labels.label(row))
+            .above(section::OVER, move |row, _, cx| {
+                let section = sections.rows[row].section.as_ref()?;
+                Some(section::line(section, row, after, cx))
+            })
             .cell(move |row, column, _, cx| cells.cell(row, column, cx))
             .selected(self.table.selected)
             .also_selected(move |row| chosen.contains(&row))
@@ -342,7 +346,7 @@ pub(super) fn row_label(icon: char, label: &[Span], color: impl Fn(Tone) -> Hsla
 pub(super) fn key_menu_place(row: usize, scroll: &UniformListScrollHandle) -> Point<Pixels> {
     let list = &scroll.0.borrow().base_handle;
     let (bounds, offset) = (list.bounds(), list.offset());
-    let below = ROW * (row + 1) as f32 + offset.y;
+    let below = section::OVER + ROW * (row + 1) as f32 + offset.y;
     let y = below.clamp(ROW, bounds.size.height.max(ROW));
     bounds.origin + point(ICON + ICON_GAP, y)
 }

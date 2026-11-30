@@ -13,6 +13,7 @@ mod fleet;
 mod history;
 mod hosts;
 mod menu;
+mod sections;
 mod selection;
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -411,7 +412,7 @@ fn scrollbars_keep_to_what_they_scroll(cx: &mut TestAppContext) {
         .debug_bounds("scrollbar-thumb")
         .expect("the list's thumb");
     assert!(
-        (thumb.top() - row.top()).abs() < px(1.),
+        (thumb.top() - (row.top() - section::OVER)).abs() < px(1.),
         "under the titles: {thumb:?}, {row:?}"
     );
     cx.simulate_resize(size(px(700.), px(400.)));

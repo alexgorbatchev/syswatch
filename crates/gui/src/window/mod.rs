@@ -20,6 +20,7 @@ mod pages;
 mod processes;
 mod readings;
 mod row_menu;
+mod section;
 mod settings;
 mod shortcuts;
 mod toolbar;

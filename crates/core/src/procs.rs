@@ -4,12 +4,15 @@ use std::collections::BTreeSet;
 
 use crate::collect::{ProcTick, Snapshot};
 use crate::format;
+use crate::process_tree::rank::Rank;
 use crate::process_tree::{
     self, machine_pct, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Totals, Tree,
     TreeRow, TreeState,
 };
 use crate::signal::Target;
 use crate::tone::Tone;
+
+pub use crate::process_tree::rank::Section;
 
 const FOLDER: char = '\u{f07b}';
 const FOLDER_OPEN: char = '\u{f07c}';
@@ -46,6 +49,8 @@ pub struct ProcessRow {
     pub memory: Span,
     pub expandable: bool,
     pub expanded: bool,
+    /// Set where it ranks apart from the top-level rows before it.
+    pub section: Option<Section>,
 }
 
 impl ProcessRow {
@@ -297,6 +302,7 @@ fn subject(row: &TreeRow<'_>, state: &TreeState) -> Subject {
 }
 
 fn present(rows: &[TreeRow<'_>], expanded: impl Fn(&RowKey) -> bool) -> Vec<ProcessRow> {
+    let mut before = None;
     rows.iter()
         .map(|row| {
             let expandable = row.process.is_none();
@@ -324,9 +330,20 @@ fn present(rows: &[TreeRow<'_>], expanded: impl Fn(&RowKey) -> bool) -> Vec<Proc
                 ),
                 expandable,
                 expanded,
+                section: section(row, &mut before),
             }
         })
         .collect()
+}
+
+/// The section a row starts, after the top-level row `before`.
+fn section(row: &TreeRow<'_>, before: &mut Option<Rank>) -> Option<Section> {
+    // Without a CPU share there is nothing to rank by yet.
+    if row.depth > 0 || row.totals.cpu_pct.is_none() {
+        return None;
+    }
+    let rank = Rank::by_cpu(&row.group, &row.members, &row.totals);
+    Section::between(before.replace(rank), rank)
 }
 
 /// The label toned by the row's CPU, with container IDs, `(deleted)` and

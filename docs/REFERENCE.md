@@ -290,6 +290,12 @@ band repositories come first; rows then sort by name, with `~` paths first. The
 selection follows its process: into a group when a singleton becomes one, or to a
 nearby row when it exits.
 
+In the app a line with a title marks where each of these groups begins: a CPU band
+such as `40–45% CPU` or `Under 5% CPU`, and `System`. A shorter, fainter line titled
+`Folders and apps` parts them from the repositories of the same band. In All Hosts
+the band is that of the host that is busiest with the row. The lines take no rows,
+so the list keeps its height as bands come and go.
+
 `[system]` marks rows made only of operating system and session helpers such as
 systemd, sshd, ssh-agent, gpg-agent and D-Bus. Executable names decide, not
 ownership, service status or location. Databases, containers, virtual machines

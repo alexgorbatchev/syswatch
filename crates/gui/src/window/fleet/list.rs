@@ -22,6 +22,7 @@ use crate::layout::{GAP, PANEL_PADDING, ROW};
 use crate::theme::{selected_tone, tone};
 use crate::window::ending;
 use crate::window::processes::{key_menu_place, row_label, Press};
+use crate::window::section;
 
 const COUNT: Pixels = px(84.);
 const MEMORY: Pixels = px(100.);
@@ -251,6 +252,8 @@ impl Fleet {
         });
         let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
         let (labels, cells) = (painter.clone(), painter);
+        let sections = self.table.clone();
+        let after = section::past_names(&titles);
         let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
         let quiet = colors.fg_subtle;
         let chosen = self.table.chosen.clone();
@@ -260,6 +263,10 @@ impl Fleet {
             })
             .columns(titles.into_iter().map(|column| column.text_size(small)))
             .label(move |row, _, _| labels.label(row))
+            .above(section::OVER, move |row, _, cx| {
+                let section = sections.rows[row].section.as_ref()?;
+                Some(section::line(section, row, after, cx))
+            })
             .cell(move |row, column, _, _| cells.cell(row, column))
             .selected(self.table.selected)
             .also_selected(move |row| chosen.contains(&row))

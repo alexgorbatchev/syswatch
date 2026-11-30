@@ -22,6 +22,7 @@ use crate::monitor::{Monitor, Standing};
 use crate::preferences::Preferences;
 use crate::window::details;
 use crate::window::processes::Press;
+use crate::window::section;
 use crate::TICK_MS;
 
 /// How long readings wait for those of other machines, however many there are.
@@ -191,7 +192,7 @@ impl Fleet {
     /// Apply a selection command and keep the selection in view.
     pub(super) fn run(&mut self, command: Command, cx: &mut Context<Self>) {
         let height = self.scroll.0.borrow().base_handle.bounds().size.height;
-        let page = ((height / ROW).floor() as usize).max(1);
+        let page = (((height - section::OVER) / ROW).floor() as usize).max(1);
         let row = self.table.selected.and_then(|at| self.table.rows.get(at));
         let expanded = row.is_some_and(|row| row.expanded);
         let step = match command {

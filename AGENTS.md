@@ -81,6 +81,9 @@ over SSH, with their own commands or with a copy of the CLI.
   including local repositories and repositories hosted outside GitHub.
   Sort remaining rows by name, with `~` paths before other names.
   Preserve selection and expansion as CPU usage changes row positions.
+- Mark where these groups begin with a titled line between rows, fainter within a
+  band, and never with rows of their own: they would shift the list every time a
+  row changes bands. Derive them from the `Rank` that sorts the rows.
 - "System" means OS/session infrastructure such as systemd, sshd, ssh-agent,
   gpg-agent, and D-Bus. PostgreSQL, Redis, Docker, VMs, and development tools stay
   with tools regardless of root ownership or OS installation paths.

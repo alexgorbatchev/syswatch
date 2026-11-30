@@ -51,6 +51,46 @@ fn machine() -> Snapshot {
     ])
 }
 
+#[test]
+fn top_level_rows_tell_where_they_rank_apart() {
+    let mut snap = machine();
+    snap.procs.push(process(40, 1, "qemu", 12.0));
+    let sections = |rows: &[ProcessRow]| -> Vec<(String, String, bool)> {
+        let starts = rows.iter().filter_map(|row| {
+            let section = row.section.clone()?;
+            Some((row.text(), section.title, section.within))
+        });
+        starts.collect()
+    };
+    let section = |row: &str, title: &str, within| (row.to_owned(), title.to_owned(), within);
+    let expected = [
+        section("owner/repo", "35–40% CPU", false),
+        section("Docker", "10–15% CPU", false),
+        section("qemu", "Under 5% CPU", false),
+        section("sshd [system]", "System", false),
+    ];
+    let table = ProcessTable::expanded(&snap);
+    assert!(table.rows.iter().any(|row| row.depth > 0));
+    assert_eq!(sections(&table.rows), expected);
+    let forest = Forest::new(&snap);
+    let shut = ProcessTable::navigable(&snap, &forest, &mut TreeState::default());
+    assert_eq!(sections(&shut.rows), expected, "open or not");
+    // A repository that is as busy comes first, in a section it shares.
+    snap.procs[0].cpu_pct = 0.0;
+    snap.procs[1].cpu_pct = 0.0;
+    let rows = ProcessTable::expanded(&snap).rows;
+    assert_eq!(
+        sections(&rows)[1..3],
+        [
+            section("owner/repo", "Under 5% CPU", false),
+            section("qemu", "Folders and apps", true),
+        ]
+    );
+    // Nothing ranks before the machine has told its cores.
+    snap.cpu.per_core.clear();
+    assert!(sections(&ProcessTable::expanded(&snap).rows).is_empty());
+}
+
 fn outline(rows: &[ProcessRow]) -> Vec<String> {
     rows.iter()
         .map(|row| format!("{}{}", "  ".repeat(row.depth), row.text()))

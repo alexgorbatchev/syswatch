@@ -160,6 +160,41 @@ fn the_busiest_machine_counts_not_their_sum() {
 }
 
 #[test]
+fn rows_tell_where_they_rank_apart() {
+    let mut state = State::default();
+    let snaps = both();
+    state.set_expanded(&Key::Work(engine()), true);
+    let sections = |table: &Table| -> Vec<(String, String)> {
+        let starts = table.rows.iter().filter_map(|row| {
+            let section = row.section.as_ref()?;
+            Some((row.text(), section.title.clone()))
+        });
+        starts.collect()
+    };
+    let found = sections(&table(&snaps, &mut state));
+    let found: Vec<_> = found
+        .iter()
+        .map(|(row, title)| (row.as_str(), title.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("owner/engine", "60–65% CPU"),
+            ("owner/site", "20–25% CPU"),
+            ("~/notes", "Under 5% CPU"),
+            ("launchd [system]", "System · 95–100% CPU"),
+        ],
+        "by the busiest machine"
+    );
+    // Nothing ranks before a machine has told its cores.
+    let mut unknown = both();
+    for snap in &mut unknown {
+        snap.cpu.per_core.clear();
+    }
+    assert!(sections(&table(&unknown, &mut state)).is_empty());
+}
+
+#[test]
 fn directories_match_by_how_they_are_written() {
     let notes = |home: &str| {
         let vim = ProcTick {

@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::collect::{ProcTick, Snapshot};
 use crate::format;
 use crate::process_tree::choice::Choice;
+use crate::process_tree::rank::{is_repository, Rank, Section};
 use crate::process_tree::{
     display_path, name_order, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Step,
     Totals, Tree, TreeGroup, TreeRow, TreeState,
@@ -70,6 +71,8 @@ pub struct Row {
     pub memory: Span,
     pub expandable: bool,
     pub expanded: bool,
+    /// Set where it ranks apart from the top-level rows before it.
+    pub section: Option<Section>,
 }
 
 impl Row {
@@ -296,13 +299,16 @@ impl<'a> Work<'a> {
         shares.reduce(f32::max)
     }
 
-    /// Larger for busier, in the steps rows rank by.
-    fn band(&self) -> f64 {
+    fn rank(&self) -> Rank {
         let totals = Totals {
             cpu_pct: self.busiest(),
             ..Totals::default()
         };
-        Metric::Cpu.band(&totals)
+        Rank {
+            system: self.system(),
+            used: Metric::Cpu.band(&totals),
+            repository: is_repository(&self.key),
+        }
     }
 
     fn system(&self) -> bool {
@@ -346,7 +352,9 @@ impl Table {
         let groups: Vec<_> = trees.iter().map(|tree| tree.groups(None)).collect();
         let works = combine(&groups, machines);
         let mut rows = Vec::new();
+        let mut before = None;
         for work in &works {
+            let rank = work.rank();
             let mut shares = vec![None; machines.len()];
             for (at, group) in &work.on {
                 shares[*at] = Some(share(&group.totals));
@@ -374,6 +382,10 @@ impl Table {
                     memory: memory(work.on.iter().map(|(_, group)| group.totals.mem_rss).sum()),
                     expandable: true,
                     expanded,
+                    // Without a CPU share there is nothing to rank by yet.
+                    section: work
+                        .busiest()
+                        .and_then(|_| Section::between(before.replace(rank), rank)),
                 },
                 of: work.members(),
                 own: None,
@@ -431,11 +443,8 @@ fn combine<'a>(groups: &'a [Vec<TreeGroup<'a>>], machines: &[Machine<'_>]) -> Ve
     }
     let mut works: Vec<_> = works.into_values().collect();
     works.sort_by(|a, b| {
-        let repository = |work: &Work<'_>| matches!(work.key, GroupKey::Project { .. });
-        a.system()
-            .cmp(&b.system())
-            .then_with(|| b.band().total_cmp(&a.band()))
-            .then_with(|| repository(b).cmp(&repository(a)))
+        a.rank()
+            .compare(b.rank())
             .then_with(|| name_order(&a.label, &b.label))
             .then_with(|| a.key.cmp(&b.key))
     });
@@ -484,6 +493,7 @@ fn on_machine<'a>(
             memory: memory(group.totals.mem_rss),
             expandable: true,
             expanded,
+            section: None,
         },
         of: group.members.iter().map(|process| (at, *process)).collect(),
         own: Some((
@@ -527,6 +537,7 @@ fn on_machine<'a>(
                 memory: memory(row.totals.mem_rss),
                 expandable,
                 expanded: expandable && is_expanded(&row.key),
+                section: None,
                 key: Key::Row(machine.id.to_owned(), row.key.clone()),
             },
             of: row.members.iter().map(|process| (at, *process)).collect(),
