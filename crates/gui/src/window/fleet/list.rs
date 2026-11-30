@@ -1,7 +1,6 @@
 //! The work of every machine.
 
 use std::rc::Rc;
-use std::time::Instant;
 
 use ely_core::layout::Scrollbar;
 use ely_core::menus::{ContextMenu, Menu, MenuItem};
@@ -237,8 +236,8 @@ impl Fleet {
     }
 
     /// The sections of the rows, lit where the pointer is.
-    fn sections(&mut self, window: &Window) -> Sections {
-        let (now, table) = (Instant::now(), &self.table);
+    fn sections(&mut self, window: &Window, cx: &App) -> Sections {
+        let (now, table) = (cx.background_executor().now(), &self.table);
         let of = || table.rows.iter().map(|row| row.section.clone());
         let resting = Sections::new(of(), &Glows::<Key>::default(), now);
         let find = |key: &Key| {
@@ -253,7 +252,7 @@ impl Fleet {
     }
 
     pub(super) fn list(&mut self, width: Pixels, window: &Window, cx: &mut Context<Self>) -> Panel {
-        let sections = Rc::new(self.sections(window));
+        let sections = Rc::new(self.sections(window, cx));
         let (lines, tints) = (sections.clone(), sections.clone());
         let (hovered, hover) = (self.table.clone(), cx.entity());
         let theme = cx.theme();
@@ -287,7 +286,8 @@ impl Fleet {
                 let key = hovered.rows[row].key.clone();
                 let section = sections.of(row).cloned();
                 hover.update(cx, |this, cx| {
-                    this.glows.hover(key, over, section, Instant::now());
+                    let now = cx.background_executor().now();
+                    this.glows.hover(key, over, section, now);
                     cx.notify();
                 });
             })

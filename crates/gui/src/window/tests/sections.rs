@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::Bounds;
 use syswatch_core::collect::ProcessScope;
 
@@ -106,8 +108,12 @@ fn tinted(cx: &mut VisualTestContext) -> Vec<usize> {
 fn point_at(row: usize, view: &Entity<MainWindow>, cx: &mut VisualTestContext) {
     let chevron = drawn("column-tree-chevron-", row, "", view, cx).expect("a drawn row");
     cx.simulate_mouse_move(chevron.center(), None, Modifiers::none());
-    // It lights up over time.
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    pass(20, cx);
+}
+
+/// Let time pass, and draw what it is like then.
+fn pass(millis: u64, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(millis));
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
 }
@@ -121,15 +127,15 @@ fn the_section_under_the_pointer_lights_up(cx: &mut TestAppContext) {
     point_at(1, &view, cx);
     assert_eq!(tinted(cx), [1, 2]);
     for _ in 0..3 {
-        std::thread::sleep(std::time::Duration::from_millis(15));
+        cx.executor().advance_clock(Duration::from_millis(15));
         let frames = cx.update(|window, cx| window.simulate_next_frame(cx));
         assert!(frames > 0, "it is drawn until it is lit");
         cx.run_until_parked();
     }
-    std::thread::sleep(std::time::Duration::from_millis(250));
+    pass(250, cx);
     point_at(4, &view, cx);
-    std::thread::sleep(std::time::Duration::from_millis(250));
-    point_at(4, &view, cx);
+    assert_eq!(tinted(cx), [1, 2, 4], "one fades as the other lights up");
+    pass(250, cx);
     assert_eq!(tinted(cx), [4], "the one it left has faded");
     cx.update(|window, cx| window.simulate_next_frame(cx));
     cx.run_until_parked();
@@ -183,8 +189,6 @@ fn all_hosts_have_sections_too(cx: &mut TestAppContext) {
     assert!(line(2, cx).is_none());
     let middle = line(3, cx).unwrap().center() + point(px(0.), ROW / 2.);
     cx.simulate_mouse_move(middle, None, Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    pass(20, cx);
     assert_eq!(tinted(cx), [3]);
 }
