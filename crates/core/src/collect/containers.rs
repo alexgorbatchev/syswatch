@@ -3,21 +3,18 @@
 
 use std::{ffi::OsString, path::Path};
 
-pub(super) fn docker_container(pid: u32, exe: Option<&Path>, args: &[OsString]) -> Option<String> {
-    #[cfg(target_os = "linux")]
-    {
-        let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok();
-        cgroup
-            .as_deref()
-            .and_then(from_cgroup)
-            .or_else(|| from_shim(exe, args))
-            .map(str::to_owned)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (pid, exe, args);
-        None
-    }
+/// The container a process of this machine runs in, from its cgroups where
+/// they could be read.
+#[cfg(target_os = "linux")]
+pub(super) fn docker_container(
+    cgroup: Option<&str>,
+    exe: Option<&Path>,
+    args: &[OsString],
+) -> Option<String> {
+    cgroup
+        .and_then(from_cgroup)
+        .or_else(|| from_shim(exe, args))
+        .map(str::to_owned)
 }
 
 fn valid_id(id: &str) -> bool {

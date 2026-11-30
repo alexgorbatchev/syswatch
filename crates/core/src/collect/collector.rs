@@ -1,9 +1,11 @@
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::time::{Instant, SystemTime};
 
-use sysinfo::{
-    DiskRefreshKind, Disks, Networks, Pid, ProcessRefreshKind, System, UpdateKind, Users,
-};
+use sysinfo::{DiskRefreshKind, Disks, Networks, System, Users};
+#[cfg(not(target_os = "linux"))]
+use sysinfo::{Pid, ProcessRefreshKind, UpdateKind};
 
 use super::gpu::GpuDiscovery;
 #[cfg(target_os = "macos")]
@@ -13,6 +15,8 @@ use super::power::PowerCollector;
 use super::proc_bandwidth::ProcessBandwidthCollector;
 use super::proc_gpu::ProcGpuCollector;
 use super::proc_memory::ProcMemCollector;
+#[cfg(target_os = "linux")]
+use super::proc_reader::ProcessReader;
 use super::sanitize::scrub_snapshot;
 use super::services::ServicesCollector;
 
@@ -68,6 +72,7 @@ fn device_io() -> Option<(u64, u64)> {
 /// Refresh only fields `collect_procs` reads. Users and commands never change
 /// once set; executables and working directories are re-read every scan so
 /// exec/chdir update application and project attribution.
+#[cfg(not(target_os = "linux"))]
 fn refresh_processes(procs: &mut System) {
     procs.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
@@ -94,30 +99,27 @@ pub struct Collector {
     /// CPU time by the machine time since *this instance's* previous CPU
     /// refresh. Sharing `sys` would divide several seconds of process time by
     /// the one tick since aggregate CPU was last read.
+    #[cfg(not(target_os = "linux"))]
     procs: System,
+    /// Linux's processes, which it tells in files.
+    #[cfg(target_os = "linux")]
+    reader: ProcessReader,
     probes: Probes,
     disks: Disks,
     nets: Networks,
     users: Users,
     last_tick: Option<Instant>,
-    /// Last time we drove `sys.refresh_processes_specifics`. The
-    /// process refresh is the most expensive sysinfo call (10–50 ms
-    /// on a 1 k-proc box), so we cap its rate independently of the
-    /// outer tick. Cached process state stays valid between
-    /// refreshes — sysinfo's cpu_usage() returns the last computed
-    /// delta until the next refresh.
+    /// Last time processes were read. That is the most expensive part of a
+    /// sample, so it has its own rate, independent of the outer tick. What was
+    /// read stays valid between refreshes.
     last_procs_refresh: Option<Instant>,
     last_disk_read: u64,
     last_disk_write: u64,
     last_iface: HashMap<String, (u64, u64)>, // name -> (rx, tx)
     last_proc_io: HashMap<u32, (u64, u64)>,  // pid -> cumulative (read, written) bytes
-    /// Base per-process rows from the last actual refresh. `collect_procs`
-    /// re-reads `/proc/<pid>/status` per process (for thread count and peak
-    /// RSS) and clones every name/cmdline string, on top of walking every
-    /// entry in `self.procs.processes()` -- real cost, worth skipping on the
-    /// ticks where sysinfo's own cached process data hasn't changed at
-    /// all. Cloned and re-merged with the per-tick bw/gpu/mem detail on
-    /// every sample; only rebuilt when `procs_stale`.
+    /// Base per-process rows from the last actual refresh. Cloned and
+    /// re-merged with the per-tick bw/gpu/mem detail on every sample; only
+    /// rebuilt when `procs_stale`.
     cached_procs: Vec<ProcTick>,
     projects: super::projects::ProjectResolver,
     gpu: Option<GpuDiscovery>,
@@ -147,8 +149,18 @@ impl Collector {
         sys.refresh_cpu_all();
         sys.refresh_memory();
         // The baseline every process's first CPU reading is measured from.
-        let mut procs = System::new();
-        refresh_processes(&mut procs);
+        #[cfg(not(target_os = "linux"))]
+        let procs = {
+            let mut procs = System::new();
+            refresh_processes(&mut procs);
+            procs
+        };
+        #[cfg(target_os = "linux")]
+        let reader = {
+            let mut reader = ProcessReader::new();
+            reader.scan(|_| {});
+            reader
+        };
         let disks = Disks::new_with_refreshed_list();
         let nets = Networks::new_with_refreshed_list();
         let users = Users::new_with_refreshed_list();
@@ -175,7 +187,10 @@ impl Collector {
 
         Self {
             sys,
+            #[cfg(not(target_os = "linux"))]
             procs,
+            #[cfg(target_os = "linux")]
+            reader,
             probes,
             disks,
             nets,
@@ -232,9 +247,17 @@ impl Collector {
         let procs_stale = prior_refresh
             .map(|t| now.duration_since(t) >= PROCS_REFRESH)
             .unwrap_or(true);
+        // What is read of processes is frozen until the next refresh, so rows
+        // are rebuilt only then, with rates over the time since the one before:
+        // a tick's own interval would overstate them.
         if procs_stale {
+            #[cfg(not(target_os = "linux"))]
             refresh_processes(&mut self.procs);
             self.last_procs_refresh = Some(now);
+            let refresh_dt = prior_refresh
+                .map(|t| now.duration_since(t).as_secs_f64().max(0.001))
+                .unwrap_or(dt_secs);
+            self.cached_procs = self.collect_procs(refresh_dt);
         }
         // Volumes and their space. What disks read and write is counted for the
         // whole machine below.
@@ -248,25 +271,6 @@ impl Collector {
         let mem = self.collect_mem();
         let (disks, disk_io) = self.collect_disks(dt_secs);
         let net = self.collect_net(dt_secs);
-        // Every field `collect_procs` reads (sysinfo's cpu_usage/memory/
-        // disk_usage, plus a fresh /proc/<pid>/status read per process
-        // for thread count and peak RSS) is frozen until the next
-        // refresh -- sysinfo's own comment on `cpu_usage()` says as
-        // much, and it holds for the rest too. Recomputing it on every
-        // tick between refreshes reread ~500+ processes' worth of
-        // /proc/status for no new data, and computed io_read_rate /
-        // io_write_rate as (nonzero delta only on the refresh tick) /
-        // (per-tick dt) -- overstating the rate on that tick by
-        // roughly `PROCS_REFRESH / tick interval`, since the delta
-        // actually accumulated over the whole refresh interval, not
-        // one tick. Only rebuild on the tick that actually refreshed,
-        // using the true elapsed time since the previous refresh.
-        if procs_stale {
-            let refresh_dt = prior_refresh
-                .map(|t| now.duration_since(t).as_secs_f64().max(0.001))
-                .unwrap_or(dt_secs);
-            self.cached_procs = self.collect_procs(refresh_dt);
-        }
         let mut procs = self.cached_procs.clone();
         // Per-PID bandwidth — measured (nettop) on macOS, attributed
         // elsewhere. Cached at REFRESH inside the collector so we only
@@ -462,14 +466,19 @@ impl Collector {
             .map(|io| (io.read_bytes, io.write_bytes))
             .or_else(device_io)
             .unwrap_or_else(|| {
-                let mut r = 0u64;
-                let mut w = 0u64;
-                for p in self.procs.processes().values() {
-                    let io = p.disk_usage();
-                    r = r.saturating_add(io.total_read_bytes);
-                    w = w.saturating_add(io.total_written_bytes);
+                #[cfg(target_os = "linux")]
+                return self.reader.io();
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let mut r = 0u64;
+                    let mut w = 0u64;
+                    for p in self.procs.processes().values() {
+                        let io = p.disk_usage();
+                        r = r.saturating_add(io.total_read_bytes);
+                        w = w.saturating_add(io.total_written_bytes);
+                    }
+                    (r, w)
                 }
-                (r, w)
             });
         let read_rate = if self.last_disk_read == 0 {
             0.0
@@ -568,15 +577,75 @@ impl Collector {
         out
     }
 
+    /// Every program as a row, the busiest first.
     fn collect_procs(&mut self, dt: f64) -> Vec<ProcTick> {
         let now = Instant::now();
         self.projects.prune(now);
+        let mut out = self.read_procs(dt, now);
+        out.sort_by(|a, b| {
+            b.cpu_pct
+                .partial_cmp(&a.cpu_pct)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        out
+    }
+
+    #[cfg(target_os = "linux")]
+    fn read_procs(&mut self, dt: f64, now: Instant) -> Vec<ProcTick> {
+        let mut next_io = HashMap::with_capacity(self.cached_procs.len());
+        let mut out = Vec::with_capacity(self.cached_procs.len());
+        let (users, projects, last_io) = (&self.users, &mut self.projects, &self.last_proc_io);
+        self.reader.scan(|process| {
+            let stat = process.stat;
+            let before = last_io.get(&process.pid).copied().unwrap_or(process.io);
+            next_io.insert(process.pid, process.io);
+            let user = process.status.user.and_then(|user| {
+                let user = sysinfo::Uid::try_from(user as usize).ok()?;
+                users.get_user_by_id(&user)
+            });
+            out.push(ProcTick {
+                pid: process.pid,
+                ppid: stat.parent,
+                user: user.map_or_else(|| "?".into(), |user| user.name().to_owned()),
+                scope: super::process_scope::classify(process.exe, stat.name.as_ref()),
+                name: stat.name.clone(),
+                cmd: process.command.to_owned(),
+                cpu_pct: process.cpu,
+                exe: process.exe.and_then(Path::to_str).map(str::to_owned),
+                cwd: process.cwd.and_then(Path::to_str).map(str::to_owned),
+                project: process.cwd.and_then(|cwd| projects.resolve(cwd, now)),
+                docker_container: super::containers::docker_container(
+                    process.cgroup,
+                    process.exe,
+                    process.args,
+                ),
+                mem_rss: process.resident,
+                mem_virt: stat.virtual_bytes,
+                threads: process.status.threads,
+                // The system's own letter for it.
+                state: stat.state,
+                start_time: Some(
+                    SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(process.started),
+                ),
+                io_read_rate: process.io.0.saturating_sub(before.0) as f64 / dt,
+                io_write_rate: process.io.1.saturating_sub(before.1) as f64 / dt,
+                mem_peak: process.status.peak,
+                // The rest is filled in for each sample.
+                ..ProcTick::default()
+            });
+        });
+        self.last_proc_io = next_io;
+        out
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn read_procs(&mut self, dt: f64, now: Instant) -> Vec<ProcTick> {
         let mut next_io: HashMap<u32, (u64, u64)> =
             HashMap::with_capacity(self.procs.processes().len());
         let mut out: Vec<ProcTick> = Vec::with_capacity(self.procs.processes().len());
 
         for (pid, p) in self.procs.processes() {
-            // The kernel's own threads are processes to Linux, but no program's.
+            // Threads are no programs of their own.
             if p.thread_kind().is_some() {
                 continue;
             }
@@ -610,7 +679,6 @@ impl Collector {
                 exe: p.exe().and_then(|path| path.to_str()).map(str::to_owned),
                 cwd: p.cwd().and_then(|path| path.to_str()).map(str::to_owned),
                 project: p.cwd().and_then(|cwd| self.projects.resolve(cwd, now)),
-                docker_container: super::containers::docker_container(pid_u, p.exe(), p.cmd()),
                 mem_rss: p.memory(),
                 mem_virt: p.virtual_memory(),
                 threads,
@@ -620,29 +688,12 @@ impl Collector {
                 ),
                 io_read_rate,
                 io_write_rate,
-                // Filled in by Collector::sample after collect_procs
-                // returns — proc_bandwidth + proc_gpu + proc_mem lookups
-                // are per-tick.
-                net_rx_rate: None,
-                net_tx_rate: None,
-                gpu_pct: None,
-                gpu_mem_bytes: None,
-                mem_footprint: None,
-                mem_pss: None,
-                mem_private: None,
-                mem_shared: None,
-                mem_swap: None,
                 mem_peak,
-                power_w: None,
+                // The rest is filled in for each sample.
+                ..ProcTick::default()
             });
         }
         self.last_proc_io = next_io;
-
-        out.sort_by(|a, b| {
-            b.cpu_pct
-                .partial_cmp(&a.cpu_pct)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
         out
     }
 }
@@ -658,39 +709,8 @@ fn listed_interfaces(text: &str, up: impl Fn(&str) -> bool) -> Vec<(String, bool
         .collect()
 }
 
-/// Real thread count plus (on Linux) lifetime peak RSS, from one read
-/// of `/proc/PID/status`. macOS peak comes from rusage in proc_memory;
-/// thread counts come from proc_pidinfo here.
-#[cfg(target_os = "linux")]
-fn proc_threads_and_peak(pid: u32) -> (Option<u32>, Option<u64>) {
-    let Ok(text) = std::fs::read_to_string(format!("/proc/{}/status", pid)) else {
-        return (None, None);
-    };
-    parse_status_threads_peak(&text)
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn parse_status_threads_peak(text: &str) -> (Option<u32>, Option<u64>) {
-    let mut threads = None;
-    let mut peak = None;
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("Threads:") {
-            threads = rest.trim().parse::<u32>().ok();
-        } else if let Some(rest) = line.strip_prefix("VmHWM:") {
-            // `VmHWM:    2412 kB`
-            peak = rest
-                .split_whitespace()
-                .next()
-                .and_then(|n| n.parse::<u64>().ok())
-                .map(|kb| kb.saturating_mul(1024));
-        }
-        if threads.is_some() && peak.is_some() {
-            break;
-        }
-    }
-    (threads, peak)
-}
-
+/// Real thread count, from proc_pidinfo. Peak memory comes from rusage in
+/// proc_memory.
 #[cfg(target_os = "macos")]
 fn proc_threads_and_peak(pid: u32) -> (Option<u32>, Option<u64>) {
     // SAFETY: proc_pidinfo writes at most size_of::<proc_taskinfo>()
@@ -928,6 +948,7 @@ pub(crate) fn parse_psi_avg10(text: &str) -> (f32, f32) {
     (some, full)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn status_to_char(s: sysinfo::ProcessStatus) -> char {
     // ProcessStatus's Display impl yields short codes ("R", "S", "Z", …) on
     // every platform — sidestep the per-OS variant set.
@@ -985,29 +1006,44 @@ mod tests {
     #[test]
     fn threads_are_not_read() {
         let (tx, rx) = std::sync::mpsc::channel::<()>();
-        let thread = std::thread::spawn(move || rx.recv());
-        let collector = Collector::new(1000, Probes::PROCESSES);
-        let processes = collector.procs.processes();
-        let own = sysinfo::get_current_pid().unwrap();
-        assert!(processes.contains_key(&own));
-        let threads = processes.values().filter(|p| p.thread_kind().is_some());
-        // Kernel threads are processes of their own there.
-        let of_this = threads.filter(|thread| thread.parent() == Some(own));
-        assert_eq!(of_this.count(), 0);
-        // Those are left out later.
-        let mut collector = collector;
-        let sample = collector.sample();
+        let (tell, told) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            #[cfg(target_os = "linux")]
+            // SAFETY: gettid takes nothing and cannot fail.
+            tell.send(unsafe { libc::gettid() } as u32).unwrap();
+            #[cfg(not(target_os = "linux"))]
+            tell.send(0).unwrap();
+            rx.recv()
+        });
+        let thread_id: u32 = told.recv().unwrap();
+        let sample = Collector::new(1000, Probes::PROCESSES).sample();
+        let own: Vec<_> = sample
+            .procs
+            .iter()
+            .filter(|process| process.pid == std::process::id())
+            .collect();
+        assert_eq!(own.len(), 1);
+        assert!(own[0].threads >= Some(2), "{:?}", own[0].threads);
+        if cfg!(target_os = "linux") {
+            assert!(sample.procs.iter().all(|process| process.pid != thread_id));
+        }
+        // Linux lists the kernel's own threads like processes.
+        #[cfg(target_os = "linux")]
         for process in &sample.procs {
-            let known = &collector.procs.processes()[&Pid::from_u32(process.pid)];
-            assert!(known.thread_kind().is_none(), "{}", process.name);
+            let stat = std::fs::read(format!("/proc/{}/stat", process.pid)).unwrap_or_default();
+            let stat = super::super::procfs::Stat::read(process.pid, &stat);
+            assert!(
+                !stat.is_some_and(|stat| stat.of_the_kernel()),
+                "{}",
+                process.name
+            );
         }
         drop(tx);
         assert!(thread.join().unwrap().is_err());
     }
 
     /// Two `sample()` calls well inside `PROCS_REFRESH` must reuse the
-    /// cached process list rather than re-walking `self.procs.processes()`
-    /// and re-reading `/proc/<pid>/status` for every process again.
+    /// cached process list rather than reading every process again.
     /// Guards the fix where that re-walk ran on every tick regardless of
     /// staleness (wasted work), and separately caused `io_read_rate` /
     /// `io_write_rate` to spike on the refresh tick because the byte
@@ -1177,6 +1213,109 @@ Inter-|   Receive                                                |  Transmit
         assert!(differ.count() <= 1);
     }
 
+    /// A child that is ended when the test is over.
+    #[cfg(target_os = "linux")]
+    struct Ended(std::process::Child);
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn row(collector: &mut Collector, pid: u32) -> ProcTick {
+        let sample = collector.sample();
+        let found = sample.procs.into_iter().find(|process| process.pid == pid);
+        found.expect("the child is sampled")
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_is_shown_as_the_system_tells_it() {
+        let child = Ended(
+            std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .unwrap(),
+        );
+        let mut collector = Collector::new(1000, Probes::PROCESSES);
+        let row = row(&mut collector, child.0.id());
+        assert_eq!((row.name.as_str(), row.ppid), ("sleep", std::process::id()));
+        assert!(row.cmd.ends_with("sleep 30"), "{}", row.cmd);
+        assert_eq!(
+            row.cwd,
+            std::env::current_dir().unwrap().to_str().map(Into::into)
+        );
+        assert_eq!(row.scope, ProcessScope::Tool);
+        assert_eq!(row.threads, Some(1));
+        assert!(row.mem_rss > 0 && row.mem_peak >= Some(row.mem_rss / 2));
+        assert!(row.mem_virt >= row.mem_rss);
+        let age = SystemTime::now().duration_since(row.start_time.unwrap());
+        assert!(age.unwrap() < std::time::Duration::from_secs(30));
+        // Whoever runs the tests, by name where they have one.
+        // SAFETY: getuid takes nothing and cannot fail.
+        let user = sysinfo::Uid::try_from(unsafe { libc::getuid() } as usize).unwrap();
+        let name = collector
+            .users
+            .get_user_by_id(&user)
+            .map(|user| user.name());
+        assert_eq!(row.user, name.unwrap_or("?"));
+    }
+
+    /// The system's letter, which says "stopped" where it is shown.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_halted_process_is_shown_as_stopped() {
+        let child = Ended(
+            std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .unwrap(),
+        );
+        let pid = child.0.id();
+        let mut collector = Collector::new(1000, Probes::PROCESSES);
+        assert_eq!(row(&mut collector, pid).state, 'S');
+        // SAFETY: kill takes no pointers, and the child is this test's own.
+        assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGSTOP) }, 0);
+        let from = Instant::now();
+        let stopped = || {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+            stat.rsplit_once(") ")
+                .is_some_and(|(_, rest)| rest.starts_with('T'))
+        };
+        while !stopped() {
+            assert!(from.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let later = Instant::now() + std::time::Duration::from_secs(3);
+        let sample = collector.sample_at(later);
+        let row = sample.procs.iter().find(|process| process.pid == pid);
+        assert_eq!(row.unwrap().state, 'T');
+    }
+
+    /// A program replaced on disk while it runs, as an update does.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replaced_program_stays_marked() {
+        let path = std::env::var_os("PATH").unwrap();
+        let sleep = std::env::split_paths(&path)
+            .map(|dir| dir.join("sleep"))
+            .find(|file| file.is_file())
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("sleep");
+        std::fs::copy(sleep, &copy).unwrap();
+        let child = Ended(std::process::Command::new(&copy).arg("30").spawn().unwrap());
+        std::fs::remove_file(&copy).unwrap();
+        let mut collector = Collector::new(1000, Probes::PROCESSES);
+        let row = row(&mut collector, child.0.id());
+        let exe = row.exe.unwrap();
+        assert_eq!(exe, format!("{} (deleted)", copy.display()));
+    }
+
     #[test]
     fn unrequested_probes_report_nothing() {
         let snap = Collector::new(1000, Probes::PROCESSES).sample();
@@ -1215,37 +1354,6 @@ full avg10=0.40 avg60=0.20 avg300=0.05 total=6789
     fn psi_garbled_yields_zeros() {
         assert_eq!(parse_psi_avg10("nonsense\n"), (0.0, 0.0));
         assert_eq!(parse_psi_avg10(""), (0.0, 0.0));
-    }
-
-    #[test]
-    fn status_parses_threads_and_peak() {
-        let text = "\
-Name:\tsyswatch
-Umask:\t0002
-State:\tS (sleeping)
-VmPeak:\t  920000 kB
-VmHWM:\t    2412 kB
-VmRSS:\t    2400 kB
-Threads:\t17
-";
-        let (threads, peak) = parse_status_threads_peak(text);
-        assert_eq!(threads, Some(17));
-        assert_eq!(peak, Some(2412 * 1024));
-    }
-
-    #[test]
-    fn status_missing_fields_yield_none() {
-        let (threads, peak) = parse_status_threads_peak("Name:\tx\n");
-        assert_eq!(threads, None);
-        assert_eq!(peak, None);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn live_status_for_own_pid() {
-        let (threads, peak) = proc_threads_and_peak(std::process::id());
-        assert!(threads.unwrap_or(0) >= 1);
-        assert!(peak.unwrap_or(0) > 0);
     }
 
     #[cfg(target_os = "macos")]

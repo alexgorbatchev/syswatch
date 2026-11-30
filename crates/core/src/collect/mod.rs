@@ -11,6 +11,8 @@ mod power;
 mod proc_bandwidth;
 mod proc_gpu;
 mod proc_memory;
+#[cfg(target_os = "linux")]
+mod proc_reader;
 pub(crate) mod process_scope;
 pub(crate) mod procfs;
 pub(crate) mod projects;

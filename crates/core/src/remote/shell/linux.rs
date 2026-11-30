@@ -10,11 +10,8 @@ use super::{df_rows, disk, rate, Answer, Processes, Rates};
 use crate::collect::collector::{parse_psi_avg10, zfs};
 use crate::collect::containers::{from_cgroup, from_shim};
 use crate::collect::process_scope::classify_on;
-use crate::collect::procfs::interface;
+use crate::collect::procfs::{interface, Stat};
 use crate::collect::{CpuTick, DiskUsageTick, HostInfo, MemTick, PressureTick, ProcTick, Snapshot};
-
-/// Kernel threads are no one's processes.
-const KERNEL_THREAD: u64 = 0x0020_0000;
 
 #[derive(Default)]
 pub(super) struct Counters {
@@ -141,7 +138,7 @@ impl Counters {
             let Some(stat) = file.stat.take().and_then(|text| Stat::read(*pid, &text)) else {
                 continue;
             };
-            if stat.flags & KERNEL_THREAD != 0 {
+            if stat.of_the_kernel() {
                 continue;
             }
             used.insert((*pid, stat.started), stat.time);
@@ -416,42 +413,4 @@ fn arguments(mut bytes: Vec<u8>) -> Vec<OsString> {
         .split(|&byte| byte == 0)
         .map(|arg| OsString::from_vec(arg.to_vec()))
         .collect()
-}
-
-struct Stat {
-    name: String,
-    state: char,
-    parent: u32,
-    flags: u64,
-    time: u64,
-    threads: u32,
-    /// Ticks after boot.
-    started: u64,
-    virtual_bytes: u64,
-    pages: u64,
-}
-
-impl Stat {
-    /// `42 (name) S 1 …`. The name may hold anything, including parentheses.
-    fn read(pid: u32, text: &[u8]) -> Option<Self> {
-        let text = String::from_utf8_lossy(text);
-        let (before, after) = text.rsplit_once(") ")?;
-        let (number, name) = before.split_once(" (")?;
-        if number.trim().parse() != Ok(pid) {
-            return None;
-        }
-        let fields: Vec<&str> = after.split_whitespace().collect();
-        let number = |at: usize| fields.get(at)?.parse::<u64>().ok();
-        Some(Self {
-            name: name.to_owned(),
-            state: fields.first()?.chars().next()?,
-            parent: number(1)? as u32,
-            flags: number(6)?,
-            time: number(11)? + number(12)?,
-            threads: number(17)? as u32,
-            started: number(19)?,
-            virtual_bytes: number(20)?,
-            pages: number(21)?,
-        })
-    }
 }
