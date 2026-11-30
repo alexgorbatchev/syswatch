@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use crate::collect::{ProcTick, Snapshot};
 use crate::finder::{self, Query, Text};
@@ -49,6 +50,8 @@ pub struct ProcessRow {
     pub count: usize,
     /// Only leaves have a PID.
     pub pid: Option<u32>,
+    /// How long the oldest of its processes has run, where that is known.
+    pub age: Option<Duration>,
     pub cpu: Span,
     pub memory: Span,
     pub expandable: bool,
@@ -297,6 +300,18 @@ impl Details {
         if !value.is_empty() {
             self.facts.push(Fact { label, value });
         }
+    }
+
+    /// How long its processes have run.
+    pub(crate) fn add_ages(&mut self, ages: impl IntoIterator<Item = Duration>) {
+        let ages: Vec<_> = ages.into_iter().collect();
+        let told = |age: Option<&Duration>| age.copied().map(format::age).unwrap_or_default();
+        let (oldest, newest) = (told(ages.iter().max()), told(ages.iter().min()));
+        if ages.len() < 2 {
+            return self.add("Running for", oldest);
+        }
+        self.add("Oldest process", oldest);
+        self.add("Newest process", newest);
     }
 
     pub(crate) fn add_list(
@@ -781,6 +796,7 @@ fn present(
                     format::bytes(row.totals.mem_rss),
                     Tone::memory(row.totals.mem_rss),
                 ),
+                age: row.totals.age(tree.snap()),
                 expandable,
                 expanded,
                 section: section(tree, row, &mut before),
@@ -847,6 +863,7 @@ pub(crate) fn several(rows: &[&TreeRow<'_>], snap: &Snapshot) -> Details {
         &Totals::of(snap, members.iter().copied()),
         snap,
     );
+    details.add_ages(members.iter().filter_map(|process| process.age(snap)));
     details.add_list(
         "Rows",
         Items::Names,
@@ -942,6 +959,7 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
     };
     details.add("Processes", row.count.to_string());
     usage(&mut details, &row.totals, snap);
+    details.add_ages(row.members.iter().filter_map(|process| process.age(snap)));
     let users: BTreeSet<_> = row.members.iter().map(|p| p.user.as_str()).collect();
     let users: Vec<_> = users.into_iter().filter(|user| !user.is_empty()).collect();
     details.add(
@@ -1012,10 +1030,7 @@ fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details
     details.add("Peak memory", bytes(process.mem_peak));
     details.add("Swapped", bytes(process.mem_swap));
     details.add("Address space", bytes(Some(process.mem_virt)));
-    let age = process
-        .start_time
-        .and_then(|start| snap.t.duration_since(start).ok());
-    details.add("Running for", age.map(format::age).unwrap_or_default());
+    details.add_ages(process.age(snap));
     let project = process.project.as_ref();
     details.add("Repository", project.map_or("", |project| &project.repo));
     details.add(

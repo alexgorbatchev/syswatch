@@ -136,7 +136,7 @@ fn drawing(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
             View::Overview,
             Budget {
                 time: Duration::from_millis(25),
-                allocations: Some(49_400),
+                allocations: Some(50_200),
             },
         ),
         (

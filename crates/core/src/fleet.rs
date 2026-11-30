@@ -6,6 +6,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Duration;
 
 use crate::collect::{ProcTick, Snapshot};
 use crate::finder::{self, Query, Text};
@@ -89,6 +90,8 @@ pub struct Row {
     pub cpu: Vec<Option<Share>>,
     /// The row of each machine's own tree, in the same order.
     pub own: Vec<Option<RowKey>>,
+    /// How long the oldest of its processes has run, where that is known.
+    pub age: Option<Duration>,
     pub memory: Span,
     pub expandable: bool,
     pub expanded: bool,
@@ -403,6 +406,12 @@ impl<'a> Work<'a> {
         amount(of, machines, sort)
     }
 
+    /// By the clock of each machine.
+    fn age(&self, machines: &[Machine<'_>]) -> Option<Duration> {
+        let of = |(at, group): &(usize, &TreeGroup<'_>)| group.totals.age(machines[*at].snap);
+        self.on.iter().filter_map(of).max()
+    }
+
     fn system(&self) -> bool {
         self.on.iter().all(|(_, group)| system_only(&group.members))
     }
@@ -493,6 +502,7 @@ impl Table {
                     count: work.on.iter().map(|(_, group)| group.members.len()).sum(),
                     cpu: shares,
                     own,
+                    age: work.age(machines),
                     memory: memory(work.on.iter().map(|(_, group)| group.totals.mem_rss).sum()),
                     expandable: true,
                     expanded,
@@ -532,7 +542,7 @@ impl Table {
         Self {
             details: match (selected, picked.len()) {
                 (Some(at), 0 | 1) => details(&rows[at], machines, &trees),
-                (Some(_), _) => several(&picked),
+                (Some(_), _) => several(&picked, machines),
                 (None, _) => Details::default(),
             },
             subject: selected.map(|at| subject(&rows[at], &picked, machines)),
@@ -564,7 +574,7 @@ fn amount(
             of.next().map(|(_, amount)| amount)
         }
         // Also where that machine is not measured.
-        (Sort::Cpu, _) => of.map(|(_, amount)| amount).max(),
+        (Sort::Cpu | Sort::Age, _) => of.map(|(_, amount)| amount).max(),
     }
 }
 
@@ -703,6 +713,7 @@ fn on_machine<'a>(
             count: group.members.len(),
             cpu,
             own,
+            age: group.totals.age(machine.snap),
             memory: memory(group.totals.mem_rss),
             expandable: true,
             expanded,
@@ -761,6 +772,7 @@ fn on_machine<'a>(
                 count: row.count,
                 cpu,
                 own,
+                age: row.totals.age(machine.snap),
                 memory: memory(row.totals.mem_rss),
                 expandable,
                 expanded: expandable && is_expanded(&row.key),
@@ -826,6 +838,7 @@ fn part(
                 text: share.text,
                 tone: share.tone,
             },
+            age: totals.age(machines[at].snap),
             memory: memory(totals.mem_rss),
             // One process has nothing in it.
             expandable: count > 1,
@@ -848,7 +861,12 @@ fn once<'a>(rows: &[&Drawn<'a>]) -> Vec<(usize, &'a ProcTick)> {
 }
 
 /// What is used on each machine, and by how many processes in all.
-fn together(title: String, kind: Kind, of: &[(usize, &ProcTick)]) -> Details {
+fn together(
+    title: String,
+    kind: Kind,
+    of: &[(usize, &ProcTick)],
+    machines: &[Machine<'_>],
+) -> Details {
     let mut details = Details {
         title,
         kind,
@@ -863,12 +881,14 @@ fn together(title: String, kind: Kind, of: &[(usize, &ProcTick)]) -> Details {
         of: "in all".into(),
         tone: Tone::Primary,
     });
+    let age = |(at, process): &(usize, &ProcTick)| process.age(machines[*at].snap);
+    details.add_ages(of.iter().filter_map(age));
     details
 }
 
-fn several(rows: &[&Drawn<'_>]) -> Details {
+fn several(rows: &[&Drawn<'_>], machines: &[Machine<'_>]) -> Details {
     let title = format!("{} rows", rows.len());
-    let mut details = together(title, Kind::Selected, &once(rows));
+    let mut details = together(title, Kind::Selected, &once(rows), machines);
     details.add_list(
         "Rows",
         Items::Names,
@@ -886,7 +906,7 @@ fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>], trees: &[Tree<'_, '_>]) 
             Key::Work(GroupKey::Docker) => Kind::Containers,
             _ => Kind::Application,
         };
-        let mut details = together(label.clone(), kind, &drawn.of);
+        let mut details = together(label.clone(), kind, &drawn.of, machines);
         details.icon = Some(drawn.row.icon);
         let parts = drawn.parts.iter();
         details.machines = parts

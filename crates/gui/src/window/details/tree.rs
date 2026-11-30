@@ -7,7 +7,8 @@ use ely_core::theme::{ActiveTheme as _, IconSize, Palette, Radius, TextSize};
 use gpui::{div, prelude::*, px, AnyElement, App, ClickEvent, Div, Pixels, Stateful, Window};
 use gpui_components::{Align, Column, ColumnTree, TreeRow};
 use syswatch_core::folds::{left_out, Folded, Piece};
-use syswatch_core::procs::{Details, ProcessRow, Span};
+use syswatch_core::format;
+use syswatch_core::procs::{Details, ProcessRow};
 use syswatch_core::tone::Tone;
 
 use super::tiles::INSET;
@@ -19,6 +20,12 @@ use crate::window::processes::{name_run, row_icon};
 
 /// As wide as `100%`, since names end a little before it.
 const CPU: Pixels = px(28.);
+/// As wide as `365d`.
+const AGE: Pixels = px(28.);
+/// Between it and CPU.
+const APART: Pixels = px(8.);
+/// Names that would get less than this have no age beside them.
+const ROOM_FOR_AGE: Pixels = px(120.);
 /// As wide as `1022.8 MB`, and clear of CPU.
 pub(super) const MEMORY: Pixels = px(68.);
 /// Numbers end where those of the tiles do.
@@ -100,13 +107,18 @@ fn tree_row(line: &Line) -> TreeRow {
     }
 }
 
-fn number(span: &Span, on: Tone, cx: &App) -> Div {
+fn number(text: String, on: Tone, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .whitespace_nowrap()
         .text_size(theme.text_size(TextSize::Xs))
         .text_color(tone(on, &theme.colors))
-        .child(span.text.clone())
+        .child(text)
+}
+
+fn age(row: &ProcessRow, cx: &App) -> Div {
+    let text = row.age.map(format::short_age).unwrap_or_default();
+    number(text, Tone::Muted, cx)
 }
 
 pub(super) fn cpu(row: &ProcessRow, cx: &App) -> Div {
@@ -115,11 +127,11 @@ pub(super) fn cpu(row: &ProcessRow, cx: &App) -> Div {
         Tone::Good => row.tone(),
         on => on,
     };
-    number(&row.cpu, on, cx)
+    number(row.cpu.text.clone(), on, cx)
 }
 
 pub(super) fn memory(row: &ProcessRow, cx: &App) -> Div {
-    number(&row.memory, row.memory.tone, cx)
+    number(row.memory.text.clone(), row.memory.tone, cx)
 }
 
 /// `room` is what a name gets before it is indented.
@@ -144,6 +156,11 @@ pub(super) fn tree(
         false => "Runs on",
     };
     let quiet = colors.fg_subtle;
+    let aged = room - AGE - APART >= ROOM_FOR_AGE;
+    let (room, cpu_width) = match aged {
+        true => (room - AGE - APART, CPU + APART),
+        false => (room, CPU),
+    };
     let labels = Rc::new(Labels {
         machine: details.machine.clone(),
         source: source.clone(),
@@ -156,17 +173,18 @@ pub(super) fn tree(
         .title(title, move |title| {
             title.pl(INSET).text_size(small).text_color(quiet)
         })
-        .columns([
-            readout("CPU", CPU),
+        .columns(aged.then(|| readout("Age", AGE)).into_iter().chain([
+            readout("CPU", cpu_width),
             readout("Memory", MEMORY),
             readout("", END),
-        ])
+        ]))
         .label(move |at, _, cx| labels.label(&labelled[at], at, cx))
         .cell(move |at, column, _, cx| {
             let whole = cells[at].folded.whole();
-            match column {
-                0 => cpu(whole, cx),
-                1 => memory(whole, cx),
+            match column + usize::from(!aged) {
+                0 => age(whole, cx).debug_selector(move || format!("inside-age-{at}")),
+                1 => cpu(whole, cx),
+                2 => memory(whole, cx),
                 _ => div(),
             }
             .into_any_element()

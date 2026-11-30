@@ -3,7 +3,7 @@
 // reads them yet — adding a column is a UI change, not a model change.
 #![allow(dead_code)]
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct HostInfo {
@@ -291,6 +291,18 @@ pub struct ProcTick {
     pub power_w: Option<f32>,
 }
 
+impl ProcTick {
+    /// When it began, where the system told.
+    pub fn began(&self) -> Option<SystemTime> {
+        self.start_time.filter(|at| *at > SystemTime::UNIX_EPOCH)
+    }
+
+    /// How long it has run.
+    pub fn age(&self, snap: &Snapshot) -> Option<Duration> {
+        Some(snap.since(self.began()?))
+    }
+}
+
 /// Repository identity resolved locally from this process's working directory.
 /// Origin credentials are never retained. Empty host denotes a local repository.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -335,6 +347,13 @@ pub struct Snapshot {
     /// PSI stall percentages. None on non-Linux and on kernels
     /// without CONFIG_PSI.
     pub pressure: Option<PressureTick>,
+}
+
+impl Snapshot {
+    /// How long before it something was. Clocks of computers may differ a little.
+    pub fn since(&self, at: SystemTime) -> Duration {
+        self.t.duration_since(at).unwrap_or_default()
+    }
 }
 
 impl Default for Snapshot {

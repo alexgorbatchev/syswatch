@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, MenuItem, TreeRow};
 use syswatch_core::fleet::{Key, Row, Share, Subject, Table};
+use syswatch_core::format;
 use syswatch_core::order::{HostSort, Sort};
 use syswatch_core::panels::RowUse;
 use syswatch_core::procs::Offer;
@@ -27,11 +28,14 @@ use crate::theme::{selected_tone, tone, Hue};
 use crate::window::ending;
 use crate::window::finder;
 use crate::window::head::{self, Head};
-use crate::window::processes::{characters, key_menu_place, row_label, row_line, Press, ADVANCE};
+use crate::window::processes::{
+    self, characters, key_menu_place, row_label, row_line, Press, ADVANCE,
+};
 use crate::window::row_menu;
 use crate::window::section::{self, Glows, Sections};
 
 const COUNT: Pixels = px(84.);
+const AGE: Pixels = px(processes::AGE);
 const MEMORY: Pixels = px(100.);
 /// The least a machine's column takes.
 const MACHINE: Pixels = px(72.);
@@ -43,7 +47,7 @@ const LINE: Pixels = px(88.);
 /// Clear of the scrollbar.
 const END: Pixels = px(14.);
 /// The least that names get where each machine has a column.
-const NAMES: Pixels = px(320.);
+const NAMES: Pixels = px(268.);
 /// A row's menu: what it was opened on, even when rows move meanwhile.
 pub(super) struct RowMenu {
     pub subject: Subject,
@@ -71,7 +75,7 @@ fn taken(characters: usize, size: Pixels) -> Pixels {
 fn own_columns(names: &[String], size: Pixels, width: Pixels) -> Option<(Vec<Pixels>, bool)> {
     let wide = |name: &String| taken(name.chars().count(), size).max(MACHINE);
     let columns: Vec<_> = names.iter().map(wide).collect();
-    let room = width - (GAP + PANEL_PADDING) * 2. - COUNT - MEMORY - LAST - END - NAMES;
+    let room = width - (GAP + PANEL_PADDING) * 2. - COUNT - AGE - MEMORY - LAST - END - NAMES;
     let all = columns.iter().fold(px(0.), |all, width| all + *width);
     let lines = all + LINE * (names.len() + 1) as f32 <= room;
     (all <= room).then_some((columns, lines))
@@ -85,6 +89,7 @@ enum Cell {
     CpuLine(usize),
     Busiest,
     Count,
+    Age,
     Memory,
     MemoryLine,
     /// Clear of the scrollbar.
@@ -170,6 +175,10 @@ impl Painter {
                 self.line(at, series, row.memory.tone, Hue::Memory)
             }
             Cell::Count => text(row.count.to_string(), Tone::Muted),
+            Cell::Age => match row.age {
+                Some(age) => text(format::short_age(age), Tone::Muted),
+                None => nothing(),
+            },
             Cell::Memory => text(row.memory.text.clone(), row.memory.tone),
             Cell::Last => nothing(),
         }
@@ -229,6 +238,7 @@ fn columns(
         }
     }
     columns.push((Cell::Count, COUNT, readout("Processes".into(), COUNT)));
+    columns.push((Cell::Age, AGE, readout("Age".into(), AGE)));
     columns.push((Cell::Memory, MEMORY, readout("Memory".into(), MEMORY)));
     columns.extend(lined.then(|| line(Cell::MemoryLine)));
     // Memory does not touch the scrollbar.
@@ -373,23 +383,19 @@ impl Fleet {
         let mut columns = columns(&names, own, pixels(TextSize::Sm), &colors);
         let name = self.head(HostSort::default(), "Name", cx);
         for (cell, _, column) in &mut columns {
-            let cpu = |host: Option<&String>| HostSort {
+            let all = |by| HostSort { by, host: None };
+            let cpu = |host: &str| HostSort {
                 by: Sort::Cpu,
-                host: host.cloned(),
+                host: Some(host.to_owned()),
             };
             let head = match cell {
                 Cell::Cpu(at) => {
                     let (name, id) = &self.columns[*at];
-                    self.head(cpu(Some(id)), name, cx)
+                    self.head(cpu(id), name, cx)
                 }
-                Cell::Busiest => self.head(cpu(None), "Busiest CPU", cx),
-                Cell::Memory => {
-                    let memory = HostSort {
-                        by: Sort::Memory,
-                        host: None,
-                    };
-                    self.head(memory, "Memory", cx)
-                }
+                Cell::Busiest => self.head(all(Sort::Cpu), "Busiest CPU", cx),
+                Cell::Age => self.head(all(Sort::Age), "Age", cx),
+                Cell::Memory => self.head(all(Sort::Memory), "Memory", cx),
                 _ => continue,
             };
             *column = column.clone().head(move |_, cx| head.draw(cx));
@@ -547,6 +553,9 @@ mod tests {
         assert_eq!(tight, (vec![MACHINE, MACHINE], false));
         let (long, _) = columns(&["a-name-of-some-length", "db"], 1100.).unwrap();
         assert!(long[0] >= px(21. * 6.6 + 20.), "{long:?}");
+        // With an age beside them, in a window as wide as at first.
+        let hosts = ["studio", "web", "db", "build-mac", "a-longer-host-name"];
+        assert!(columns(&hosts, 1028.).is_some());
         assert!(columns(&["web", "db"], 640.).is_none());
         assert!(columns(&["a-name-of-some-length"; 5], 1100.).is_none());
     }

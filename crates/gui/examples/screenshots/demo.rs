@@ -79,12 +79,18 @@ impl Machine {
             threads: Some(4 + pid % 23),
             state: if cpu > 60. { 'R' } else { 'S' },
             // After what started it.
-            start_time: Some(start() - Duration::from_secs((4_000 - u64::from(pid)) * 13)),
+            start_time: Some(start() - since_began(self.procs.len())),
             io_write_rate: f64::from(cpu) * 9_000.,
             ..ProcTick::default()
         });
         pid
     }
+}
+
+/// How long before the first look the process after so many others began.
+fn since_began(others: usize) -> Duration {
+    const UP: f32 = 9. * 86_400.;
+    Duration::from_secs_f32(UP * 0.88f32.powi(others as i32) + 40.)
 }
 
 /// Where processes work.

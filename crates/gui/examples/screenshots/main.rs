@@ -398,6 +398,18 @@ fn states() -> Vec<State> {
             ],
         ),
         (
+            "sort-age",
+            dark,
+            LARGE,
+            vec![Width(360.), Pick(575., 404.), first(), toggle(), Point(2., 2.)],
+        ),
+        (
+            "all-hosts-sort-age",
+            light,
+            LARGE,
+            all_hosts(vec![Width(360.), Pick(866., 680.), Point(2., 2.)]),
+        ),
+        (
             "all-hosts-sort",
             dark,
             LARGE,
@@ -801,6 +813,15 @@ fn sampled(samples: usize) -> Vec<Snapshot> {
     (0..samples).map(sample).collect()
 }
 
+/// Has samples that began at one time begin at another, with all that runs in them.
+fn move_to(sample: &mut Snapshot, from: SystemTime, to: SystemTime, second: u64) {
+    sample.t = to + Duration::from_secs(second);
+    let later = to.duration_since(from).unwrap_or_default();
+    for process in &mut sample.procs {
+        process.start_time = process.start_time.map(|at| at + later);
+    }
+}
+
 /// Three quarters of an hour made of samples taken over a few seconds, with a burst
 /// of work in it.
 fn example_past(taken: &[Snapshot], past: &mut Monitor, cx: &mut gpui::Context<Monitor>) {
@@ -814,7 +835,7 @@ fn example_past(taken: &[Snapshot], past: &mut Monitor, cx: &mut gpui::Context<M
         let at = second as f32 / SECONDS as f32;
         let burst = (1. - ((at - 0.58) * 12.).powi(2)).max(0.);
         let wave = (at * 40.).sin() * 4. + (at * 173.).sin() * 2.;
-        sample.t = start + Duration::from_secs(second);
+        move_to(&mut sample, taken[0].t, start, second);
         sample.cpu.usage_pct = (12. + wave + burst * 70.).clamp(0., 100.);
         for core in &mut sample.cpu.per_core {
             *core = (*core * 0.3 + burst * 80.).clamp(0., 100.);
@@ -844,7 +865,7 @@ fn example_minute(
         };
         let mut sample = sample.clone();
         let wave = (second as f32 / (3. + number as f32)).sin();
-        sample.t = start + Duration::from_secs(second as u64);
+        move_to(&mut sample, taken[0].t, start, second as u64);
         sample.host.hostname = name.into();
         sample.cpu.usage_pct = (number as f32 * 17. + wave * 6.).clamp(1., 97.);
         sample.mem.total_bytes = [16, 32, 64, 128][number % 4] << 30;

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use syswatch_core::config::SettingsFile;
 use syswatch_core::order::{HostSort, Sort};
 
@@ -37,6 +39,17 @@ fn keep_in(file: &SettingsFile, view: &Entity<MainWindow>, cx: &mut VisualTestCo
         cx.notify();
     });
     cx.run_until_parked();
+}
+
+/// The same, where those that use more memory are older.
+fn uneven_ages() -> Snapshot {
+    let mut snap = uneven();
+    snap.t = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    for (at, process) in snap.procs.iter_mut().enumerate() {
+        let repo = (at / 2) as u64;
+        process.start_time = Some(snap.t - Duration::from_secs(90_000 / (repo + 1)));
+    }
+    snap
 }
 
 const BY_CPU: [&str; 3] = ["owner/repo02", "owner/repo01", "owner/repo00"];
@@ -83,6 +96,50 @@ fn titles_sort_rows_and_bring_back_the_default_order(cx: &mut TestAppContext) {
     monitor.update(cx, |monitor, cx| monitor.push(other, cx));
     cx.run_until_parked();
     assert_eq!(names(&view, cx), BY_MEMORY, "turned around");
+}
+
+#[gpui::test]
+fn the_oldest_rows_come_first_by_age(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let file = SettingsFile::new(home.path().join("settings.json"));
+    let (view, _, cx) = open(cx, Some(uneven_ages()));
+    keep_in(&file, &view, cx);
+    press("head-CPU", cx);
+    press("head-Age", cx);
+    assert_eq!(names(&view, cx), BY_MEMORY);
+    assert_eq!(file.load().unwrap().sort, Sort::Age);
+    press("head-Age", cx);
+    assert_eq!(file.load().unwrap().sort, Sort::Tiers);
+    cx.simulate_keystrokes("0");
+    cx.run_until_parked();
+    press("head-Age", cx);
+    let rows = view.read_with(cx, |view, cx| {
+        let rows = &view.fleet.read(cx).table().rows;
+        rows.iter().map(|row| row.text()).collect::<Vec<_>>()
+    });
+    assert_eq!(rows, BY_MEMORY);
+    assert_eq!(file.load().unwrap().all_hosts_sort.by, Sort::Age);
+}
+
+#[gpui::test]
+fn rows_in_the_details_tell_their_age_where_names_have_room(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let file = SettingsFile::new(home.path().join("settings.json"));
+    let (view, _, cx) = open(cx, Some(uneven_ages()));
+    keep_in(&file, &view, cx);
+    let width = |width: f32, cx: &mut VisualTestContext| {
+        let preferences = view.read_with(cx, |view, _| view.preferences.clone());
+        preferences.update(cx, |preferences, cx| {
+            preferences.set_details_width(px(width), cx);
+        });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    assert!(cx.debug_bounds("inside-age-0").is_some(), "at first");
+    width(320., cx);
+    assert!(cx.debug_bounds("inside-age-0").is_none(), "too narrow");
+    width(500., cx);
+    assert!(cx.debug_bounds("inside-age-0").is_some());
 }
 
 #[gpui::test]

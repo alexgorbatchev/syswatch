@@ -48,12 +48,16 @@ const BESIDE_NAME: Pixels = px(77.);
 /// How wide the font's characters are, as a share of its size.
 pub(super) const ADVANCE: f32 = 0.6;
 /// Narrower lists leave out the lines.
-const ROOM_FOR_LINES: Pixels = px(776.);
+const ROOM_FOR_LINES: Pixels = px(828.);
+
+/// As wide as its title where rows are sorted by it.
+pub(super) const AGE: f32 = 52.;
 
 /// What a column after the tree shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cell {
     Count,
+    Age,
     Cpu,
     CpuLine,
     Memory,
@@ -101,7 +105,7 @@ impl Held {
         forests: &ForestCache,
         sort: Sort,
     ) -> Self {
-        let snap = snap.filter(|_| sort != Sort::Tiers);
+        let snap = snap.filter(|_| matches!(sort, Sort::Cpu | Sort::Memory));
         let used = snap.map(|snap| RowTotals::of(snap, &forests.get(snap)));
         Self {
             tiers: tiers.clone(),
@@ -564,14 +568,16 @@ impl Processes {
         let bar = section::bar(&headers);
         let colors = cx.theme().colors.clone();
         let quiet = colors.fg_subtle;
-        let [name, cpu, memory] = [
+        let [name, age, cpu, memory] = [
             self.head(Sort::Tiers, "Name", cx),
+            self.head(Sort::Age, "Age", cx),
             self.head(Sort::Cpu, "CPU", cx),
             self.head(Sort::Memory, "Memory", cx),
         ];
         let mut columns = columns(width, &colors);
         for (cell, _, column) in &mut columns {
             let head = match cell {
+                Cell::Age => age.clone(),
                 Cell::Cpu => cpu.clone(),
                 Cell::Memory => memory.clone(),
                 _ => continue,
@@ -803,6 +809,7 @@ impl Cell {
     fn text(self, row: &ProcessRow) -> Option<(String, Tone)> {
         Some(match self {
             Self::Count => (row.count.to_string(), Tone::Muted),
+            Self::Age => (row.age.map(format::short_age)?, Tone::Muted),
             // Only load worth noticing is coloured.
             Self::Cpu if row.cpu.tone == Tone::Good => (row.cpu.text.clone(), row.tone()),
             Self::Cpu => (row.cpu.text.clone(), row.cpu.tone),
@@ -842,7 +849,7 @@ impl Painter {
         let cell = self.cells[column];
         let (content, on) = match cell.text(row) {
             Some(text) => text,
-            None if cell == Cell::End => return div().into_any_element(),
+            None if matches!(cell, Cell::Age | Cell::End) => return div().into_any_element(),
             None => return self.line(at, cell, cx),
         };
         div()
@@ -913,6 +920,7 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
     let lines = width >= ROOM_FOR_LINES;
     let mut columns = vec![
         readout(Cell::Count, "Processes", 84.),
+        readout(Cell::Age, "Age", AGE),
         readout(Cell::Cpu, "CPU", 64.),
     ];
     columns.extend(lines.then(|| line(Cell::CpuLine)));
@@ -994,22 +1002,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_tell_how_many_processes_they_are() {
+    fn rows_tell_how_many_processes_they_are_and_their_age() {
         let process = |pid| ProcTick {
             pid,
             name: format!("tool{pid}"),
             cwd: Some(format!("/work/{pid}")),
             ..ProcTick::default()
         };
-        let snap = Snapshot {
+        let mut snap = Snapshot {
             procs: vec![process(1), process(2)],
+            t: std::time::UNIX_EPOCH + std::time::Duration::from_secs(9_000),
             ..Snapshot::default()
         };
+        snap.procs[1].start_time = Some(snap.t - std::time::Duration::from_secs(7_300));
         let rows = ProcessTable::expanded(&snap).rows;
         let count = |row: &ProcessRow| Cell::Count.text(row).map(|(text, _)| text);
         let alone = rows.iter().find(|row| row.pid.is_some()).unwrap();
         assert_eq!(count(alone).as_deref(), Some("1"));
         let all = rows.iter().find(|row| row.count == 2).unwrap();
         assert_eq!(count(all).as_deref(), Some("2"));
+        // And how old the oldest of them is.
+        let age = |row: &ProcessRow| Cell::Age.text(row).map(|(text, _)| text);
+        assert_eq!(age(all).as_deref(), Some("2h"));
+        assert_eq!(age(alone), None, "not known");
     }
 }

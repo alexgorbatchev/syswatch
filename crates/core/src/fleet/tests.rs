@@ -384,6 +384,52 @@ fn rows_of_every_machine_are_sorted_by_what_they_use() {
 }
 
 #[test]
+fn ages_are_by_the_clock_of_each_machine() {
+    let mut snaps = both();
+    for (at, snap) in snaps.iter_mut().enumerate() {
+        // Clocks that are an hour apart.
+        snap.t = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000 + at as u64 * 3_600);
+        for (process, ages) in snap.procs.iter_mut().zip([[50, 70], [40, 20], [30, 900]]) {
+            process.start_time = Some(snap.t - Duration::from_secs(ages[at]));
+        }
+    }
+    let mut state = State::sorted(HostSort {
+        by: Sort::Age,
+        host: None,
+    });
+    state.set_expanded(&Key::Work(engine()), true);
+    let told = table(&snaps, &mut state);
+    let ages: Vec<_> = told
+        .rows
+        .iter()
+        .map(|row| (row.text(), row.age.map(|age| age.as_secs())))
+        .collect();
+    let ages: Vec<_> = ages.iter().map(|(name, age)| (&**name, *age)).collect();
+    assert_eq!(
+        ages,
+        [
+            ("launchd [system]", Some(900)),
+            ("owner/engine", Some(70)),
+            ("build-mac  ~/src/engine", Some(70)),
+            ("box  2 checkouts", Some(50)),
+            ("owner/site", Some(30)),
+            ("~/notes", Some(20)),
+            ("qemu", None),
+        ]
+    );
+    // As the row in the details of each machine.
+    state.choose(Key::Work(engine()));
+    let details = table(&snaps, &mut state).details;
+    assert_eq!(details.fact("Oldest process"), Some("1m 10s"));
+    assert_eq!(details.fact("Newest process"), Some("40s"));
+    let parts = details.machines.iter();
+    let parts: Vec<_> = parts
+        .map(|part| part.row.age.map(|age| age.as_secs()))
+        .collect();
+    assert_eq!(parts, [Some(50), Some(70)]);
+}
+
+#[test]
 fn rows_tell_where_they_rank_apart() {
     let mut state = State::default();
     let snaps = both();

@@ -3,7 +3,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::collect::{ProcTick, ProcessScope, Snapshot};
 use crate::order::{Order, Sorting, Weight};
@@ -77,6 +77,8 @@ pub struct Totals {
     pub gpu_pct: Option<f32>,
     pub gpu_mem_bytes: Option<u64>,
     pub power_w: Option<f32>,
+    /// When the first of them began that is still there.
+    pub oldest_start: Option<SystemTime>,
     pub newest_start: Option<SystemTime>,
 }
 
@@ -103,9 +105,16 @@ impl Totals {
             add(&mut totals.gpu_pct, p.gpu_pct);
             add(&mut totals.gpu_mem_bytes, p.gpu_mem_bytes);
             add(&mut totals.power_w, p.power_w);
-            totals.newest_start = totals.newest_start.max(p.start_time);
+            let start = p.began();
+            totals.oldest_start = totals.oldest_start.into_iter().chain(start).min();
+            totals.newest_start = totals.newest_start.max(start);
         }
         totals
+    }
+
+    /// How long the oldest of them has run.
+    pub fn age(&self, snap: &Snapshot) -> Option<Duration> {
+        Some(snap.since(self.oldest_start?))
     }
 }
 
@@ -734,6 +743,11 @@ pub struct Tree<'s, 'f> {
 }
 
 impl<'s, 'f> Tree<'s, 'f> {
+    /// What it is of.
+    pub fn snap(&self) -> &'s Snapshot {
+        self.snap
+    }
+
     /// Rows rank by what they use now.
     pub fn new(snap: &'s Snapshot, forest: &'f Forest, mode: GroupMode) -> Self {
         Self {

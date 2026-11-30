@@ -568,6 +568,102 @@ fn rows_are_sorted_by_what_they_use() {
     assert_eq!(outlines(&mut state), usual, "and back");
 }
 
+/// `snap` with a process that began so many seconds before for each of `ages`.
+fn aged(mut snap: Snapshot, ages: &[Option<u64>]) -> Snapshot {
+    snap.t = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    for (process, age) in snap.procs.iter_mut().zip(ages) {
+        process.start_time = age.map(|age| snap.t - Duration::from_secs(age));
+    }
+    snap
+}
+
+#[test]
+fn rows_tell_the_age_of_their_oldest_process() {
+    let mut snap = aged(machine(), &[Some(60), Some(4_000), None, Some(7), Some(9)]);
+    // What the system did not tell is not as old as time.
+    snap.procs[2].start_time = Some(std::time::UNIX_EPOCH);
+    let rows = ProcessTable::expanded(&snap).rows;
+    let age = |text: &str| {
+        let row = rows.iter().find(|row| row.text() == text).expect(text);
+        row.age.map(|age| age.as_secs())
+    };
+    assert_eq!(age("owner/repo"), Some(4_000));
+    let alone = |pid: u32| {
+        let row = rows.iter().find(|row| row.pid == Some(pid)).expect("a row");
+        row.age.map(|age| age.as_secs())
+    };
+    let pids: Vec<_> = snap.procs.iter().map(|process| process.pid).collect();
+    let alone: Vec<_> = pids.into_iter().map(alone).collect();
+    assert_eq!(alone, [Some(60), Some(4_000), None, Some(7), Some(9)]);
+    // Clocks of computers differ a little.
+    let mut ahead = snap.clone();
+    ahead.procs[0].start_time = Some(ahead.t + Duration::from_secs(3));
+    assert_eq!(ahead.procs[0].age(&ahead), Some(Duration::ZERO));
+}
+
+#[test]
+fn details_tell_the_oldest_and_the_newest_process() {
+    let snap = aged(machine(), &[Some(60), Some(4_000), Some(70)]);
+    let of = |snap: &Snapshot| {
+        let found = details_for(snap, |row| row.depth == 0 && row.count == 3);
+        let fact = |label| found.fact(label).map(str::to_owned);
+        ["Oldest process", "Newest process", "Running for"].map(fact)
+    };
+    let told = |text: &str| Some(text.to_owned());
+    assert_eq!(of(&snap), [told("1h 06m"), told("1m 00s"), None]);
+    let one = aged(machine(), &[None, Some(4_000), None]);
+    assert_eq!(of(&one), [None, None, told("1h 06m")]);
+    let none = aged(machine(), &[None, None, None]);
+    assert_eq!(of(&none), [None, None, None]);
+    // Of several rows too.
+    let forest = Forest::new(&snap);
+    let mut state = TreeState::default();
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
+    let keys: Vec<_> = table.rows.iter().map(|row| row.key.clone()).collect();
+    state.choose(keys[0].clone());
+    state.extend(&keys, 1);
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
+    assert_eq!(table.chosen.len(), 2);
+    assert_eq!(table.details.fact("Oldest process"), Some("1h 06m"));
+}
+
+#[test]
+fn rows_are_sorted_by_age_whatever_they_used() {
+    let ages = [Some(60), Some(4_000), Some(70), Some(90_000), None];
+    let snap = aged(machine(), &ages);
+    let forest = Forest::new(&snap);
+    let mut state = TreeState::default();
+    for row in ProcessTable::expanded(&snap).rows {
+        state.expanded.insert(row.key);
+    }
+    state.sorting.sort = Sort::Age;
+    // What they used when they were last allowed to move is of no account.
+    state.sorting.held = Some(Arc::new(RowTotals::of(&snap, &forest)));
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
+    assert!(table.rows.iter().all(|row| row.section.is_none()));
+    let mut last: Vec<Duration> = Vec::new();
+    for row in &table.rows {
+        last.truncate(row.depth + 1);
+        let now = row.age.unwrap_or_default();
+        match last.get_mut(row.depth) {
+            Some(before) => {
+                assert!(*before >= now, "{} {:?}", row.text(), outline(&table.rows));
+                *before = now;
+            }
+            None => last.push(now),
+        }
+    }
+    let first = Duration::from_secs(90_000);
+    assert_eq!(table.rows[0].age, Some(first));
+    let query = Query::new("r").expect("words");
+    let found = ProcessTable::found(&snap, &forest, &Tiers::NOW, &query, &mut state);
+    let found: Vec<_> = found.rows.iter().map(|row| row.age).collect();
+    assert!(
+        found.len() > 4 && found.is_sorted_by(|a, b| a >= b),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn rows_that_tell_the_same_do_not_change_places() {
     let process = |pid: u32, cpu_pct| ProcTick {

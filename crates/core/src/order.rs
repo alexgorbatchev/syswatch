@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +21,8 @@ pub enum Sort {
     /// The most first.
     Cpu,
     Memory,
+    /// The oldest first.
+    Age,
 }
 
 impl From<String> for Sort {
@@ -28,6 +31,7 @@ impl From<String> for Sort {
         match name.as_str() {
             "cpu" => Self::Cpu,
             "memory" => Self::Memory,
+            "age" => Self::Age,
             _ => Self::Tiers,
         }
     }
@@ -39,6 +43,7 @@ impl From<Sort> for String {
             Sort::Tiers => "tiers",
             Sort::Cpu => "cpu",
             Sort::Memory => "memory",
+            Sort::Age => "age",
         }
         .into()
     }
@@ -77,14 +82,18 @@ impl<'a> Order<'a> {
 
     pub(crate) fn row(&self, snap: &Snapshot, key: &RowKey, totals: &Totals) -> Weight {
         Weight {
-            amount: self.amount(|| RowTotals::number(key), used(totals)),
+            amount: self.amount(|| RowTotals::number(key), used(totals), totals.age(snap)),
             tier: self.tiers.row(snap, key, totals),
         }
     }
 
     pub(crate) fn group(&self, snap: &Snapshot, key: &GroupKey, totals: &Totals) -> Weight {
         Weight {
-            amount: self.amount(|| RowTotals::group_number(key), used(totals)),
+            amount: self.amount(
+                || RowTotals::group_number(key),
+                used(totals),
+                totals.age(snap),
+            ),
             tier: self.tiers.group(snap, key, totals),
         }
     }
@@ -97,21 +106,23 @@ impl<'a> Order<'a> {
             memory: process.mem_rss,
         };
         Weight {
-            amount: self.amount(|| RowTotals::number(&key), used),
+            amount: self.amount(|| RowTotals::number(&key), used, process.age(snap)),
             tier: self.tiers.process(snap, process),
         }
     }
 
-    fn amount(&self, number: impl Fn() -> u64, now: Use) -> u64 {
-        if self.sort == Sort::Tiers {
-            return 0;
-        }
-        let held = self.held.and_then(|held| held.find_number(number()));
-        let used = held.unwrap_or(now);
+    fn amount(&self, number: impl Fn() -> u64, now: Use, age: Option<Duration>) -> u64 {
+        let used = || {
+            let held = self.held.and_then(|held| held.find_number(number()));
+            held.unwrap_or(now)
+        };
         match self.sort {
+            Sort::Tiers => 0,
             // As it is told: rows that tell the same do not change places.
-            Sort::Cpu => used.cpu.round() as u64,
-            _ => used.memory,
+            Sort::Cpu => used().cpu.round() as u64,
+            Sort::Memory => used().memory,
+            // All grow older alike.
+            Sort::Age => age.unwrap_or_default().as_secs(),
         }
     }
 }
@@ -162,7 +173,7 @@ mod tests {
 
     #[test]
     fn any_name_is_read() {
-        for sort in [Sort::Tiers, Sort::Cpu, Sort::Memory] {
+        for sort in [Sort::Tiers, Sort::Cpu, Sort::Memory, Sort::Age] {
             let text = serde_json::to_string(&sort).unwrap();
             assert_eq!(serde_json::from_str::<Sort>(&text).unwrap(), sort);
         }

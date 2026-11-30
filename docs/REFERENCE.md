@@ -290,6 +290,8 @@ with one PID become that process.
 
 - **Processes** counts processes. The command also has the **PID** of single ones, which
   the app tells in their details.
+- **Age**, in the app, is how long the oldest process of the row has run, in its largest
+  unit: `47s`, `5m`, `3h`, `2d`. It is blank where the system does not tell.
 - **CPU** is a whole-machine percentage: one busy core of eight is 13%. It is
   amber from 30% and red from 70%.
 - **Memory** is resident memory summed over the row, gray below 1 GB (1024³ bytes).
@@ -405,7 +407,8 @@ open. `Esc` shows all rows again, and what was selected before.
 ### Sorting
 
 Press **CPU** or **Memory** over a list to have the rows that use the most first, at every
-depth and without sections. In All Hosts press a host's name for what it uses. Another
+depth and without sections, or **Age** to have the oldest first. In All Hosts press a
+host's name for what it uses. Another
 press, or one on **Name**, brings the default order back. Rows move as what they use
 changes, except while the pointer is over the list, and rows that tell the same share of
 the CPU keep the default order among them. What is [found](#finding) is sorted too. The
@@ -422,7 +425,8 @@ is shown stays where it is as use changes.
   past.
 - **Rows with rows in them**: the same tree as the list's, of that row alone, with what
   repeats folded. Point at a row in it for its lines, path and facts, and at the (i) for
-  the row's own. Double-click one to go on from there: it is selected in the list, and an
+  the row's own, among them how old its oldest and its newest process are. Each row of
+  the tree tells its age too, unless the details are too narrow. Double-click one to go on from there: it is selected in the list, and an
   arrow before its name leads back. A program also has the command of the process that
   started all others of it, if one did.
   - Programs that each started only the next are one row, `just › +2 › cargo`, with what
