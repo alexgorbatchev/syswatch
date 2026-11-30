@@ -203,7 +203,15 @@ fn only_charts_that_go_on_end_now(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn what_is_older_is_marked_where_it_begins(cx: &mut TestAppContext) {
-    let (_, monitor, cx) = open_past(cx);
+    let (view, monitor, cx) = open_past(cx);
+    let cursors = monitor.clone();
+    let began = move |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let dashboard = &view.read(cx).machines[0].dashboard;
+            let cursor = Cursor::new(None, dashboard, &cursors, cx);
+            cursor.recent().expect("a mark").1
+        })
+    };
     assert!(cx.debug_bounds("axis-recent").is_none(), "all is recent");
     monitor.update(cx, |monitor, cx| {
         for second in (240..3_600).step_by(2) {
@@ -218,13 +226,22 @@ fn what_is_older_is_marked_where_it_begins(cx: &mut TestAppContext) {
     assert!(mark.top() >= chart.bottom());
     let place = (mark.left() - chart.left()) / chart.size.width;
     assert!((place - 0.45).abs() < 0.02, "{place}");
+    assert_eq!(began(cx), "5m ago");
     // A place before it is far longer ago.
     pick("cpu-chart", 0.2, cx);
+    let clear = "it is clear of the time";
+    assert!(cx.debug_bounds("axis-recent").is_some(), "{clear}");
+    let clock = syswatch_core::format::clock(at(3_298));
+    assert_eq!(began(cx), clock);
     let early = looked_at(&monitor, cx).expect("a moment");
     assert!((1_000..2_200).contains(&early), "{early}");
     pick("cpu-chart", 0.6, cx);
     let late = looked_at(&monitor, cx).expect("a moment");
     assert!(late > 3_300, "{late}");
+    assert!(
+        cx.debug_bounds("axis-recent").is_none(),
+        "the time is there"
+    );
 }
 
 #[gpui::test]

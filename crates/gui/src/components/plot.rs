@@ -10,6 +10,9 @@ use gpui::{
 
 use super::chart::{chart, Growth, Trace};
 
+/// How much of the colour of the place pointed at is in the line before the last
+/// minutes.
+const RECENT: f32 = 0.4;
 const MARK: Pixels = px(1.);
 const DOT: Pixels = px(7.);
 
@@ -95,8 +98,8 @@ pub fn plot(
                             color,
                         ));
                     };
-                    if let (Some(share), Some(color)) = (marks.recent, grid) {
-                        line(share, color);
+                    if let Some(share) = marks.recent {
+                        line(share, quiet.opacity(RECENT));
                     }
                     if let Some(share) = marks.shown {
                         line(share, strong);

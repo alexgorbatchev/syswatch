@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use ely_core::theme::ActiveTheme as _;
 use gpui::{App, Entity, Hsla, Stateful};
-use syswatch_core::axis::Axis;
+use syswatch_core::axis::{Axis, RECENT};
 use syswatch_core::format;
 
 use super::dashboard::Dashboard;
@@ -20,6 +20,8 @@ pub(super) struct Cursor {
     at: Option<SystemTime>,
     /// The ends of the stretch, where it does not end now.
     ends: Option<(String, String)>,
+    /// When the last minutes of such a stretch began.
+    began: Option<String>,
     on_point: OnPoint,
     on_pick: OnPlace,
 }
@@ -41,17 +43,19 @@ impl Cursor {
             recent: axis.as_ref().and_then(Axis::recent),
         };
         let time = |share| history.moment(share);
+        let ended = shown.look().is_some() || !shown.is_live();
+        let clock = |share| {
+            let axis = axis.as_ref();
+            axis.map_or_else(String::new, |axis| format::clock(axis.time(share)))
+        };
         let (view, machine) = (dashboard.clone(), monitor.clone());
         Self {
             marks,
             at: pointed
                 .and_then(time)
                 .or_else(|| marks.shown.and(shown.look()).map(|look| look.at)),
-            ends: (shown.look().is_some() || !shown.is_live()).then(|| {
-                let clock = |t: Option<_>| t.map_or_else(String::new, format::clock);
-                let first = axis.as_ref().map(|axis| axis.time(0.));
-                (clock(first), clock(history.newest()))
-            }),
+            ends: ended.then(|| (clock(0.), clock(1.))),
+            began: ended.then(|| clock(marks.recent.unwrap_or_default())),
             on_point: Rc::new(move |at, _, cx| {
                 view.update(cx, |view, cx| view.point_at(at, cx));
             }),
@@ -95,9 +99,13 @@ impl Cursor {
         Some((place, format::clock(self.at?)))
     }
 
-    /// Where the last minutes begin.
-    pub fn recent(&self) -> Option<f32> {
-        self.marks.recent
+    /// Where the last minutes begin, and when that was.
+    pub fn recent(&self) -> Option<(f32, String)> {
+        let label = match &self.began {
+            Some(began) => began.clone(),
+            None => format!("{}m ago", RECENT.as_secs() / 60),
+        };
+        Some((self.marks.recent?, label))
     }
 
     /// What is written at the ends of the axis.

@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
 use gpui::{div, prelude::*, px, relative, App, Div, FontWeight, Hsla, Pixels};
-use syswatch_core::axis::RECENT;
 use syswatch_core::collect::MemPressureLevel;
 use syswatch_core::format;
 use syswatch_core::series::Series;
@@ -134,7 +133,12 @@ pub(super) fn framed(traces: Vec<Trace>, frame: Frame, cursor: &Cursor, cx: &App
 
 /// The ends of a time axis and a time on it, which takes the place of an end it
 /// would be over.
-fn axis(ends: (String, String), recent: Option<f32>, time: Option<(f32, String)>, cx: &App) -> Div {
+fn axis(
+    ends: (String, String),
+    recent: Option<(f32, String)>,
+    time: Option<(f32, String)>,
+    cx: &App,
+) -> Div {
     let (from, until) = ends;
     let place = time.as_ref().map(|(place, _)| *place);
     let end = |text: String, covered: bool| quiet(if covered { String::new() } else { text }, cx);
@@ -148,9 +152,12 @@ fn axis(ends: (String, String), recent: Option<f32>, time: Option<(f32, String)>
         // Where the axis is no longer even, once that is clear of its start.
         .children(
             recent
-                .filter(|recent| *recent > CLEAR && time.is_none())
-                .map(|recent| {
-                    let label = format!("{}m ago", RECENT.as_secs() / 60);
+                .filter(|(recent, _)| {
+                    let before = recent - END / 2.;
+                    let covered = |place| place > before && place < recent + END;
+                    *recent > CLEAR && !place.is_some_and(covered)
+                })
+                .map(|(recent, label)| {
                     div()
                         .absolute()
                         .inset_0()
