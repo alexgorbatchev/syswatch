@@ -48,6 +48,10 @@ coverage: core::coverage terminal::coverage gui::coverage profiling::coverage
 # Measure what the app costs while idle, and fail over a budget
 profile: profiling::run
 
+# Measure idle RSS of the Linux release app and fail above 100 MB
+idle-memory: gui::build
+    xvfb-run -a -s '-screen 0 1600x1000x24' scripts/profile/idle-memory.sh bin/syswatch-gui
+
 # Take the pictures of a made-up computer that the README shows
 snaps:
     just gui screenshots "{{ justfile_directory() }}/docs/images" overview processes-light kill-tooltip all-hosts-wide

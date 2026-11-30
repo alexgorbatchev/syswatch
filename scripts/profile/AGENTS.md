@@ -7,6 +7,14 @@ and Python 3. Run them from the repository root.
 
 ## Measure
 
+`just idle-memory` opens the Linux release build in a private Xvfb display with
+default settings. After a 60-second warm-up, it reports CPU use as a share of
+one core and the highest resident set size sampled once a second for 40 seconds.
+The script exits `1` above 100 MB (100,000,000 bytes) and `2` if it cannot measure the app.
+It needs `xvfb-run`, `xauth` and `xwininfo` alongside the app's usual libraries and
+Vulkan driver. The result depends on the driver, process count and captured
+history. The gate runs separately from `just check`.
+
 1. Run `just gui setup` and `export LIBRARY_PATH=$PWD/.cache/linkdeps`.
 2. Build as released, with symbols:
    `CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release --locked -p syswatch-gui --target-dir target/prof`.
