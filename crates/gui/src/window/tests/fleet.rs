@@ -381,6 +381,84 @@ fn a_past_that_is_looked_at_changes_no_line_of_all_hosts(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_row_on_several_computers_opens_to_the_tree_of_each(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    let details = view.read_with(cx, |view, cx| view.fleet.read(cx).table().details.clone());
+    assert_eq!(details.machines.len(), 2);
+    for tile in ["details-CPU", "details-Memory"] {
+        assert!(cx.debug_bounds(tile).is_some(), "{tile}");
+    }
+    let row = |cx: &mut VisualTestContext| cx.debug_bounds("column-tree-row-computer web");
+    let computer = row(cx).expect("a computer");
+    let own = format!(
+        "column-tree-row-inside web {:?}",
+        view.read_with(cx, |view, cx| {
+            let monitor = &view
+                .machines
+                .iter()
+                .find(|machine| machine.is("web"))
+                .unwrap()
+                .monitor;
+            let monitor = monitor.read(cx);
+            let snap = monitor.latest().unwrap();
+            let key = &details.machines[1].row.key;
+            let tiers = monitor.history.tiers();
+            let forest = monitor.forests.get(snap);
+            let tree = syswatch_core::procs::inside_of(snap, &forest, tiers, key);
+            tree[0].key.clone()
+        })
+    )
+    .leak();
+    assert!(cx.debug_bounds(own).is_none(), "closed at first");
+    let chevron = cx
+        .debug_bounds("column-tree-chevron-computer web")
+        .expect("its chevron");
+    cx.simulate_click(chevron.center(), Modifiers::none());
+    cx.run_until_parked();
+    let inner = cx.debug_bounds(own).expect("its own tree");
+    assert!(inner.top() >= computer.bottom());
+    // A branch of it closes.
+    let chevron = own.replace("-row-", "-chevron-").leak();
+    let rows = |cx: &mut VisualTestContext| {
+        let tree = cx.debug_bounds(own);
+        tree.is_some()
+    };
+    let at = cx.debug_bounds(chevron).expect("a branch").center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(rows(cx));
+    let at = computer.center() - point(computer.size.width / 2. - px(70.), px(0.));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tip").is_some(), "what it uses there");
+    assert!(cx.debug_bounds("tip-ended").is_none());
+    // So do the rows of its tree, of that computer.
+    let inner = cx.debug_bounds(own).unwrap();
+    let at = inner.origin + point(px(90.), inner.size.height / 2.);
+    cx.simulate_mouse_move(point(px(700.), px(20.)), None, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tip").is_some());
+    assert!(cx.debug_bounds("tip-ended").is_none());
+    let chevron = cx
+        .debug_bounds("column-tree-chevron-computer web")
+        .expect("its chevron");
+    cx.simulate_click(chevron.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(!rows(cx));
+    // It is closed again after another row was shown.
+    cx.simulate_click(chevron.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(rows(cx));
+    cx.simulate_keystrokes("down up");
+    cx.run_until_parked();
+    assert!(!rows(cx));
+}
+
+#[gpui::test]
 fn questions_wait_for_a_press(cx: &mut TestAppContext) {
     let lab = Lab::new(CONFIG);
     lab.write("bin/syswatch", &helper());

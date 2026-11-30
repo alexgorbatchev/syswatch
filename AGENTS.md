@@ -107,7 +107,9 @@ over SSH, with their own commands or with a copy of the CLI.
   what it scrolls.
 - Give details of every row the same heading: name, kind and an (i) that explains the
   kind. Nothing in them comes and goes as use changes. Show a row's own tree, with paths
-  and facts in the tooltips of its rows.
+  and facts in the tooltips of its rows. Fold it by its shape alone
+  (`crates/core/src/folds.rs`): programs that only started the next, and workers of one
+  program. Never fold the list, places, containers or computers.
 - Keep details of the selected rows always open beside the list, or under it in
   narrow windows, with the first row selected at first. Never cut a host's name in
   a column header.

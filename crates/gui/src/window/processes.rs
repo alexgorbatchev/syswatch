@@ -7,9 +7,9 @@ use ely_core::layout::Scrollbar;
 use ely_core::primitives::lent;
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
 use gpui::{
-    div, point, prelude::*, px, AnyElement, App, Axis, Context, Entity, EventEmitter, Hsla, Pixels,
-    Point, Render, ScrollStrategy, SharedString, StyledText, TextRun, UniformListScrollHandle,
-    Window,
+    div, point, prelude::*, px, AnyElement, App, Axis, Context, Div, Entity, EventEmitter, Hsla,
+    Pixels, Point, Render, ScrollStrategy, SharedString, StyledText, TextRun,
+    UniformListScrollHandle, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, Sections as Headers, TreeRow};
 use syswatch_core::format;
@@ -143,6 +143,10 @@ impl Processes {
             let held = self.held.as_ref().filter(|_| monitor.look().is_none());
             let tiers = held.unwrap_or(monitor.tiers());
             let table = ProcessTable::navigable(snap, &forest, tiers, &mut self.tree);
+            // What is kept is of one row.
+            if !table.details.of_same(&self.table.details) {
+                self.details = details::State::default();
+            }
             self.table = Rc::new(table);
         }
     }
@@ -209,7 +213,6 @@ impl Processes {
             Press::Stretch => self.tree.extend(&self.keys(), row),
             Press::Along => self.tree.flip(key),
         }
-        self.details = details::State::default();
         self.rebuild(cx);
     }
 
@@ -288,14 +291,16 @@ impl Processes {
         let this = cx.entity();
         details::Source {
             recent: Rc::new(move |_, key, cx| Some(recent.read(cx).recent(key))),
-            about: Rc::new(move |key, cx| {
+            about: Rc::new(move |_, key, cx| {
                 let monitor = about.read(cx);
                 let snap = monitor.shown()?;
                 procs::about(snap, &monitor.forests.get(snap), key)
             }),
-            toggle: Rc::new(move |key, cx| {
+            // There is one computer.
+            inside: Rc::new(|_, _, _| Vec::new()),
+            change: Rc::new(move |change, cx| {
                 this.update(cx, |this, cx| {
-                    this.details.toggle(key.clone());
+                    change(&mut this.details);
                     cx.notify();
                 });
             }),
@@ -440,40 +445,53 @@ pub(super) fn row_label(
         Tone::Idle => idle_name(colors),
         on => color(on),
     };
+    let main = label.first().map_or(Tone::Idle, |span| span.tone);
+    div()
+        .flex()
+        .child(icon_slot(icon, color(main), cx))
+        .child(
+            name_run(label, name)
+                .min_w_0()
+                .overflow_hidden()
+                // What tells names apart is at their ends.
+                .text_ellipsis_start(),
+        )
+        .into_any_element()
+}
+
+/// A row's icon in its own slot.
+fn icon_slot(icon: char, color: Hsla, cx: &App) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .justify_center()
+        .w(ICON)
+        .mr(ICON_GAP)
+        .child(glyph(icon, ICON_SIZE, color, cx))
+}
+
+/// The icon of a row that is not chosen.
+pub(super) fn row_icon(icon: char, on: Tone, colors: &Palette, cx: &App) -> Div {
+    icon_slot(icon, tone(on, colors), cx)
+}
+
+/// Names as one run of text on one line.
+pub(super) fn name_run(label: &[Span], color: impl Fn(Tone) -> Hsla) -> Div {
     let runs = label
         .iter()
         .map(|span| TextRun {
             len: span.text.len(),
             font: gpui::font(FONT),
-            color: name(span.tone),
+            color: color(span.tone),
             background_color: None,
             underline: None,
             strikethrough: None,
         })
         .collect();
     let text: String = label.iter().map(|span| span.text.as_str()).collect();
-    let main = label.first().map_or(Tone::Idle, |span| span.tone);
     div()
-        .flex()
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .justify_center()
-                .w(ICON)
-                .mr(ICON_GAP)
-                .child(glyph(icon, ICON_SIZE, color(main), cx)),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                // What tells names apart is at their ends.
-                .text_ellipsis_start()
-                .child(StyledText::new(SharedString::from(text)).with_runs(runs)),
-        )
-        .into_any_element()
+        .whitespace_nowrap()
+        .child(StyledText::new(SharedString::from(text)).with_runs(runs))
 }
 
 /// Where a row's menu opens by key: under its label.

@@ -16,6 +16,7 @@ pub mod axis;
 pub mod collect;
 pub mod config;
 pub mod fleet;
+pub mod folds;
 pub mod format;
 pub mod history;
 pub mod panels;

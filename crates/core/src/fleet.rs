@@ -15,7 +15,7 @@ use crate::process_tree::{
     display_path, name_order, system_only, Forest, GroupKey, GroupMode, RowKey, Step, Totals, Tree,
     TreeGroup, TreeRow, TreeState,
 };
-use crate::procs::{self, Details, Items, Kind, Part, Span, Used};
+use crate::procs::{self, Details, Items, Kind, Part, ProcessRow, Span, Used};
 use crate::signal::Target;
 use crate::tiers::{Tier, Tiers};
 use crate::tone::Tone;
@@ -595,7 +595,7 @@ fn whereabouts(group: &TreeGroup<'_>, snap: &Snapshot) -> Option<String> {
 /// What a machine uses of a row.
 fn part(
     at: usize,
-    key: RowKey,
+    group: &TreeGroup<'_>,
     of: &[(usize, &ProcTick)],
     machines: &[Machine<'_>],
 ) -> Option<Part> {
@@ -607,13 +607,31 @@ fn part(
     let totals = Totals::of(machines[at].snap, mine());
     let share = share(&totals);
     Some(Part {
-        name: machines[at].name.to_owned(),
         id: machines[at].id.to_owned(),
-        key,
-        cpu: share.text,
-        tone: share.tone,
-        memory: format::bytes(totals.mem_rss),
-        count,
+        name: machines[at].name.to_owned(),
+        row: ProcessRow {
+            key: RowKey::Group(group.key.clone()),
+            group: group.key.clone(),
+            depth: 0,
+            icon: HOST,
+            label: vec![Span {
+                text: machines[at].name.to_owned(),
+                tone: Tone::label(totals.cpu_pct),
+            }],
+            count,
+            pid: None,
+            cpu: Span {
+                text: share.text,
+                tone: share.tone,
+            },
+            memory: memory(totals.mem_rss),
+            // One process has nothing in it.
+            expandable: count > 1,
+            expanded: false,
+            section: None,
+        },
+        share: totals.cpu_pct,
+        bytes: totals.mem_rss,
     })
 }
 
@@ -659,12 +677,28 @@ fn several(rows: &[&Drawn<'_>]) -> Details {
 fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>], trees: &[Tree<'_, '_>]) -> Details {
     let label = &drawn.row.label[0].text;
     let Some((at, row)) = &drawn.own else {
-        let mut details = together(label.clone(), Kind::Computers, &drawn.of);
+        let kind = match &drawn.row.key {
+            Key::Work(GroupKey::Project { .. }) => Kind::Repository,
+            Key::Work(GroupKey::Directory { .. }) => Kind::Folder,
+            Key::Work(GroupKey::Docker) => Kind::Containers,
+            _ => Kind::Application,
+        };
+        let mut details = together(label.clone(), kind, &drawn.of);
         details.icon = Some(drawn.row.icon);
-        let parts = drawn.parts.iter().filter_map(|(at, group)| {
-            part(*at, RowKey::Group(group.key.clone()), &drawn.of, machines)
-        });
-        details.machines.extend(parts);
+        let parts = drawn.parts.iter();
+        details.machines = parts
+            .filter_map(|(at, group)| part(*at, group, &drawn.of, machines))
+            .collect();
+        // The CPU of one of them, as shares are not added up.
+        if let Some(part) = details.busiest().map(|at| &details.machines[at]) {
+            let cpu = Used {
+                label: "CPU",
+                value: part.row.cpu.text.clone(),
+                of: part.name.clone(),
+                tone: part.row.cpu.tone,
+            };
+            details.used.insert(0, cpu);
+        }
         return details;
     };
     let machine = &machines[*at];

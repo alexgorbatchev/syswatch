@@ -65,6 +65,14 @@ pub fn idle_name(colors: &Palette) -> Hsla {
     colors.fg_muted.mix(&colors.fg, IDLE_NAME)
 }
 
+/// The colour of a name: idle ones are brighter than other gray text.
+pub fn name_color(on: Tone, colors: &Palette) -> Hsla {
+    match on {
+        Tone::Idle => idle_name(colors),
+        on => tone(on, colors),
+    }
+}
+
 pub fn mode(appearance: WindowAppearance) -> Mode {
     match appearance {
         WindowAppearance::Light | WindowAppearance::VibrantLight => Mode::Light,

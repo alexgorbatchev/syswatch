@@ -1,5 +1,7 @@
 `syswatch` shows which projects and tools are using your computer. It is a desktop resource monitor for macOS and Linux that groups processes by repository, with a command that prints the same process tree for people and agents.
 
+![The overview: CPU, memory, network and disk over the processes by project](docs/images/overview.png)
+
 # What It Does
 
 - **One window**: CPU, memory, network, disks and processes share an overview, and each has a page of its own.
@@ -11,6 +13,12 @@
 - **Other computers**: The same views show any Linux or Mac you reach over SSH, from your SSH config or from details you type.
 - **Scriptable**: `syswatch procs tree` prints the fully expanded tree, compactly when `AGENT=1`.
 - **Careful**: It only reads until you tell it to end a process, asks before it does, and needs no elevated privileges.
+
+![The process list with a repository's checkouts opened, and the details of one](docs/images/processes-light.png)
+
+![A folder's menu, with what each signal means](docs/images/kill-tooltip.png)
+
+![All hosts: a tile for each computer over the work of them all](docs/images/all-hosts-wide.png)
 
 # How It Works
 

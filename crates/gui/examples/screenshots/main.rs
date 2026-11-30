@@ -289,7 +289,13 @@ fn states() -> Vec<State> {
             "details-tooltip",
             dark,
             LARGE,
-            vec![Point(1135., 625.), Rest],
+            vec![Point(1190., 558.), Rest],
+        ),
+        (
+            "details-unfolded",
+            light,
+            LARGE,
+            vec![Pick(1138., 558.)],
         ),
         (
             "section",
@@ -380,6 +386,7 @@ fn states() -> Vec<State> {
                 toggle(),
                 next(),
                 toggle(),
+                next(),
                 next(),
             ],
         ),

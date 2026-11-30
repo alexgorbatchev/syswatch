@@ -18,6 +18,7 @@ type OnOpen = Box<dyn Fn(&mut Window, &mut App)>;
 pub struct Panel {
     base: Div,
     title: SharedString,
+    headless: bool,
     icon: Option<(IconName, Hsla)>,
     aside: Option<SharedString>,
     note: Option<SharedString>,
@@ -31,6 +32,7 @@ impl Panel {
         Self {
             base: div(),
             title: title.into(),
+            headless: false,
             icon: None,
             aside: None,
             note: None,
@@ -38,6 +40,12 @@ impl Panel {
             on_open: None,
             children: Vec::new(),
         }
+    }
+
+    /// Without its header, where its content has one.
+    pub fn headless(mut self) -> Self {
+        self.headless = true;
+        self
     }
 
     pub fn icon(mut self, icon: IconName, color: Hsla) -> Self {
@@ -135,7 +143,7 @@ impl RenderOnce for Panel {
             .border_1()
             .border_color(colors.border)
             .bg(colors.surface)
-            .child(header)
+            .when(!self.headless, |panel| panel.child(header))
             .children(self.children)
             .when_some(self.on_open, |panel, open| {
                 panel

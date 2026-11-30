@@ -78,7 +78,8 @@ impl Machine {
             mem_virt: used.memory * 6,
             threads: Some(4 + pid % 23),
             state: if cpu > 60. { 'R' } else { 'S' },
-            start_time: Some(start() - Duration::from_secs(u64::from(pid) * 13)),
+            // After what started it.
+            start_time: Some(start() - Duration::from_secs((4_000 - u64::from(pid)) * 13)),
             io_write_rate: f64::from(cpu) * 9_000.,
             ..ProcTick::default()
         });
@@ -347,7 +348,11 @@ fn storefront(machine: &mut Machine, init: u32, build: f32) {
         load(5., 340 * MIB),
     );
     let just = machine.add(agent, "just", "/usr/bin/just", &checkout, load(0., 6 * MIB));
-    let sh = machine.add(just, "dash", "/usr/bin/dash", &checkout, load(0., 2 * MIB));
+    let script = Place {
+        arguments: "-c bun test e2e",
+        ..checkout
+    };
+    let sh = machine.add(just, "dash", "/usr/bin/dash", &script, load(0., 2 * MIB));
     let bun = machine.add(
         sh,
         "bun",
@@ -402,7 +407,7 @@ fn api(machine: &mut Machine, init: u32, build: f32) {
             "rustc",
             "/usr/bin/rustc",
             &api,
-            load(98. * build, 520 * MIB),
+            load(64. * build, 520 * MIB),
         );
     }
 }

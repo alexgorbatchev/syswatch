@@ -86,8 +86,6 @@ pub enum Kind {
     Process,
     /// Several rows.
     Selected,
-    /// A group on all the machines it runs on.
-    Computers,
 }
 
 impl Kind {
@@ -101,7 +99,6 @@ impl Kind {
             Self::Container => "Container",
             Self::Process => "Process",
             Self::Selected => "Selected",
-            Self::Computers => "Computers",
         }
     }
 
@@ -122,10 +119,6 @@ impl Kind {
             Self::Container => "One container, with the processes in it.",
             Self::Process => "One process.",
             Self::Selected => "All the rows you selected, each process counted once.",
-            Self::Computers => {
-                "The same work on every computer it runs on. Computers differ, so their CPU \
-                 is not added up."
-            }
         }
     }
 }
@@ -146,12 +139,11 @@ pub struct Part {
     /// The machine's identity.
     pub id: String,
     pub name: String,
-    /// The row it is there.
-    pub key: RowKey,
-    pub cpu: String,
-    pub tone: Tone,
-    pub memory: String,
-    pub count: usize,
+    /// A row for the machine, with what is used there and the key of the row there.
+    pub row: ProcessRow,
+    /// Whole-machine CPU, where it is known, and resident memory.
+    pub(crate) share: Option<f32>,
+    pub(crate) bytes: u64,
 }
 
 /// What the items of a list are.
@@ -193,6 +185,11 @@ pub struct Details {
 }
 
 impl Details {
+    /// Whether it is of the same rows as another.
+    pub fn of_same(&self, other: &Self) -> bool {
+        (&self.key, &self.machine, &self.title) == (&other.key, &other.machine, &other.title)
+    }
+
     /// What is known by a label.
     pub fn fact(&self, label: &str) -> Option<&str> {
         let found = self.facts.iter().find(|fact| fact.label == label)?;
@@ -209,6 +206,46 @@ impl Details {
     pub fn list(&self, label: &str) -> &[String] {
         let found = self.lists.iter().find(|list| list.label == label);
         found.map_or(&[], |list| &list.items)
+    }
+
+    /// What sort of thing it is, for people.
+    pub fn meaning(&self) -> String {
+        match self.machines.len() {
+            0 => self.kind.meaning().into(),
+            count => format!(
+                "{} on {count} computers. Computers differ, so their CPU is not added up: \
+                 each has its own share.",
+                self.kind.name()
+            ),
+        }
+    }
+
+    /// The machine it uses most CPU of, the first of equals.
+    pub fn busiest(&self) -> Option<usize> {
+        self.most(|part| f64::from(part.share.unwrap_or_default()))
+    }
+
+    /// The machine it uses most memory of, the first of equals.
+    pub fn largest(&self) -> Option<usize> {
+        self.most(|part| part.bytes as f64)
+    }
+
+    fn most(&self, of: impl Fn(&Part) -> f64) -> Option<usize> {
+        let parts = self.machines.iter().enumerate();
+        let most = parts.reduce(|most, next| match of(next.1) > of(most.1) {
+            true => next,
+            false => most,
+        });
+        most.map(|(at, _)| at)
+    }
+
+    /// Without the programs of the rows in it, which tell theirs themselves.
+    pub fn without_programs(&self) -> Self {
+        let mut known = self.clone();
+        if !known.tree.is_empty() || !known.machines.is_empty() {
+            known.lists.retain(|list| list.label != PROGRAMS);
+        }
+        known
     }
 
     pub(crate) fn add(&mut self, label: &'static str, value: impl Into<String>) {
@@ -242,6 +279,7 @@ impl Details {
     }
 }
 
+const PROGRAMS: &str = "Programs";
 /// Items of a list told one by one.
 const LISTED: usize = 12;
 
@@ -397,6 +435,15 @@ pub(crate) fn inside(
         row.depth -= 1;
     }
     found
+}
+
+/// The rows in a group, all branches open, the outermost at no depth.
+pub fn inside_of(snap: &Snapshot, forest: &Forest, tiers: &Tiers, key: &RowKey) -> Vec<ProcessRow> {
+    let RowKey::Group(group) = key else {
+        return Vec::new();
+    };
+    let tree = Tree::new(snap, forest, GroupMode::Project).ranked(tiers);
+    inside(&tree, tree.group(group).as_ref(), key)
 }
 
 /// What is known of the row with `key`, wherever it is in the tree.
@@ -693,7 +740,7 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
         details.add_list("Checkouts", Items::Paths, checkouts);
     }
     let programs = paths(&|p| Some(shown(p.exe.as_deref()?)));
-    details.add_list("Programs", Items::Paths, programs);
+    details.add_list(PROGRAMS, Items::Paths, programs);
     details
 }
 

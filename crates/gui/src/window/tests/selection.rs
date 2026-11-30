@@ -159,8 +159,9 @@ fn details_are_beside_the_list_or_under_it(cx: &mut TestAppContext) {
         cx.debug_bounds("details-kind").unwrap(),
         cx.debug_bounds("details-icon").unwrap(),
     );
-    assert!(kind.top() >= title.bottom() && kind.left() == title.left());
-    assert!(icon.right() < title.left() && icon.size.width == icon.size.height);
+    assert!(kind.left() >= title.right() && kind.right() == memory.right());
+    assert!((kind.center().y - title.center().y).abs() < px(2.));
+    assert!(icon.right() < title.left() && icon.left() < cpu.left() + px(4.));
     // Every row has the same of them.
     cx.simulate_keystrokes("enter down");
     cx.run_until_parked();
@@ -240,6 +241,69 @@ fn rows_in_the_details_tell_more_when_pointed_at(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(point(px(700.), px(20.)), None, Modifiers::none());
     cx.run_until_parked();
     cx.simulate_mouse_move(kind, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tip").is_some());
+}
+
+/// A repository where each program started only the next, and the last one workers.
+fn chain() -> Snapshot {
+    let mut snap = machine(1);
+    let names = ["just", "runner", "cargo", "rustc", "rustc", "sccache"];
+    snap.procs = names
+        .into_iter()
+        .zip(500..)
+        .map(|(name, pid)| process(pid, (pid - 1).min(502), name, "deep", 20.))
+        .collect();
+    snap.procs[0].ppid = 1;
+    snap
+}
+
+fn inside(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<String> {
+    let keys: Vec<String> = view.read_with(cx, |view, cx| {
+        let tree = &view.processes().read(cx).table().details.tree;
+        tree.iter().map(|row| format!("{:?}", row.key)).collect()
+    });
+    let drawn = |key: &String| {
+        let row = format!("column-tree-row-inside {key}").leak();
+        cx.debug_bounds(row).is_some()
+    };
+    keys.into_iter().filter(drawn).collect()
+}
+
+#[gpui::test]
+fn programs_that_each_started_the_next_unfold(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(chain()));
+    let folded = inside(&view, cx);
+    let all = view.read_with(cx, |view, cx| {
+        view.processes().read(cx).table().details.tree.len()
+    });
+    // The checkout, the chain, its workers, the compiler and the cache.
+    assert_eq!((folded.len(), all), (5, 11), "{folded:?}");
+    let fold = cx.debug_bounds("fold-1").expect("a button");
+    cx.simulate_click(fold.center(), Modifiers::none());
+    cx.run_until_parked();
+    let one_by_one = inside(&view, cx);
+    assert_eq!(one_by_one.len(), 9, "all but the workers: {one_by_one:?}");
+    // It folds again where it unfolded.
+    let fold = cx.debug_bounds("fold-1").expect("a button");
+    cx.simulate_click(fold.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(inside(&view, cx), folded);
+    // Workers open with their chevron.
+    let workers = format!("column-tree-chevron-inside {}", folded[2]).leak();
+    let at = cx.debug_bounds(workers).expect("workers").center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(inside(&view, cx).len(), folded.len() + 2);
+    // Another row starts over.
+    cx.simulate_keystrokes("enter down up enter");
+    cx.run_until_parked();
+    assert_eq!(inside(&view, cx), folded);
+    // Pointed at, it tells each of them.
+    let row = format!("column-tree-chevron-inside {}", folded[1]).leak();
+    let at = cx.debug_bounds(row).unwrap().center() + point(px(30.), px(0.));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert!(cx.debug_bounds("tip").is_some());

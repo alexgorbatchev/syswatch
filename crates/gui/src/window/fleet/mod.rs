@@ -195,7 +195,12 @@ impl Fleet {
                 tiers,
             })
             .collect();
-        self.table = Rc::new(Table::new(&machines, &mut self.state));
+        let table = Table::new(&machines, &mut self.state);
+        // What is kept is of one row.
+        if !table.details.of_same(&self.table.details) {
+            self.details = details::State::default();
+        }
+        self.table = Rc::new(table);
         self.columns = columns;
         cx.notify();
     }
@@ -253,19 +258,32 @@ impl Fleet {
             let found = machines.iter().find(|(machine, _)| machine == id)?;
             Some(found.1.clone())
         };
-        let (about, machine) = (find.clone(), self.table.details.machine.clone());
+        let (about, inside) = (find.clone(), find.clone());
+        let held = self.held.clone();
         let this = cx.entity();
         details::Source {
             recent: Rc::new(move |id, key, cx| Some(find(id?)?.read(cx).recent_now(key))),
-            about: Rc::new(move |key, cx| {
-                let monitor = about(machine.as_deref()?)?;
+            about: Rc::new(move |id, key, cx| {
+                let monitor = about(id?)?;
                 let monitor = monitor.read(cx);
-                let snap = monitor.shown()?;
+                let snap = monitor.latest()?;
                 procs::about(snap, &monitor.forests.get(snap), key)
             }),
-            toggle: Rc::new(move |key, cx| {
+            inside: Rc::new(move |id, key, cx| {
+                let Some(monitor) = inside(id) else {
+                    return Vec::new();
+                };
+                let monitor = monitor.read(cx);
+                let held = held.as_ref().and_then(|held| held.get(id));
+                let tiers = held.unwrap_or(monitor.history.tiers());
+                match monitor.latest() {
+                    Some(snap) => procs::inside_of(snap, &monitor.forests.get(snap), tiers, key),
+                    None => Vec::new(),
+                }
+            }),
+            change: Rc::new(move |change, cx| {
                 this.update(cx, |this, cx| {
-                    this.details.toggle(key.clone());
+                    change(&mut this.details);
                     cx.notify();
                 });
             }),
@@ -294,7 +312,6 @@ impl Fleet {
             Press::Stretch => self.state.extend(&self.table, row),
             Press::Along => self.state.flip(key),
         }
-        self.details = details::State::default();
         self.rebuild(cx);
     }
 

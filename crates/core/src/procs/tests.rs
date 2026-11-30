@@ -456,6 +456,37 @@ fn details_have_the_tree_in_the_row_alone() {
 }
 
 #[test]
+fn a_group_tells_the_rows_in_it() {
+    let snap = machine();
+    let forest = Forest::new(&snap);
+    let table = ProcessTable::expanded(&snap);
+    let key = RowKey::Group(table.rows[0].group.clone());
+    let rows = super::inside_of(&snap, &forest, &Tiers::NOW, &key);
+    let tree = outline(&rows);
+    assert_eq!(tree.len(), 6);
+    assert_eq!(tree[0], "/work/repo");
+    let process = RowKey::Process(10, None);
+    assert!(super::inside_of(&snap, &forest, &Tiers::NOW, &process).is_empty());
+}
+
+#[test]
+fn programs_are_told_by_rows_that_have_rows() {
+    let snap = machine();
+    let forest = Forest::new(&snap);
+    let mut state = TreeState::default();
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
+    assert!(!table.details.list("Programs").is_empty());
+    let known = table.details.without_programs();
+    assert!(known.list("Programs").is_empty());
+    assert_eq!(known.list("Checkouts"), table.details.list("Checkouts"));
+    let alone = Details {
+        tree: Vec::new(),
+        ..table.details.clone()
+    };
+    assert_eq!(alone.without_programs(), alone);
+}
+
+#[test]
 fn several_rows_have_their_trees_one_after_another() {
     let snap = machine();
     let forest = Forest::new(&snap);
@@ -544,7 +575,6 @@ fn every_kind_says_what_it_is() {
         Kind::Container,
         Kind::Process,
         Kind::Selected,
-        Kind::Computers,
     ];
     let names: HashSet<_> = kinds.iter().map(|kind| kind.name()).collect();
     let meanings: HashSet<_> = kinds.iter().map(|kind| kind.meaning()).collect();

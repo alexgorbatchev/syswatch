@@ -132,7 +132,19 @@ fn the_same_work_on_several_machines_is_one_row() {
     assert_eq!(table.selected, Some(0));
     assert_eq!(table.details.title, "owner/engine");
     assert_eq!(table.details.fact("Processes"), Some("3"));
-    assert_eq!(table.details.used("CPU"), None, "shares are not added up");
+    assert_eq!(
+        table.details.used("CPU"),
+        Some("61%"),
+        "of the busiest, as shares are not added up"
+    );
+    assert_eq!(table.details.used[0].of, "build-mac");
+    assert_eq!(table.details.kind, Kind::Repository);
+    let meaning = table.details.meaning();
+    assert!(meaning.starts_with("Repository on 2 computers."));
+    assert_eq!(
+        (table.details.busiest(), table.details.largest()),
+        (Some(1), Some(0))
+    );
     assert!(table.details.tree.is_empty());
     let ids: Vec<_> = table
         .details
@@ -142,13 +154,20 @@ fn the_same_work_on_several_machines_is_one_row() {
         .collect();
     assert_eq!(ids, ["", "mac"], "in the order of the machines");
     let key = RowKey::Group(engine());
-    assert!(table.details.machines.iter().all(|part| part.key == key));
+    assert!(table
+        .details
+        .machines
+        .iter()
+        .all(|part| part.row.key == key));
     assert_eq!(table.details.used("Memory"), Some("3.0 MB"));
     let parts: Vec<_> = table
         .details
         .machines
         .iter()
-        .map(|part| (&*part.name, &*part.cpu, &*part.memory, part.count))
+        .map(|part| {
+            let row = &part.row;
+            (&*part.name, &*row.cpu.text, &*row.memory.text, row.count)
+        })
         .collect();
     assert_eq!(
         parts,

@@ -374,15 +374,24 @@ is shown stays where it is as use changes.
 - **Every row**: its name, cut at its start where it does not fit; what sort of thing it
   is, with an (i) that says what that means; its CPU and memory, with lines of their
   past.
-- **Rows with rows in them**: the same tree as the list's, of that row alone. Point at a
-  row in it for its lines, path and facts, and at the (i) for the row's own.
+- **Rows with rows in them**: the same tree as the list's, of that row alone, with what
+  repeats folded. Point at a row in it for its lines, path and facts, and at the (i) for
+  the row's own.
+  - Programs that each started only the next are one row, `just › +2 › cargo`, with what
+    all of them use. Point at it for the PID of each and what it uses itself. `+2`, or the
+    arrows where all names fit, show them one by one, and the arrows fold them again. One
+    that uses 10% of the CPU by itself is named where there is room, and the last always.
+  - Processes that are all a program has, with its name, are one closed row, `rustc ×4`.
+  - Repositories, checkouts, folders, containers and computers never fold, and the list
+    never folds anything.
 - **A process**: its PID, parent, owning tool and user; its state, GPU, disk activity and
   threads; peak, swapped and reserved memory; how long it has run; its repository,
   container, folder, program and whole command. Paths show what they end with over where
   that is; point at one, or at a command, for a button that copies it whole.
 - **Several rows**: the same for all of them, each process counted once though one row
   holds another.
-- **All Hosts**: a row's lines on each host.
+- **All Hosts**: a row on several hosts has a row for each, which opens to that host's
+  own tree; the CPU of the busiest, the memory of all, and lines of each host in both.
 
 ## Command
 
