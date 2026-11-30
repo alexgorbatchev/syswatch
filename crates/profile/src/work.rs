@@ -101,13 +101,14 @@ fn sampling(size: Size) -> anyhow::Result<Row> {
     })
 }
 
-/// What sampling may take, and for each process.
-const SAMPLING: Duration = Duration::from_millis(10);
+/// What sampling may take, and for each process. macOS asks the kernel for each
+/// rather than reading files, which compares differently.
+const SAMPLING: Duration = Duration::from_millis(if cfg!(target_os = "macos") { 10 } else { 6 });
 const SAMPLING_PROCESS: Duration = Duration::from_micros(if cfg!(target_os = "macos") {
-    // It asks the kernel rather than reading files, which compares differently.
     120
 } else {
-    75
+    // One read for a thread of the kernel, six for a program.
+    36
 });
 
 /// Processes there are to look at, the kernel's own among them.
@@ -144,16 +145,16 @@ fn drawing(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
             "Overview",
             View::Overview,
             Budget {
-                time: Duration::from_millis(35),
-                allocations: Some(115_000),
+                time: Duration::from_millis(25),
+                allocations: Some(49_400),
             },
         ),
         (
             "All Hosts",
             View::AllHosts,
             Budget {
-                time: Duration::from_millis(50),
-                allocations: Some(152_000),
+                time: Duration::from_millis(44),
+                allocations: Some(97_000),
             },
         ),
     ] {
