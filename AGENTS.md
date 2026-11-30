@@ -79,13 +79,16 @@ over SSH, with their own commands or with a copy of the CLI.
   supports it; do not infer ownership from arbitrary command-line substrings.
 - Collapse application/helper groups containing one PID into a process row.
   Preserve repository, folder, and container navigation rows.
-- Sort tools before system-only groups, then by descending 5% CPU buckets.
-  Within each bucket, put all repositories first and sort them alphabetically,
+- Sort tools before system-only groups, then by `Tier` (`crates/core/src/tiers.rs`): the
+  larger of a row's average CPU over the last minute and its memory share, with edges
+  that rows do not flip over and quick promotion of new hogs. Colour alone tells current
+  CPU. Rows keep their order while the pointer is over the list or a menu is open.
+  Within each tier, put all repositories first and sort them alphabetically,
   including local repositories and repositories hosted outside GitHub.
   Sort remaining rows by name, with `~` paths before other names.
-  Preserve selection and expansion as CPU usage changes row positions.
+  Preserve selection and expansion as rows move.
 - Mark where these groups begin with a header, its small title over the names after a
-  bit of line, fainter within a band, with space around it. Hold the header of the group
+  bit of line, fainter within a tier, with space around it. Hold the header of the group
   scrolled to over the rows. Light up the whole group under the pointer, with a
   transition. Derive groups from the `Rank` that sorts rows.
 - "System" means OS/session infrastructure such as systemd, sshd, ssh-agent,

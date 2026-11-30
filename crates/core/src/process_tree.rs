@@ -3,9 +3,10 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use crate::collect::{ProcTick, ProcessScope, Snapshot};
+use crate::tiers::{Tier, Tiers};
 
 pub(crate) mod choice;
 mod docker;
@@ -50,88 +51,6 @@ pub enum GroupKey {
     Application { identity: String },
     Directory { path: String },
     Project { host: String, repo: String },
-}
-
-/// The measure a view ranks rows by.
-///
-/// Rows sort into descending bands of the measure and then by name, so small
-/// fluctuations within a band never reorder it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Metric {
-    /// Whole-machine CPU, in 5% bands.
-    Cpu,
-    /// Resident memory, in 1 GiB bands.
-    Rss,
-    /// Each process's footprint, else PSS, else RSS, in 1 GiB bands.
-    Memory,
-    /// Disk read plus write, in 1 MiB/s bands.
-    Io,
-    /// GPU utilisation, in 5% bands.
-    Gpu,
-    /// Network receive plus transmit, in 128 KiB/s bands.
-    Net,
-    /// Estimated power, in 1 W bands.
-    Power,
-    /// Newest start time, newest first, in one-second bands.
-    Start,
-    /// Name alone.
-    Name,
-}
-
-const MIB: f64 = 1024.0 * 1024.0;
-const GIB: f64 = 1024.0 * MIB;
-
-impl Metric {
-    /// The band a total is in, larger for more.
-    pub(crate) fn band(self, totals: &Totals) -> f64 {
-        let (value, band) = self.measure(totals);
-        (value / band).floor()
-    }
-
-    /// The measured value and the width of one band, in the same unit.
-    fn measure(self, totals: &Totals) -> (f64, f64) {
-        let positive = |value: Option<f32>| f64::from(value.unwrap_or(0.0).max(0.0));
-        match self {
-            Self::Cpu => (positive(totals.cpu_pct), 5.0),
-            Self::Gpu => (positive(totals.gpu_pct), 5.0),
-            Self::Power => (positive(totals.power_w), 1.0),
-            Self::Rss => (totals.mem_rss as f64, GIB),
-            Self::Memory => (totals.mem_attributed as f64, GIB),
-            Self::Io => ((totals.io_read_rate + totals.io_write_rate).max(0.0), MIB),
-            Self::Net => (
-                (totals.net_rx_rate.unwrap_or(0.0) + totals.net_tx_rate.unwrap_or(0.0)).max(0.0),
-                128.0 * 1024.0,
-            ),
-            // Unknown start times sort after every known one.
-            Self::Start => (
-                totals
-                    .newest_start
-                    .and_then(|start| start.duration_since(UNIX_EPOCH).ok())
-                    .map_or(-1.0, |since| since.as_secs() as f64),
-                1.0,
-            ),
-            Self::Name => (0.0, 1.0),
-        }
-    }
-}
-
-/// A metric and how finely rows rank by it.
-#[derive(Debug, Clone, Copy)]
-struct Order {
-    metric: Metric,
-    /// Navigable lists rank by band so rows hold still while values move;
-    /// summaries, which cannot be navigated, rank by exact value.
-    exact: bool,
-}
-
-impl Order {
-    fn key(self, totals: &Totals) -> f64 {
-        if self.exact {
-            self.metric.measure(totals).0
-        } else {
-            self.metric.band(totals)
-        }
-    }
 }
 
 /// Resource totals for one process or a group of processes.
@@ -506,11 +425,12 @@ fn partition<'s, M>(
         .collect()
 }
 
-/// Total and order partitioned groups.
+/// Total and order partitioned groups, each by the tier of its row.
 fn rank<'s>(
     snap: &Snapshot,
-    order: Order,
+    tiers: &Tiers,
     parts: impl IntoIterator<Item = Part<&'s ProcTick>>,
+    tier: impl Fn(&TreeGroup<'s>) -> Tier,
 ) -> Vec<TreeGroup<'s>> {
     let mut groups: Vec<_> = parts
         .into_iter()
@@ -518,50 +438,54 @@ fn rank<'s>(
             let mut members: Vec<_> = part
                 .members
                 .into_iter()
-                .map(|p| (order.key(&Totals::of(snap, [p])), p))
+                .map(|p| (tiers.process(snap, p), p))
                 .collect();
-            members.sort_by(|(a_band, a), (b_band, b)| {
+            members.sort_by(|(a_tier, a), (b_tier, b)| {
                 (a.scope == ProcessScope::System)
                     .cmp(&(b.scope == ProcessScope::System))
-                    .then_with(|| b_band.total_cmp(a_band))
+                    .then_with(|| b_tier.cmp(a_tier))
                     .then_with(|| name_order(&a.name, &b.name))
                     .then(a.pid.cmp(&b.pid))
             });
             let members: Vec<_> = members.into_iter().map(|(_, p)| p).collect();
-            TreeGroup {
+            let group = TreeGroup {
                 key: part.key,
                 label: part.label,
                 icon: part.icon,
                 totals: Totals::of(snap, members.iter().copied()),
                 members,
-            }
+            };
+            let rank = Rank {
+                system: system_only(&group.members),
+                tier: tier(&group),
+                repository: rank::is_repository(&group.key),
+            };
+            (rank, group)
         })
         .collect();
-    let rank = |group: &TreeGroup<'_>| Rank {
-        system: system_only(&group.members),
-        used: order.key(&group.totals),
-        repository: rank::is_repository(&group.key),
-    };
-    groups.sort_by(|a, b| {
-        rank(a)
-            .compare(rank(b))
+    groups.sort_by(|(a_rank, a), (b_rank, b)| {
+        a_rank
+            .compare(*b_rank)
             .then_with(|| name_order(&a.label, &b.label))
             .then(a.key.cmp(&b.key))
     });
-    groups
+    groups.into_iter().map(|(_, group)| group).collect()
 }
 
-fn usage_order(
-    order: Order,
-    a: &Totals,
-    a_name: &str,
-    b: &Totals,
-    b_name: &str,
-) -> std::cmp::Ordering {
-    order
-        .key(b)
-        .total_cmp(&order.key(a))
-        .then_with(|| name_order(a_name, b_name))
+/// A name that orders as [`name_order`] does.
+#[derive(PartialEq, Eq)]
+struct NameKey(String);
+
+impl Ord for NameKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        name_order(&self.0, &other.0)
+    }
+}
+
+impl PartialOrd for NameKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 pub(crate) fn name_order(a_name: &str, b_name: &str) -> std::cmp::Ordering {
@@ -796,32 +720,42 @@ impl<'s> TreeRow<'s> {
     }
 }
 
-/// One view's reading of a snapshot: its grouping mode and ranking metric.
+/// One view's reading of a snapshot: its grouping mode and what rows rank by.
 pub struct Tree<'s, 'f> {
     snap: &'s Snapshot,
     forest: &'f Forest,
     mode: GroupMode,
-    order: Order,
+    tiers: &'f Tiers,
 }
 
 impl<'s, 'f> Tree<'s, 'f> {
-    pub fn new(snap: &'s Snapshot, forest: &'f Forest, mode: GroupMode, metric: Metric) -> Self {
+    /// Rows rank by what they use now.
+    pub fn new(snap: &'s Snapshot, forest: &'f Forest, mode: GroupMode) -> Self {
         Self {
             snap,
             forest,
             mode,
-            order: Order {
-                metric,
-                exact: false,
-            },
+            tiers: &Tiers::NOW,
         }
     }
 
-    /// Rank by exact value rather than by band, for summaries that cannot be
-    /// navigated: their first row is always the largest.
-    pub fn exact(mut self) -> Self {
-        self.order.exact = true;
+    /// Rank by what rows took before too.
+    pub fn ranked(mut self, tiers: &'f Tiers) -> Self {
+        self.tiers = tiers;
         self
+    }
+
+    fn tier(&self, group: &TreeGroup<'_>) -> Tier {
+        self.tiers.group(self.snap, &group.key, &group.totals)
+    }
+
+    /// Where the row of a group ranks.
+    pub(crate) fn rank(&self, key: &GroupKey, members: &[&ProcTick], totals: &Totals) -> Rank {
+        Rank {
+            system: system_only(members),
+            tier: self.tiers.group(self.snap, key, totals),
+            repository: rank::is_repository(key),
+        }
     }
 
     /// Top-level groups. A filter keeps whole groups that contain a matching
@@ -848,7 +782,7 @@ impl<'s, 'f> Tree<'s, 'f> {
                 icon: group.icon,
                 members: group.members.iter().map(|&i| &procs[i]).collect(),
             });
-        rank(self.snap, self.order, parts)
+        rank(self.snap, self.tiers, parts, |group| self.tier(group))
     }
 
     /// One group by its key.
@@ -861,7 +795,7 @@ impl<'s, 'f> Tree<'s, 'f> {
             icon: found.icon,
             members: found.members.iter().map(|&i| &self.snap.procs[i]).collect(),
         };
-        rank(self.snap, self.order, [part]).pop()
+        rank(self.snap, self.tiers, [part], |group| self.tier(group)).pop()
     }
 
     /// Rows with only the branches `state` expands.
@@ -877,7 +811,7 @@ impl<'s, 'f> Tree<'s, 'f> {
     fn build_rows(&self, groups: &[TreeGroup<'s>], expansion: Expansion<'_>) -> Vec<TreeRow<'s>> {
         let build = Build {
             snap: self.snap,
-            order: self.order,
+            tiers: self.tiers,
             ownership: self
                 .forest
                 .partition(self.snap, self.mode)
@@ -950,12 +884,32 @@ impl Expansion<'_> {
 /// Inputs shared while expanding one tree's rows.
 struct Build<'s, 'b> {
     snap: &'s Snapshot,
-    order: Order,
+    tiers: &'b Tiers,
     ownership: Ownership<'s, 'b>,
     expansion: Expansion<'b>,
 }
 
 impl<'s> Build<'s, '_> {
+    fn tier(&self, row: &TreeRow<'_>) -> Tier {
+        self.tiers.row(self.snap, &row.key, &row.totals)
+    }
+
+    /// Rows that rank by tier and then by name, sorted.
+    fn sorted<T>(&self, mut rows: Vec<T>, row: impl Fn(&T) -> &TreeRow<'s>) -> Vec<T> {
+        rows.sort_by_cached_key(|one| {
+            let row = row(one);
+            let name = NameKey(row.label.clone());
+            let pid = row.process.map(|process| process.pid);
+            (
+                system_only(&row.members),
+                std::cmp::Reverse(self.tier(row)),
+                name,
+                pid,
+            )
+        });
+        rows
+    }
+
     fn append_checkouts(&self, rows: &mut Vec<TreeRow<'s>>, group: &TreeGroup<'s>) {
         let mut checkouts: BTreeMap<&str, Vec<&ProcTick>> = BTreeMap::new();
         for p in &group.members {
@@ -991,15 +945,18 @@ impl<'s> Build<'s, '_> {
                     Some(folder) => place.path()[folder.len()..].trim_start_matches('/').into(),
                     None => display_path(place.path(), self.snap.host.home.as_deref()),
                 };
-                (place, members, totals, label)
+                let key = RowKey::Directory(group.key.clone(), place.path().into());
+                let tier = self.tiers.row(self.snap, &key, &totals);
+                (place, members, totals, label, tier)
             })
             .collect();
         entries.sort_by(|a, b| {
             system_only(&a.1)
                 .cmp(&system_only(&b.1))
-                .then_with(|| usage_order(self.order, &a.2, &a.3, &b.2, &b.3))
+                .then_with(|| b.4.cmp(&a.4))
+                .then_with(|| name_order(&a.3, &b.3))
         });
-        for (place, members, totals, label) in entries {
+        for (place, members, totals, label, _) in entries {
             let path = place.path();
             let key = RowKey::Directory(group.key.clone(), path.into());
             rows.push(TreeRow {
@@ -1040,8 +997,20 @@ impl<'s> Build<'s, '_> {
             procs.iter().map(|&p| (p, p)),
             &self.ownership,
         );
-        for app in rank(self.snap, self.order, parts) {
+        let tier = |app: &TreeGroup<'_>| self.application_tier(app, context);
+        for app in rank(self.snap, self.tiers, parts, tier) {
             self.append_application(rows, &app, context, depth);
+        }
+    }
+
+    fn application_tier(&self, app: &TreeGroup<'_>, context: &RowKey) -> Tier {
+        match app.members.as_slice() {
+            // Shown as the process.
+            [process] => self.tiers.process(self.snap, process),
+            _ => {
+                let key = RowKey::Application(Box::new(context.clone()), app.key.clone());
+                self.tiers.row(self.snap, &key, &app.totals)
+            }
         }
     }
 
@@ -1104,9 +1073,13 @@ impl<'s> Build<'s, '_> {
             here.into_iter().map(|process| (process, process)),
             &self.ownership,
         );
-        let mut entries: Vec<_> = rank(self.snap, self.order, parts)
+        let tier = |app: &TreeGroup<'_>| self.application_tier(app, context);
+        let mut entries: Vec<_> = rank(self.snap, self.tiers, parts, tier)
             .into_iter()
-            .map(|app| (app, None))
+            .map(|app| {
+                let tier = tier(&app);
+                (app, None, tier)
+            })
             .collect();
         for members in below.into_values() {
             let Some(inner) = Folder::of_all(&members) else {
@@ -1124,15 +1097,18 @@ impl<'s> Build<'s, '_> {
                 totals: Totals::of(self.snap, members.iter().copied()),
                 members,
             };
-            entries.push((group, Some(inner.path)));
+            let key = RowKey::Directory(root.clone(), inner.path.to_owned());
+            let tier = self.tiers.row(self.snap, &key, &group.totals);
+            entries.push((group, Some(inner.path), tier));
         }
-        entries.sort_by(|(a, _), (b, _)| {
+        entries.sort_by(|(a, _, a_tier), (b, _, b_tier)| {
             system_only(&a.members)
                 .cmp(&system_only(&b.members))
-                .then_with(|| usage_order(self.order, &a.totals, &a.label, &b.totals, &b.label))
+                .then_with(|| b_tier.cmp(a_tier))
+                .then_with(|| name_order(&a.label, &b.label))
                 .then_with(|| a.key.cmp(&b.key))
         });
-        for (entry, inner) in entries {
+        for (entry, inner, _) in entries {
             let Some(path) = inner else {
                 self.append_application(rows, &entry, context, depth);
                 continue;

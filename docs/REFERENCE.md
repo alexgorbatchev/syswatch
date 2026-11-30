@@ -178,7 +178,7 @@ The list puts a repository, container host or application that is on several com
 in one row, with a row for each computer under it and that computer's own tree under
 that. Local repositories match by name and directories by how they are written from the
 home directory. CPU is each computer's share of itself, so every computer has a column
-and none are added up; rows rank by the busiest. Where the columns do not fit, the
+and none are added up. Where the columns do not fit, the
 busiest computer and its CPU are shown instead. Lists with more room have the lines of
 each row, its CPU on every computer and its memory on all of them. Computers that are not connected are
 left out of the list. A row's menu shows its computer and ends its processes, on every
@@ -297,16 +297,35 @@ whole interval. Aggregate readings refresh every second.
 
 ### Order
 
-Tools sort before system-only groups, then by descending 5% CPU band. Within a
-band repositories come first; rows then sort by name, with `~` paths first. The
-selection follows its process: into a group when a singleton becomes one, or to a
-nearby row when it exits.
+Tools sort before system-only groups, then by tier: how much of the machine a row
+takes, which is the larger of its average CPU over the last minute and its share of the
+memory now.
 
-In the app a header marks where each of these groups begins: a CPU band such as
-`40–45% CPU` or `Under 5% CPU`, and `System`. A fainter one titled `Folders and apps`
-parts them from the repositories of the same band. The header of the group scrolled to
-stays over the rows, and the group under the pointer lights up as a whole. In All Hosts
-the band is that of the host that is busiest with the row.
+| Tier | From | Leaves under |
+| :--- | :--- | :--- |
+| Heavy | 30% | 18% |
+| Busy | 10% | 6% |
+| Light | 2% | 1.2% |
+| Idle | | |
+
+A row also leaves a tier that it last reached five minutes ago. CPU over the edge of
+Busy or Heavy in three looks in a row, nine seconds, puts a row there at once and keeps
+it there for a minute. What is under an open row ranks the same way. Disk and network
+do not count, as there is no share of them to take. Colours tell the CPU of now, so a
+red name in a low tier just started, and a gray one in a high tier has memory or has
+just finished.
+
+Within a tier repositories come first; rows then sort by name, with `~` paths first.
+The selection follows its process: into a group when a singleton becomes one, or to a
+nearby row when it exits. While the pointer is over the list, or a row's menu is open,
+rows keep their tiers; what they use is still that of now.
+
+In the app a header marks where each tier begins, and `System`. A fainter one titled
+`Folders and apps` parts them from the repositories of the same tier. The header of the
+group scrolled to stays over the rows, and the group under the pointer lights up as a
+whole. In All Hosts a row has the highest of its hosts' tiers. A moment of the past
+ranks by the minute before it. The command has no past to go by, and ranks by the second
+it measures.
 
 `[system]` marks rows made only of operating system and session helpers such as
 systemd, sshd, ssh-agent, gpg-agent and D-Bus. Executable names decide, not

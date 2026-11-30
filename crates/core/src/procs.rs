@@ -6,10 +6,11 @@ use crate::collect::{ProcTick, Snapshot};
 use crate::format;
 use crate::process_tree::rank::Rank;
 use crate::process_tree::{
-    self, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Totals, Tree, TreeGroup,
-    TreeRow, TreeState,
+    self, system_only, Forest, GroupKey, GroupMode, RowKey, Totals, Tree, TreeGroup, TreeRow,
+    TreeState,
 };
 use crate::signal::Target;
+use crate::tiers::Tiers;
 use crate::tone::Tone;
 
 pub use crate::process_tree::rank::Section;
@@ -282,8 +283,13 @@ pub struct ProcessTable {
 impl ProcessTable {
     /// The rows `state` shows. The selection is kept on the same process as
     /// rows move, and `state` is updated to match what was drawn.
-    pub fn navigable(snap: &Snapshot, forest: &Forest, state: &mut TreeState) -> Self {
-        let tree = Tree::new(snap, forest, GroupMode::Project, Metric::Cpu);
+    pub fn navigable(
+        snap: &Snapshot,
+        forest: &Forest,
+        tiers: &Tiers,
+        state: &mut TreeState,
+    ) -> Self {
+        let tree = Tree::new(snap, forest, GroupMode::Project).ranked(tiers);
         let groups = tree.groups(None);
         let rows = tree.rows(&groups, state);
         state.apply(state.reconcile(&rows));
@@ -313,7 +319,7 @@ impl ProcessTable {
                 (None, _) => None,
             },
             chosen,
-            rows: present(&rows, |key| state.expanded.contains(key)),
+            rows: present(&tree, &rows, |key| state.expanded.contains(key)),
             selected,
             groups: groups.len(),
             pids: snap.procs.len(),
@@ -323,10 +329,10 @@ impl ProcessTable {
     /// Every row of the tree, with every branch open.
     pub fn expanded(snap: &Snapshot) -> Self {
         let forest = Forest::new(snap);
-        let tree = Tree::new(snap, &forest, GroupMode::Project, Metric::Cpu);
+        let tree = Tree::new(snap, &forest, GroupMode::Project);
         let groups = tree.groups(None);
         Self {
-            rows: present(&tree.expanded_rows(&groups), |_| true),
+            rows: present(&tree, &tree.expanded_rows(&groups), |_| true),
             groups: groups.len(),
             pids: snap.procs.len(),
             ..Self::default()
@@ -371,7 +377,7 @@ fn with(tree: &Tree<'_, '_>, group: Option<&TreeGroup<'_>>, key: &RowKey) -> Vec
     let depth = rows[at].depth;
     let below = rows[at + 1..].iter().take_while(|row| row.depth > depth);
     let end = at + 1 + below.count();
-    let mut found = present(&rows[at..end], |_| true);
+    let mut found = present(tree, &rows[at..end], |_| true);
     for row in &mut found {
         row.depth -= depth;
         row.section = None;
@@ -395,7 +401,7 @@ pub(crate) fn inside(
 
 /// What is known of the row with `key`, wherever it is in the tree.
 pub fn about(snap: &Snapshot, forest: &Forest, key: &RowKey) -> Option<Details> {
-    let tree = Tree::new(snap, forest, GroupMode::Project, Metric::Cpu);
+    let tree = Tree::new(snap, forest, GroupMode::Project);
     let groups = tree.groups(None);
     let rows = tree.expanded_rows(&groups);
     Some(details(rows.iter().find(|row| &row.key == key)?, snap))
@@ -403,7 +409,7 @@ pub fn about(snap: &Snapshot, forest: &Forest, key: &RowKey) -> Option<Details> 
 
 /// The branches under `key`, at every depth.
 pub fn branches_below(snap: &Snapshot, forest: &Forest, key: &RowKey) -> Vec<RowKey> {
-    let tree = Tree::new(snap, forest, GroupMode::Project, Metric::Cpu);
+    let tree = Tree::new(snap, forest, GroupMode::Project);
     let rows = tree.expanded_rows(&tree.groups(None));
     let Some(at) = rows.iter().position(|row| &row.key == key) else {
         return Vec::new();
@@ -490,7 +496,11 @@ fn subject(row: &TreeRow<'_>, state: &TreeState) -> Subject {
     }
 }
 
-fn present(rows: &[TreeRow<'_>], expanded: impl Fn(&RowKey) -> bool) -> Vec<ProcessRow> {
+fn present(
+    tree: &Tree<'_, '_>,
+    rows: &[TreeRow<'_>],
+    expanded: impl Fn(&RowKey) -> bool,
+) -> Vec<ProcessRow> {
     let mut before = None;
     rows.iter()
         .map(|row| {
@@ -519,19 +529,19 @@ fn present(rows: &[TreeRow<'_>], expanded: impl Fn(&RowKey) -> bool) -> Vec<Proc
                 ),
                 expandable,
                 expanded,
-                section: section(row, &mut before),
+                section: section(tree, row, &mut before),
             }
         })
         .collect()
 }
 
 /// The section a row starts, after the top-level row `before`.
-fn section(row: &TreeRow<'_>, before: &mut Option<Rank>) -> Option<Section> {
+fn section(tree: &Tree<'_, '_>, row: &TreeRow<'_>, before: &mut Option<Rank>) -> Option<Section> {
     // Without a CPU share there is nothing to rank by yet.
     if row.depth > 0 || row.totals.cpu_pct.is_none() {
         return None;
     }
-    let rank = Rank::by_cpu(&row.group, &row.members, &row.totals);
+    let rank = tree.rank(&row.group, &row.members, &row.totals);
     Section::between(before.replace(rank), rank)
 }
 

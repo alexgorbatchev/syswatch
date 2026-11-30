@@ -14,7 +14,11 @@ fn mixed() -> Snapshot {
         cwd: folder.map(Into::into),
         ..process(pid, 1, name, "", 0.)
     };
-    snap.procs.push(idle(900, "vim", Some("/notes")));
+    // It has as much memory as one of the repositories.
+    snap.procs.push(ProcTick {
+        mem_rss: 4 * GIB,
+        ..idle(900, "vim", Some("/notes"))
+    });
     snap.procs.push(ProcTick {
         scope: ProcessScope::System,
         ..idle(901, "sshd", None)
@@ -48,6 +52,97 @@ fn sections(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<Option
     })
 }
 
+/// Look at a machine so many times, each time with a little more memory in use.
+fn push_looks(
+    monitor: &Entity<Monitor>,
+    mut snap: Snapshot,
+    looks: u64,
+    cx: &mut VisualTestContext,
+) {
+    for _ in 0..looks {
+        snap.procs[0].mem_rss += 1;
+        monitor.update(cx, |monitor, cx| monitor.push(snap.clone(), cx));
+    }
+    cx.run_until_parked();
+}
+
+fn names(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, cx| {
+        let table = view.processes().read(cx).table();
+        table.rows.iter().map(|row| row.text()).collect()
+    })
+}
+
+#[gpui::test]
+fn rows_hold_still_while_they_are_pointed_at(cx: &mut TestAppContext) {
+    let (view, monitor, cx) = open(cx, Some(mixed()));
+    let first = names(&view, cx);
+    point_at(0, &view, cx);
+    // The second row takes most of the machine from now on.
+    let mut busy = mixed();
+    busy.procs[0].cpu_pct = 0.;
+    busy.procs[1].cpu_pct = 0.;
+    let second = first[2].clone();
+    let of = |process: &ProcTick| {
+        let project = process.project.as_ref();
+        project.is_some_and(|project| project.repo == second)
+    };
+    for process in busy.procs.iter_mut().filter(|process| of(process)) {
+        process.cpu_pct = 1600.;
+    }
+    push_looks(&monitor, busy.clone(), 30, cx);
+    assert_eq!(names(&view, cx), first, "nothing moves under the pointer");
+    let cpu = view.read_with(cx, |view, cx| {
+        let row = &view.processes().read(cx).table().rows[2];
+        row.cpu.text.clone()
+    });
+    assert_ne!(cpu, "0%", "values are those of now");
+    // It moves once the pointer is elsewhere.
+    cx.simulate_mouse_move(point(px(600.), px(10.)), None, Modifiers::none());
+    pass(20, cx);
+    assert_eq!(names(&view, cx)[0], second);
+    // A menu holds rows too, wherever the pointer is.
+    cx.simulate_keystrokes("home");
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    push_looks(&monitor, mixed(), 60, cx);
+    assert_eq!(names(&view, cx)[0], second);
+    cx.simulate_keystrokes("escape");
+    pass(20, cx);
+    assert_eq!(names(&view, cx), first);
+}
+
+#[gpui::test]
+fn the_past_ranks_by_what_was_used_then(cx: &mut TestAppContext) {
+    let (view, monitor, cx) = open(cx, Some(mixed()));
+    let first = names(&view, cx);
+    let began = mixed().t;
+    for look in 1..80 {
+        let mut snap = mixed();
+        snap.t = began + Duration::from_secs(5 * look);
+        snap.procs[1].mem_rss += look;
+        if look > 20 {
+            snap.procs[0].cpu_pct = 0.;
+            snap.procs[2].cpu_pct = 1600.;
+        }
+        monitor.update(cx, |monitor, cx| monitor.push(snap, cx));
+    }
+    cx.run_until_parked();
+    let last = names(&view, cx);
+    assert_ne!(last, first);
+    // Pointed at or not.
+    point_at(0, &view, cx);
+    monitor.update(cx, |monitor, cx| {
+        monitor.look_at(began + Duration::from_secs(100), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(names(&view, cx), first);
+    monitor.update(cx, |monitor, cx| monitor.look_at_now(cx));
+    cx.simulate_mouse_move(point(px(600.), px(10.)), None, Modifiers::none());
+    pass(20, cx);
+    assert_eq!(names(&view, cx), last);
+}
+
 #[gpui::test]
 fn lines_divide_rows_that_rank_apart(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(mixed()));
@@ -55,8 +150,8 @@ fn lines_divide_rows_that_rank_apart(cx: &mut TestAppContext) {
     assert_eq!(
         sections(&view, cx),
         [
-            titled("20–25% CPU"),
-            titled("Under 5% CPU"),
+            titled("Busy · 10–30%"),
+            titled("Light · 2–10%"),
             None,
             titled("Folders and apps"),
             titled("System"),
@@ -179,11 +274,14 @@ fn the_section_under_the_pointer_lights_up(cx: &mut TestAppContext) {
 #[gpui::test]
 fn sections_move_with_their_rows(cx: &mut TestAppContext) {
     let (view, monitor, cx) = open(cx, Some(mixed()));
-    // The first row is now under the second one's band.
+    // The first row is in the second one's tier after a minute.
     let mut calm = mixed();
     calm.procs[0].cpu_pct = 0.;
-    monitor.update(cx, |monitor, cx| monitor.push(calm, cx));
-    cx.run_until_parked();
+    push_looks(&monitor, calm, 2, cx);
+    assert!(line(1, cx).is_some(), "not at once");
+    let mut calm = mixed();
+    calm.procs[0].cpu_pct = 0.;
+    push_looks(&monitor, calm, 30, cx);
     assert!(line(0, cx).is_some() && line(1, cx).is_none());
     // An open row's children are in its section.
     cx.simulate_keystrokes("home enter");
@@ -233,4 +331,24 @@ fn all_hosts_have_sections_too(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(middle, None, Modifiers::none());
     pass(20, cx);
     assert_eq!(tinted(cx), [3]);
+    // They hold still as well.
+    let names = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let rows = &view.fleet.read(cx).table().rows;
+            rows.iter().map(|row| row.text()).collect::<Vec<_>>()
+        })
+    };
+    let first = names(cx);
+    let monitor = view.read_with(cx, |view, _| view.machines[0].monitor.clone());
+    let mut busy = mixed();
+    busy.procs[0].cpu_pct = 0.;
+    for process in busy.procs.iter_mut().filter(|process| process.pid == 900) {
+        process.cpu_pct = 1600.;
+    }
+    push_looks(&monitor, busy, 30, cx);
+    pass(1_500, cx);
+    assert_eq!(names(cx), first);
+    cx.simulate_mouse_move(point(px(600.), px(10.)), None, Modifiers::none());
+    pass(20, cx);
+    assert_eq!(names(cx)[0], "/notes");
 }

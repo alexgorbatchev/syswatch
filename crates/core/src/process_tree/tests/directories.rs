@@ -84,7 +84,7 @@ fn empty_missing_and_root_directories_fall_back_to_applications() {
 }
 
 #[test]
-fn directory_groups_keep_system_last_and_sort_by_cpu_band_then_path() {
+fn directory_groups_keep_system_last_and_sort_by_tier_then_path() {
     let mut procs = vec![
         in_directory(1, "/bin/node", Some("/zulu"), 80.0),
         in_directory(2, "/bin/pi", Some("/alpha"), 112.0),
@@ -110,14 +110,14 @@ fn directory_groups_keep_system_last_and_sort_by_cpu_band_then_path() {
 }
 
 #[test]
-fn repositories_precede_other_groups_only_within_their_cpu_bucket() {
+fn repositories_precede_other_groups_only_within_their_tier() {
     let mut procs = vec![
         in_directory(1, "/bin/fast-tool", None, 80.0),
         in_directory(2, "/bin/node", None, 112.0),
-        in_directory(3, "/bin/alpha-tool", None, 32.0),
+        in_directory(3, "/bin/alpha-tool", None, 12.0),
         in_directory(4, "/bin/node", None, 8.0),
-        in_directory(5, "/bin/node", None, 24.0),
-        in_directory(6, "/bin/node", None, 16.0),
+        in_directory(5, "/bin/node", None, 14.0),
+        in_directory(6, "/bin/node", None, 10.0),
         in_directory(7, "/bin/daemon", None, 800.0),
         in_directory(8, "/bin/node", None, 0.0),
         in_directory(9, "/bin/node", None, 8.0),
@@ -379,8 +379,8 @@ fn application_expansion_is_independent_in_each_directory_and_survives_reorderin
     let selected = apps[0].key.clone();
     state.expanded.insert(selected.clone());
     state.selected = Some(selected.clone());
-    // Move beta into a higher CPU band so alpha's selected app changes position.
-    snap.procs[2].cpu_pct = 160.0;
+    // Move beta into a higher tier so alpha's selected app changes position.
+    snap.procs[2].cpu_pct = 320.0;
     let grouped = groups(&snap, GroupMode::Project);
     let later = rows(&snap, GroupMode::Project, &grouped, &state);
     assert_eq!(later[state.selected_index(&later)].key, selected);
@@ -393,7 +393,7 @@ fn application_expansion_is_independent_in_each_directory_and_survives_reorderin
 }
 
 #[test]
-fn home_directories_sort_before_other_names_after_repositories_in_each_cpu_band() {
+fn home_directories_sort_before_other_names_after_repositories_in_each_tier() {
     let home = std::path::Path::new("/home/alex");
     let mut procs = vec![
         in_directory(1, "/bin/node", home.to_str(), 8.0),
@@ -424,7 +424,7 @@ fn home_directories_sort_before_other_names_after_repositories_in_each_cpu_band(
 }
 
 #[test]
-fn checkout_sorting_uses_displayed_home_paths_and_cpu_bands() {
+fn checkout_sorting_uses_displayed_home_paths_and_tiers() {
     let home = "/home/alex/checkout";
     let mut procs = vec![
         in_directory(1, "/bin/node", Some(home), 8.0),
@@ -453,7 +453,7 @@ fn checkout_sorting_uses_displayed_home_paths_and_cpu_bands() {
 
 fn opened(snap: &Snapshot) -> Vec<String> {
     let forest = Forest::new(snap);
-    let tree = Tree::new(snap, &forest, GroupMode::Project, Metric::Cpu);
+    let tree = Tree::new(snap, &forest, GroupMode::Project);
     tree.expanded_rows(&tree.groups(None))
         .iter()
         .map(|row| format!("{}{} {}", "  ".repeat(row.depth), row.label, row.count))
@@ -548,7 +548,7 @@ fn folders_rank_with_the_applications_beside_them() {
         in_directory(1, "/bin/app", Some("/tmp"), 80.0),
         in_directory(2, "/bin/zsh", Some("/tmp/quiet"), 0.0),
         system,
-        in_directory(4, "/bin/zsh", Some("/tmp/loud"), 160.0),
+        in_directory(4, "/bin/zsh", Some("/tmp/loud"), 240.0),
     ]);
     let order: Vec<_> = opened(&snap)
         .into_iter()
@@ -564,7 +564,7 @@ fn a_folder_that_is_gone_is_not_one_to_open() {
         in_directory(2, "/bin/zsh", None, 0.0),
     ]);
     let forest = Forest::new(&snap);
-    let tree = Tree::new(&snap, &forest, GroupMode::Project, Metric::Cpu);
+    let tree = Tree::new(&snap, &forest, GroupMode::Project);
     let grouped = tree.groups(None);
     let visible = tree.rows(&grouped, &TreeState::default());
     let gone = visible.iter().find(|row| row.label == "/tmp/a (deleted)");

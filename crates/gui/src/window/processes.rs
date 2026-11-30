@@ -1,13 +1,15 @@
 //! The process list.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ely_core::layout::Scrollbar;
+use ely_core::primitives::lent;
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
 use gpui::{
-    div, point, prelude::*, px, AnyElement, App, Axis, Context, Entity, EventEmitter, FontWeight,
-    Hsla, Pixels, Point, Render, ScrollStrategy, SharedString, StyledText, TextRun,
-    UniformListScrollHandle, Window,
+    div, point, prelude::*, px, AnyElement, App, Axis, Context, Entity, EventEmitter, Hsla, Pixels,
+    Point, Render, ScrollStrategy, SharedString, StyledText, TextRun, UniformListScrollHandle,
+    Window,
 };
 use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, Sections as Headers, TreeRow};
 use syswatch_core::format;
@@ -16,6 +18,7 @@ use syswatch_core::process_tree::{RowKey, Step, TreeState};
 use syswatch_core::procs::{self, branches_below, Kind, ProcessRow, ProcessTable, Span, Subject};
 use syswatch_core::row_history::look;
 use syswatch_core::series::Series;
+use syswatch_core::tiers::Tiers;
 use syswatch_core::tone::Tone;
 
 use super::details;
@@ -62,6 +65,10 @@ pub struct Processes {
     menu: Option<RowMenu>,
     details: details::State,
     glows: Glows<RowKey>,
+    /// The pointer is over the list.
+    over: bool,
+    /// What rows rank by while they are not to move.
+    held: Option<Arc<Tiers>>,
 }
 
 /// A row's menu: what it was opened on, even when rows move meanwhile.
@@ -100,6 +107,8 @@ impl Processes {
             menu: None,
             details: details::State::default(),
             glows: Glows::default(),
+            over: false,
+            held: None,
         };
         this.refresh(cx);
         this
@@ -130,7 +139,20 @@ impl Processes {
             }
             (self.look, self.changed) = (Some(look), false);
             let forest = monitor.forests.get(snap);
-            self.table = Rc::new(ProcessTable::navigable(snap, &forest, &mut self.tree));
+            // What is past does not move.
+            let held = self.held.as_ref().filter(|_| monitor.look().is_none());
+            let tiers = held.unwrap_or(monitor.tiers());
+            let table = ProcessTable::navigable(snap, &forest, tiers, &mut self.tree);
+            self.table = Rc::new(table);
+        }
+    }
+
+    /// Keep rows in their order while they are pointed at or have a menu.
+    fn hold(&mut self, window: &Window, cx: &App) {
+        let hold = holds(self.over, window, cx);
+        if hold != self.held.is_some() {
+            self.held = hold.then(|| self.monitor.read(cx).tiers().clone());
+            (self.stale, self.changed) = (true, true);
         }
     }
 
@@ -376,6 +398,12 @@ impl Processes {
     }
 }
 
+/// Whether rows are to stay where they are: the pointer is over them, or one has an
+/// open menu.
+pub(super) fn holds(over: bool, window: &Window, cx: &App) -> bool {
+    over || lent(window, cx)
+}
+
 /// How a press on a row chooses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Press {
@@ -570,13 +598,7 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Column)> {
     let mut columns = vec![
         (Cell::Count, readout("Processes", 84.)),
         (Cell::Pid, readout("PID", 84.)),
-        (
-            Cell::Cpu,
-            // Rows rank by CPU.
-            readout("CPU", 64.)
-                .text_color(colors.fg)
-                .font_weight(FontWeight::BOLD),
-        ),
+        (Cell::Cpu, readout("CPU", 64.)),
     ];
     columns.extend(lines.then(|| line(Cell::CpuLine)));
     columns.push((Cell::Memory, readout("Memory", 96.)));
@@ -587,6 +609,7 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Column)> {
 
 impl Render for Processes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.hold(window, cx);
         self.refresh(cx);
         let width = window.viewport_size().width;
         let tree = self.tree(details::list_width(width), window, cx);
@@ -594,6 +617,15 @@ impl Render for Processes {
         let tree = ContextMenu::new("row-menu", self.menu(cx))
             .manual(request)
             .size_full()
+            .child(tree);
+        let over = cx.listener(|this, over: &bool, _, cx| {
+            this.over = *over;
+            cx.notify();
+        });
+        let tree = div()
+            .id("processes-held")
+            .size_full()
+            .on_hover(over)
             .child(tree);
         let bar = {
             let state = self.scroll.0.borrow();

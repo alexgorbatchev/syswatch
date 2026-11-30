@@ -20,7 +20,7 @@ fn process(pid: u32, exe: &str, cpu: f32) -> ProcTick {
 }
 
 fn groups(snap: &Snapshot, mode: GroupMode) -> Vec<TreeGroup<'_>> {
-    Tree::new(snap, &Forest::new(snap), mode, Metric::Cpu).groups(None)
+    Tree::new(snap, &Forest::new(snap), mode).groups(None)
 }
 
 fn rows<'a>(
@@ -29,7 +29,7 @@ fn rows<'a>(
     groups: &[TreeGroup<'a>],
     state: &TreeState,
 ) -> Vec<TreeRow<'a>> {
-    Tree::new(snap, &Forest::new(snap), mode, Metric::Cpu).rows(groups, state)
+    Tree::new(snap, &Forest::new(snap), mode).rows(groups, state)
 }
 
 fn snapshot(procs: Vec<ProcTick>) -> Snapshot {
@@ -117,9 +117,9 @@ fn helpers_combine_across_owners_below_development_services() {
                 "qemu-system-x86_64",
                 "redis-server",
                 "systemd",
+                "sshd",
                 "gpg-agent",
                 "ssh-agent",
-                "sshd"
             ]
         );
         for name in ["systemd", "sshd"] {
@@ -131,13 +131,13 @@ fn helpers_combine_across_owners_below_development_services() {
 }
 
 #[test]
-fn system_only_groups_follow_other_groups_before_cpu_banding() {
+fn system_only_groups_follow_other_groups_before_tiers() {
     let mut procs = vec![
         process(1, "/bin/user-zulu", 8.0),
-        process(2, "/bin/user-alpha", 32.0),
+        process(2, "/bin/user-alpha", 12.0),
         process(3, "/bin/user-busy", 80.0),
-        process(4, "/bin/system-zulu", 240.0),
-        process(5, "/bin/system-alpha", 272.0),
+        process(4, "/bin/system-zulu", 80.0),
+        process(5, "/bin/system-alpha", 160.0),
         process(6, "/bin/system-busy", 400.0),
         process(7, "/bin/node", 0.0),
         process(8, "/bin/node", 0.0),
@@ -317,11 +317,11 @@ fn claude_identification_uses_the_installation_layout_not_substrings() {
 }
 
 #[test]
-fn cpu_bands_keep_alphabetical_order_until_a_boundary_is_crossed() {
+fn tiers_keep_alphabetical_order_until_an_edge_is_crossed() {
     let mut snap = snapshot(vec![
         process(1, "/bin/alpha", 80.0),
         process(2, "/bin/Zebra", 119.2),
-        process(3, "/bin/beta", 120.0),
+        process(3, "/bin/beta", 240.0),
     ]);
     let labels = |snap: &Snapshot| {
         groups(snap, GroupMode::Application)
@@ -333,12 +333,12 @@ fn cpu_bands_keep_alphabetical_order_until_a_boundary_is_crossed() {
     snap.procs[0].cpu_pct = 112.0;
     snap.procs[1].cpu_pct = 81.0;
     assert_eq!(labels(&snap), ["beta", "alpha", "Zebra"]);
-    snap.procs[1].cpu_pct = 160.0;
-    assert_eq!(labels(&snap), ["Zebra", "beta", "alpha"]);
+    snap.procs[1].cpu_pct = 240.0;
+    assert_eq!(labels(&snap), ["beta", "Zebra", "alpha"]);
 }
 
 #[test]
-fn process_rows_use_machine_cpu_bands_and_keep_selection_after_reordering() {
+fn process_rows_use_tiers_and_keep_selection_after_reordering() {
     let mut a = process(3, "/bin/worker", 80.0);
     a.name = "alpha".into();
     let mut b = process(2, "/bin/worker", 119.2);
@@ -357,7 +357,7 @@ fn process_rows_use_machine_cpu_bands_and_keep_selection_after_reordering() {
         [3, 2]
     );
     assert_eq!(state.selected_index(&first), 2);
-    snap.procs[1].cpu_pct = 120.0;
+    snap.procs[1].cpu_pct = 240.0;
     let grouped = groups(&snap, GroupMode::Application);
     let second = rows(&snap, GroupMode::Application, &grouped, &state);
     assert_eq!(
@@ -579,7 +579,7 @@ fn full_expansion_matches_expanding_every_row_by_hand() {
     helper.project = project.project.clone();
     let snap = snapshot(vec![project, helper, container]);
     let forest = Forest::new(&snap);
-    let tree = Tree::new(&snap, &forest, GroupMode::Project, Metric::Cpu);
+    let tree = Tree::new(&snap, &forest, GroupMode::Project);
     let groups = tree.groups(None);
     let mut state = TreeState::default();
     loop {
@@ -631,9 +631,9 @@ fn app_icons_follow_executable_or_outer_bundle_identity() {
 #[test]
 fn system_icons_do_not_merge_distinct_services() {
     let snap = snapshot(vec![
-        process(1, "/usr/bin/NetworkManager", 8.0),
-        process(2, "/usr/lib/systemd/systemd-resolved", 16.0),
-        process(3, "/usr/bin/pipewire", 24.0),
+        process(1, "/usr/bin/NetworkManager", 16.0),
+        process(2, "/usr/lib/systemd/systemd-resolved", 24.0),
+        process(3, "/usr/bin/pipewire", 32.0),
     ]);
     let grouped = groups(&snap, GroupMode::Application);
     assert_eq!(grouped.len(), 3);

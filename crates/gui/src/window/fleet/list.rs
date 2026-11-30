@@ -390,6 +390,15 @@ impl Fleet {
             .manual(request)
             .size_full()
             .child(tree);
+        let over = cx.listener(|this, over: &bool, _, cx| {
+            this.over = *over;
+            cx.notify();
+        });
+        let tree = div()
+            .id("fleet-held")
+            .size_full()
+            .on_hover(over)
+            .child(tree);
         let bar = {
             let state = self.scroll.0.borrow();
             Scrollbar::new("fleet-bar", &state.base_handle, Axis::Vertical)

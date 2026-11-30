@@ -1,7 +1,5 @@
 //! Expand owning-tool groups into helper applications and individual PIDs.
-use super::{
-    application, system_only, usage_order, Build, GroupKey, RowKey, Totals, TreeGroup, TreeRow,
-};
+use super::{application, Build, GroupKey, RowKey, Totals, TreeGroup, TreeRow};
 use crate::collect::ProcTick;
 use std::collections::BTreeMap;
 
@@ -115,13 +113,9 @@ fn entries<'a>(
         let expandable = row.process.is_none();
         entries.push((row, expandable.then_some(child)));
     }
-    // Reverse order for the iterative depth-first stack; rows retain the same
-    // system/band/name ordering used by top-level applications.
-    entries.sort_by(|(a, _), (b, _)| {
-        system_only(&b.members)
-            .cmp(&system_only(&a.members))
-            .then_with(|| usage_order(build.order, &b.totals, &b.label, &a.totals, &a.label))
-            .then_with(|| b.process.map(|p| p.pid).cmp(&a.process.map(|p| p.pid)))
-    });
+    // Reversed for the iterative depth-first stack; rows retain the order used by
+    // top-level applications.
+    let mut entries = build.sorted(entries, |(row, _)| row);
+    entries.reverse();
     entries
 }

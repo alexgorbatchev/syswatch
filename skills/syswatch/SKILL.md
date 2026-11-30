@@ -50,7 +50,7 @@ host:box groups:66 pids:339 cpu:43.7% mem:34.9GB/124.9GB
 - `cpu` is a share of the whole machine, so one busy core of 32 is 3%. `n/a` means the core count is unknown. `mem` is resident memory in 1024-based units, summed over the row.
 - `procs` appears when a row holds more than one process; `pid` appears on rows that are a single process.
 - `[system]` marks rows made only of operating system helpers. `(deleted)` marks a program whose executable, or a directory that, was replaced or removed while processes use it.
-- Top-level rows list tools before system rows, then by descending 5% CPU band, repositories first within a band, then by name.
+- Top-level rows list tools before system rows, then by the larger of their CPU and memory shares (30% or more, 10–30%, 2–10%, less), repositories first within these, then by name.
 
 Human output shows the same rows as aligned columns with Nerd Font icons and gray branch lines. It is coloured on a terminal unless `NO_COLOR` is set.
 

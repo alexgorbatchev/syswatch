@@ -4,6 +4,7 @@
 //! machine under it, and that machine's own tree under that. CPU is each
 //! machine's share of itself, so it is told per machine and never summed.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::collect::{ProcTick, Snapshot};
@@ -11,11 +12,12 @@ use crate::format;
 use crate::process_tree::choice::Choice;
 use crate::process_tree::rank::{is_repository, Rank, Section};
 use crate::process_tree::{
-    display_path, name_order, system_only, Forest, GroupKey, GroupMode, Metric, RowKey, Step,
-    Totals, Tree, TreeGroup, TreeRow, TreeState,
+    display_path, name_order, system_only, Forest, GroupKey, GroupMode, RowKey, Step, Totals, Tree,
+    TreeGroup, TreeRow, TreeState,
 };
 use crate::procs::{self, Details, Items, Kind, Part, Span, Used};
 use crate::signal::Target;
+use crate::tiers::{Tier, Tiers};
 use crate::tone::Tone;
 
 const HOST: char = '\u{f233}';
@@ -27,6 +29,8 @@ pub struct Machine<'a> {
     pub name: &'a str,
     pub snap: &'a Snapshot,
     pub forest: &'a Forest,
+    /// How much each of its rows takes.
+    pub tiers: &'a Tiers,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -279,6 +283,8 @@ struct Work<'a> {
     icon: char,
     /// Each machine's number and its own group.
     on: Vec<(usize, &'a TreeGroup<'a>)>,
+    /// The highest there is on a machine.
+    tier: Tier,
 }
 
 /// What tells that groups of two machines are the same. Directories are by how
@@ -308,13 +314,9 @@ impl<'a> Work<'a> {
     }
 
     fn rank(&self) -> Rank {
-        let totals = Totals {
-            cpu_pct: self.busiest(),
-            ..Totals::default()
-        };
         Rank {
             system: self.system(),
-            used: Metric::Cpu.band(&totals),
+            tier: self.tier,
             repository: is_repository(&self.key),
         }
     }
@@ -349,12 +351,7 @@ impl Table {
         let trees: Vec<_> = machines
             .iter()
             .map(|machine| {
-                Tree::new(
-                    machine.snap,
-                    machine.forest,
-                    GroupMode::Project,
-                    Metric::Cpu,
-                )
+                Tree::new(machine.snap, machine.forest, GroupMode::Project).ranked(machine.tiers)
             })
             .collect();
         let groups: Vec<_> = trees.iter().map(|tree| tree.groups(None)).collect();
@@ -437,6 +434,10 @@ impl Table {
     }
 }
 
+fn tier(machine: &Machine<'_>, group: &TreeGroup<'_>) -> Tier {
+    machine.tiers.group(machine.snap, &group.key, &group.totals)
+}
+
 /// The groups of every machine, the same ones together, in the order of rows.
 fn combine<'a>(groups: &'a [Vec<TreeGroup<'a>>], machines: &[Machine<'_>]) -> Vec<Work<'a>> {
     let mut works: BTreeMap<GroupKey, Work<'a>> = BTreeMap::new();
@@ -451,12 +452,14 @@ fn combine<'a>(groups: &'a [Vec<TreeGroup<'a>>], machines: &[Machine<'_>]) -> Ve
             label: group.label.clone(),
             icon: group.icon,
             on: Vec::new(),
+            tier: Tier::default(),
         });
         if let (true, GroupKey::Directory { path }) = (work.label != group.label, &work.key) {
             // They share no more than that.
             work.label = path.clone();
         }
         work.on.push((at, group));
+        work.tier = work.tier.max(tier(&machines[at], group));
     }
     let mut works: Vec<_> = works.into_values().collect();
     works.sort_by(|a, b| {
@@ -466,10 +469,9 @@ fn combine<'a>(groups: &'a [Vec<TreeGroup<'a>>], machines: &[Machine<'_>]) -> Ve
             .then_with(|| a.key.cmp(&b.key))
     });
     for work in &mut works {
-        let used = |group: &TreeGroup<'_>| Metric::Cpu.band(&group.totals);
         // In the order of the machines, the busiest first.
         work.on
-            .sort_by(|(_, a), (_, b)| used(b).total_cmp(&used(a)));
+            .sort_by_key(|(at, group)| Reverse(tier(&machines[*at], group)));
     }
     works
 }

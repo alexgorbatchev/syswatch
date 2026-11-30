@@ -29,7 +29,7 @@
 - Chart statistics cover exactly what is visible: a peak that has scrolled off is not reported. Time labels come from measured sample times.
 - Process CPU and memory refresh every three seconds, aggregate readings every second, so the two can differ within a frame.
 - Processes without a known working directory group by application. `[system]` marks groups made only of operating system helpers, which sort last.
-- Rows sort by 5% CPU bands, then repositories first, then name, so small changes do not reorder them.
+- Rows sort by how much they took of the CPU over the last minute or of the memory, in four tiers, then repositories first, then name. Colour tells the CPU of now. Nothing moves under the pointer.
 - Reading other users' processes depends on your permissions. Missing details stay blank rather than estimated.
 - Hosts need nothing installed: the commands they already have measure them, over the one SSH connection. For temperatures, fans and power, and full detail on a Mac, the app can install its own copy in `~/.cache/syswatch` there, and keeps it the same as the app.
 - The past is kept in memory alone and never written to disk. The settings choose how much of it, and estimate the memory that takes.

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{system_only, usage_order, Build, GroupKey, RowKey, Totals, TreeGroup, TreeRow};
+use super::{Build, GroupKey, RowKey, Totals, TreeGroup, TreeRow};
 use crate::collect::ProcTick;
 
 pub(super) fn infrastructure(p: &ProcTick) -> bool {
@@ -46,12 +46,7 @@ pub(super) fn append<'a>(
             group: GroupKey::Docker,
         });
     }
-    children.sort_by(|a, b| {
-        system_only(&a.members)
-            .cmp(&system_only(&b.members))
-            .then_with(|| usage_order(build.order, &a.totals, &a.label, &b.totals, &b.label))
-            .then_with(|| a.process.map(|p| p.pid).cmp(&b.process.map(|p| p.pid)))
-    });
+    let children = build.sorted(children, |row| row);
     for row in children {
         let expanded = build.expansion.contains(&row.key);
         let members = if expanded && row.process.is_none() {

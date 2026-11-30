@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use gpui::{Context, EventEmitter, Task};
@@ -14,6 +15,7 @@ use syswatch_core::recording::Recording;
 use syswatch_core::remote::askpass::{Prompt, Question};
 use syswatch_core::remote::{Connection, Event, Measure, Request, Status};
 use syswatch_core::signal::{self, Refusal, Signal, Target};
+use syswatch_core::tiers::Tiers;
 
 #[derive(Default)]
 pub struct Monitor {
@@ -45,6 +47,8 @@ pub struct Look {
     /// What charts show. They stay as they were when it was picked.
     history: Box<History>,
     snapshot: Rc<Snapshot>,
+    /// How much rows took then.
+    tiers: Arc<Tiers>,
 }
 
 /// What changes about a machine more rarely than its readings.
@@ -203,10 +207,12 @@ impl Monitor {
             // It is later than what was shown.
             _ => Box::new(self.history.clone()),
         };
+        let tiers = history.tiers_at(at, snapshot.mem.total_bytes);
         self.look = Some(Look {
             at,
             history,
             snapshot: Rc::new(snapshot),
+            tiers: Arc::new(tiers),
         });
         cx.notify();
     }
@@ -215,6 +221,14 @@ impl Monitor {
     pub fn look_at_now(&mut self, cx: &mut Context<Self>) {
         self.look = None;
         cx.notify();
+    }
+
+    /// How much rows take, by what views show.
+    pub fn tiers(&self) -> &Arc<Tiers> {
+        match &self.look {
+            Some(look) => &look.tiers,
+            None => self.history.tiers(),
+        }
     }
 
     /// What charts show.

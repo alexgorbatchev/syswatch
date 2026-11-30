@@ -322,13 +322,13 @@ fn ownership_updates_on_reparenting_without_rewriting_past_totals_or_selection_k
 }
 
 #[test]
-fn helper_groups_keep_expansion_and_selection_when_cpu_moves_within_a_band() {
+fn helper_groups_keep_expansion_and_selection_when_cpu_moves_within_a_tier() {
     let mut snap = snapshot(vec![
         child(100, 0, "/bin/pi", 0.0),
         child(101, 100, "/bin/zulu", 112.0),
         child(102, 100, "/bin/alpha", 80.0),
         child(200, 0, "/bin/claude", 0.0),
-        child(201, 200, "/bin/alpha", 80.0),
+        child(201, 200, "/bin/alpha", 8.0),
         child(103, 100, "/bin/alpha", 0.0),
         child(104, 100, "/bin/zulu", 0.0),
         child(202, 200, "/bin/alpha", 0.0),

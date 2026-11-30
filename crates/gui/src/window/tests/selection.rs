@@ -55,6 +55,7 @@ fn presses_choose_one_row_or_several(cx: &mut TestAppContext) {
     press(2, command_key(), &view, cx);
     assert_eq!(chosen(&view, cx), [1, 6]);
     // They are the same rows wherever the next sample puts them.
+    cx.simulate_mouse_move(point(px(600.), px(10.)), None, Modifiers::none());
     let mut busier = machine(8);
     busier.procs[12].cpu_pct = 3000.;
     monitor.update(cx, |monitor, cx| monitor.push(busier, cx));

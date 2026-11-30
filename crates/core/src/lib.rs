@@ -26,4 +26,5 @@ pub mod remote;
 pub mod row_history;
 pub mod series;
 pub mod signal;
+pub mod tiers;
 pub mod tone;

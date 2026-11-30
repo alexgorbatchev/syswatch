@@ -66,7 +66,7 @@ impl Sections {
     }
 
     /// A section's header, by its first row: a line with the section's title over
-    /// the names. Sections of one CPU band are divided less than bands are. Tells
+    /// the names. Sections of one tier are divided less than tiers are. Tells
     /// when the pointer comes over it or leaves.
     pub fn header(
         &self,

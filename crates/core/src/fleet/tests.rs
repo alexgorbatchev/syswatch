@@ -76,6 +76,7 @@ fn table(snaps: &[Snapshot], state: &mut State) -> Table {
             name: names[at],
             snap,
             forest,
+            tiers: &Tiers::NOW,
         })
         .collect();
     Table::new(&machines, state)
@@ -163,24 +164,55 @@ fn the_busiest_machine_counts_not_their_sum() {
     let here = snap(
         "/home/me",
         vec![
-            in_repo(1, "cargo", 30., "a-spread", "/home/me/a"),
+            in_repo(1, "cargo", 25., "a-spread", "/home/me/a"),
             in_repo(2, "cargo", 45., "b-one", "/home/me/b"),
             in_repo(3, "cargo", 0., "c-idle", "/home/me/c"),
         ],
     );
     let there = snap(
         "/Users/me",
-        vec![in_repo(1, "cargo", 30., "a-spread", "/Users/me/a")],
+        vec![in_repo(1, "cargo", 25., "a-spread", "/Users/me/a")],
     );
     let table = table(&[here, there], &mut State::default());
     assert_eq!(
         rows(&table),
         [
             "owner/b-one | 45% -",
-            "owner/a-spread | 30% 30%",
+            "owner/a-spread | 25% 25%",
             "owner/c-idle | 0% -"
         ]
     );
+}
+
+#[test]
+fn the_highest_tier_of_any_machine_ranks() {
+    let snaps = both();
+    let forests: Vec<_> = snaps.iter().map(Forest::new).collect();
+    // The second machine was busy with the notes, and with nothing else.
+    let mut history = crate::history::History::default();
+    let mut before = snaps[1].clone();
+    for look in 0..10 {
+        for process in &mut before.procs {
+            process.cpu_pct = if process.pid == 20 { 50. } else { 0. };
+            process.mem_rss = look;
+        }
+        history.push_with(&before, &forests[1]);
+    }
+    let machines: Vec<_> = [("", &Tiers::NOW), ("mac", &**history.tiers())]
+        .into_iter()
+        .enumerate()
+        .map(|(at, (id, tiers))| Machine {
+            id,
+            name: id,
+            snap: &snaps[at],
+            forest: &forests[at],
+            tiers,
+        })
+        .collect();
+    let table = Table::new(&machines, &mut State::default());
+    let order: Vec<_> = table.rows.iter().map(Row::text).collect();
+    assert_eq!(order[0], "~/notes", "{order:?}");
+    assert_eq!(table.rows[0].cpu[1].as_ref().unwrap().text, "0%");
 }
 
 #[test]
@@ -203,10 +235,13 @@ fn rows_tell_where_they_rank_apart() {
     assert_eq!(
         found,
         [
-            ("owner/engine", "60–65% CPU"),
-            ("owner/site", "20–25% CPU"),
-            ("~/notes", "Under 5% CPU"),
-            ("launchd [system]", "System · 95–100% CPU"),
+            ("owner/engine", "Heavy · 30% or more of CPU or memory"),
+            ("owner/site", "Busy · 10–30%"),
+            ("~/notes", "Idle · under 2%"),
+            (
+                "launchd [system]",
+                "System · Heavy · 30% or more of CPU or memory",
+            ),
         ],
         "by the busiest machine"
     );
@@ -222,7 +257,7 @@ fn rows_tell_where_they_rank_apart() {
     assert_eq!(
         found[2..4],
         [
-            ("owner/zeta", "Under 5% CPU"),
+            ("owner/zeta", "Idle · under 2%"),
             ("~/notes", "Folders and apps")
         ]
     );

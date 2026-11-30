@@ -5,6 +5,7 @@ mod tile;
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -16,13 +17,14 @@ use syswatch_core::fleet::{Key, Machine, State, Subject, Table};
 use syswatch_core::process_tree::{ForestCache, Step};
 use syswatch_core::procs;
 use syswatch_core::signal::Signal;
+use syswatch_core::tiers::Tiers;
 
 use crate::command::Command;
 use crate::components::scrolled;
 use crate::layout::{processes_height, tiles_across, tiles_height, GAP, ROW, TILE};
 use crate::monitor::{Monitor, Standing};
 use crate::window::details;
-use crate::window::processes::Press;
+use crate::window::processes::{holds, Press};
 use crate::window::section::{self, Glows};
 use crate::TICK_MS;
 
@@ -68,6 +70,10 @@ pub struct Fleet {
     menu: Option<list::RowMenu>,
     details: details::State,
     glows: Glows<Key>,
+    /// The pointer is over the list.
+    over: bool,
+    /// What the rows of each machine rank by while they are not to move.
+    held: Option<HashMap<String, Arc<Tiers>>>,
 }
 
 impl EventEmitter<Asked> for Fleet {}
@@ -100,6 +106,8 @@ impl Fleet {
             menu: None,
             details: details::State::default(),
             glows: Glows::default(),
+            over: false,
+            held: None,
         }
     }
 
@@ -171,22 +179,38 @@ impl Fleet {
                     .or_default()
                     .get(&snap);
                 columns.push((name(member, cx), member.id.clone()));
-                snaps.push((snap, forest));
+                let held = self.held.as_ref().and_then(|held| held.get(&member.id));
+                let tiers = held.unwrap_or(monitor.history.tiers()).clone();
+                snaps.push((snap, forest, tiers));
             }
         }
         let machines: Vec<_> = columns
             .iter()
             .zip(&snaps)
-            .map(|((name, id), (snap, forest))| Machine {
+            .map(|((name, id), (snap, forest, tiers))| Machine {
                 id,
                 name,
                 snap,
                 forest,
+                tiers,
             })
             .collect();
         self.table = Rc::new(Table::new(&machines, &mut self.state));
         self.columns = columns;
         cx.notify();
+    }
+
+    /// Keep rows in their order while they are pointed at or have a menu.
+    fn hold(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let hold = holds(self.over, window, cx);
+        if hold != self.held.is_some() {
+            let tiers = |member: &Member| {
+                let tiers = member.monitor.read(cx).history.tiers().clone();
+                (member.id.clone(), tiers)
+            };
+            self.held = hold.then(|| self.members.iter().map(tiers).collect());
+            self.rebuild(cx);
+        }
     }
 
     /// Apply a selection command and keep the selection in view.
@@ -300,6 +324,7 @@ impl Fleet {
 
 impl Render for Fleet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.hold(window, cx);
         let width = window.viewport_size().width;
         let this = cx.entity();
         let tiles: Vec<_> = self

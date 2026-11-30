@@ -64,16 +64,16 @@ fn top_level_rows_tell_where_they_rank_apart() {
     };
     let section = |row: &str, title: &str, within| (row.to_owned(), title.to_owned(), within);
     let expected = [
-        section("owner/repo", "35–40% CPU", false),
-        section("Docker", "10–15% CPU", false),
-        section("qemu", "Under 5% CPU", false),
+        section("owner/repo", "Heavy · 30% or more of CPU or memory", false),
+        section("Docker", "Busy · 10–30%", false),
+        section("qemu", "Light · 2–10%", false),
         section("sshd [system]", "System", false),
     ];
     let table = ProcessTable::expanded(&snap);
     assert!(table.rows.iter().any(|row| row.depth > 0));
     assert_eq!(sections(&table.rows), expected);
     let forest = Forest::new(&snap);
-    let shut = ProcessTable::navigable(&snap, &forest, &mut TreeState::default());
+    let shut = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut TreeState::default());
     assert_eq!(sections(&shut.rows), expected, "open or not");
     // A repository that is as busy comes first, in a section it shares.
     snap.procs[0].cpu_pct = 0.0;
@@ -82,13 +82,57 @@ fn top_level_rows_tell_where_they_rank_apart() {
     assert_eq!(
         sections(&rows)[1..3],
         [
-            section("owner/repo", "Under 5% CPU", false),
+            section("owner/repo", "Light · 2–10%", false),
             section("qemu", "Folders and apps", true),
         ]
     );
     // Nothing ranks before the machine has told its cores.
     snap.cpu.per_core.clear();
     assert!(sections(&ProcessTable::expanded(&snap).rows).is_empty());
+}
+
+#[test]
+fn rows_rank_by_what_they_took_before() {
+    let mut snap = machine();
+    let forest = Forest::new(&snap);
+    let mut history = crate::history::History::default();
+    let mut state = TreeState::default();
+    for look in 0..40 {
+        // Docker is busy for a minute, and then nothing is.
+        let busy = look < 25;
+        for process in &mut snap.procs {
+            process.cpu_pct = if busy && process.pid == 20 { 300. } else { 0. };
+            process.mem_rss = look;
+        }
+        history.push_with(&snap, &forest);
+        let table = ProcessTable::navigable(&snap, &forest, history.tiers(), &mut state);
+        let first = table.rows[0].text();
+        if look < 34 {
+            assert_eq!(first, "Docker", "{look}");
+        }
+        if look == 30 {
+            assert_eq!(table.rows[0].cpu.text, "0%", "colour and text are of now");
+            assert!(table.rows[0].section.is_some());
+        }
+    }
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
+    assert_eq!(table.rows[0].text(), "owner/repo");
+    // At every depth.
+    for row in ProcessTable::expanded(&machine()).rows {
+        state.expanded.insert(row.key);
+    }
+    let mut later = machine();
+    let mut history = crate::history::History::default();
+    for look in 0..30 {
+        for process in &mut later.procs {
+            process.cpu_pct = if process.pid == 12 { 80. } else { 0. };
+            process.mem_rss = look;
+        }
+        history.push_with(&later, &forest);
+    }
+    let table = ProcessTable::navigable(&snap, &forest, history.tiers(), &mut state);
+    let pids: Vec<_> = table.rows.iter().filter_map(|row| row.pid).collect();
+    assert_eq!(pids[..3], [12, 11, 10]);
 }
 
 fn outline(rows: &[ProcessRow]) -> Vec<String> {
@@ -106,10 +150,10 @@ fn the_expanded_table_shows_every_branch_of_the_dense_tree() {
             "owner/repo",
             "  /work/repo",
             "    zed",
-            "      zed",
             "      rust-analyzer",
             "        rust-analyzer",
             "        rust-analyzer",
+            "      zed",
             "Docker",
             "  container abcdef123456",
             "    postgres",
@@ -118,7 +162,7 @@ fn the_expanded_table_shows_every_branch_of_the_dense_tree() {
     );
     assert_eq!((table.groups, table.pids), (3, 5));
     let pids: Vec<_> = table.rows.iter().filter_map(|row| row.pid).collect();
-    assert_eq!(pids, [10, 11, 12, 20, 30]);
+    assert_eq!(pids, [11, 12, 10, 20, 30]);
     assert!(table.rows.iter().all(|r| r.pid.is_none() == r.expandable));
     assert_eq!(table.selected, None);
 }
@@ -173,25 +217,26 @@ fn expansion_opens_folders_and_selection_survives_reordering() {
     let snap = machine();
     let forest = Forest::new(&snap);
     let mut state = TreeState::default();
-    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
     assert_eq!(table.rows.len(), 3);
     assert_eq!(table.selected, Some(0));
     assert!(table.rows[0].expandable && !table.rows[0].expanded);
 
     let keys: Vec<_> = table.rows.iter().map(|r| r.key.clone()).collect();
     state.step(&keys, Step::Toggle);
-    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
     assert_eq!(table.rows[1].icon, FOLDER);
     let keys: Vec<_> = table.rows.iter().map(|r| r.key.clone()).collect();
     state.step(&keys, Step::Next(1));
     state.step(&keys, Step::Toggle);
-    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
     assert_eq!(table.rows[1].icon, FOLDER_OPEN);
     assert_eq!(table.selected, Some(1));
 
     let mut busier = machine();
+    busier.procs[0].cpu_pct = 0.0;
     busier.procs[3].cpu_pct = 390.0;
-    let table = ProcessTable::navigable(&busier, &Forest::new(&busier), &mut state);
+    let table = ProcessTable::navigable(&busier, &Forest::new(&busier), &Tiers::NOW, &mut state);
     assert_eq!(table.rows[0].text(), "Docker");
     assert_eq!(table.rows[table.selected.unwrap()].text(), "/work/repo");
 }
@@ -199,13 +244,18 @@ fn expansion_opens_folders_and_selection_survives_reordering() {
 #[test]
 fn an_empty_machine_has_no_selection() {
     let snap = snapshot(Vec::new());
-    let table = ProcessTable::navigable(&snap, &Forest::new(&snap), &mut TreeState::default());
+    let table = ProcessTable::navigable(
+        &snap,
+        &Forest::new(&snap),
+        &Tiers::NOW,
+        &mut TreeState::default(),
+    );
     assert_eq!(table, ProcessTable::default());
 }
 
 fn details_for(snap: &Snapshot, find: impl Fn(&TreeRow<'_>) -> bool) -> Details {
     let forest = Forest::new(snap);
-    let tree = Tree::new(snap, &forest, GroupMode::Project, Metric::Cpu);
+    let tree = Tree::new(snap, &forest, GroupMode::Project);
     let rows = tree.expanded_rows(&tree.groups(None));
     details(rows.iter().find(|row| find(row)).expect("row"), snap)
 }
@@ -376,7 +426,7 @@ fn inside_of(snap: &Snapshot, find: impl Fn(&ProcessRow) -> bool) -> Vec<String>
         state.expanded.insert(row.key.clone());
     }
     state.selected = all.iter().find(|row| find(row)).map(|row| row.key.clone());
-    let table = ProcessTable::navigable(snap, &forest, &mut state);
+    let table = ProcessTable::navigable(snap, &forest, &Tiers::NOW, &mut state);
     assert!(table.details.tree.iter().all(|row| row.section.is_none()));
     outline(&table.details.tree)
 }
@@ -389,10 +439,10 @@ fn details_have_the_tree_in_the_row_alone() {
         [
             "/work/repo",
             "  zed",
-            "    zed",
             "    rust-analyzer",
             "      rust-analyzer",
             "      rust-analyzer",
+            "    zed",
         ]
     );
     let helpers = inside_of(&snap, |row| row.text() == "rust-analyzer" && row.count == 2);
@@ -400,7 +450,7 @@ fn details_have_the_tree_in_the_row_alone() {
     assert!(inside_of(&snap, |row| row.pid == Some(11)).is_empty());
     // It is the same when branches are closed, also in what is closed.
     let forest = Forest::new(&snap);
-    let closed = ProcessTable::navigable(&snap, &forest, &mut TreeState::default());
+    let closed = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut TreeState::default());
     assert_eq!(closed.details.title, "owner/repo");
     assert_eq!(closed.details.tree.len(), 6);
 }
@@ -410,15 +460,15 @@ fn several_rows_have_their_trees_one_after_another() {
     let snap = machine();
     let forest = Forest::new(&snap);
     let mut state = TreeState::default();
-    let first = ProcessTable::navigable(&snap, &forest, &mut state);
+    let first = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
     let keys: Vec<_> = first.rows.iter().map(|row| row.key.clone()).collect();
     state.expanded.insert(keys[0].clone());
-    let open = ProcessTable::navigable(&snap, &forest, &mut state);
+    let open = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
     let keys: Vec<_> = open.rows.iter().map(|row| row.key.clone()).collect();
     // The repository, the checkout in it and Docker.
     state.choose(keys[0].clone());
     state.extend(&keys, 2);
-    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
     assert!(table.details.tree.iter().all(|row| row.section.is_none()));
     let found = outline(&table.details.tree);
     assert_eq!(found[..2], ["owner/repo", "  /work/repo"]);
@@ -511,7 +561,7 @@ fn several_rows_stand_for_each_process_once() {
     for row in all.rows.iter().filter(|row| row.expandable) {
         state.expanded.insert(row.key.clone());
     }
-    let first = ProcessTable::navigable(&snap, &forest, &mut state);
+    let first = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
     assert_eq!(first.chosen, [0]);
     let keys: Vec<_> = first.rows.iter().map(|row| row.key.clone()).collect();
     let at = |label: &str| first.rows.iter().position(|r| r.text() == label).unwrap();
@@ -524,7 +574,7 @@ fn several_rows_stand_for_each_process_once() {
         .position(|row| row.pid == Some(20))
         .unwrap();
     state.flip(keys[container].clone());
-    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
     assert_eq!(table.chosen.len(), 6);
     let subject = table.subject.unwrap();
     assert_eq!((subject.rows, &*subject.label), (6, "6 rows"));
@@ -547,7 +597,7 @@ fn subject_of(snap: &Snapshot, find: impl Fn(&ProcessRow) -> bool) -> Subject {
         state.expanded.insert(row.key.clone());
     }
     state.selected = Some(row.key.clone());
-    let table = ProcessTable::navigable(snap, &forest, &mut state);
+    let table = ProcessTable::navigable(snap, &forest, &Tiers::NOW, &mut state);
     table.subject.expect("a selection")
 }
 
@@ -612,12 +662,12 @@ fn a_whole_branch_opens_and_closes_at_once() {
     let snap = machine();
     let forest = Forest::new(&snap);
     let mut state = TreeState::default();
-    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
     let root = table.rows[0].key.clone();
     let below = branches_below(&snap, &forest, &root);
     assert_eq!(below.len(), 3, "the checkout, the tool and its helpers");
     state.set_expanded(&root, below.clone(), true);
-    let table = ProcessTable::navigable(&snap, &forest, &mut state);
+    let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
     assert_eq!(outline(&table.rows).len(), 9);
     state.set_expanded(&root, below, false);
     assert!(state.expanded.is_empty());
@@ -640,7 +690,12 @@ fn home_is_the_sampled_machines() {
     }
     for (home, label) in [(Some("/work"), "~/repo/sub"), (None, "/work/repo/sub")] {
         snap.host.home = home.map(Into::into);
-        let table = ProcessTable::navigable(&snap, &cache.get(&snap), &mut TreeState::default());
+        let table = ProcessTable::navigable(
+            &snap,
+            &cache.get(&snap),
+            &Tiers::NOW,
+            &mut TreeState::default(),
+        );
         assert_eq!(table.rows[0].text(), label);
     }
 }

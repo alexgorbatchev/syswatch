@@ -4,16 +4,21 @@
 //! steps, up to an hour.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use crate::axis::{Axis, KEPT, RECENT, STEP};
 use crate::collect::Snapshot;
 use crate::process_tree::{Forest, RowKey};
 use crate::row_history::{look, RowTotals, Rows, Use};
+use crate::tiers::{Standings, Tiers};
 
 /// Recent looks at the processes are put together in these, as each holds every
 /// row.
 const ROW_STEP: Duration = Duration::from_secs(15);
+
+/// What tells how much a row takes.
+const MINUTE: Duration = Duration::from_secs(60);
 
 /// A moment and how much was used, or rather the middle of a step and its average.
 pub type Point = (SystemTime, f64);
@@ -78,6 +83,8 @@ pub struct History {
     recent_rows: VecDeque<Looks>,
     older_rows: VecDeque<Looks>,
     known: Rows,
+    standings: Standings,
+    tiers: Arc<Tiers>,
     /// The processes last taken in.
     look: Option<u64>,
 }
@@ -86,7 +93,7 @@ pub struct History {
 fn put(steps: &mut VecDeque<Looks>, step: Duration, looks: Looks) {
     match steps.back_mut() {
         Some(back) if step_of(back.from, step) == step_of(looks.from, step) => {
-            back.sum.add(looks.sum);
+            back.sum.add(&looks.sum);
             back.count += looks.count;
             back.last = looks.last;
         }
@@ -185,6 +192,7 @@ impl History {
             return;
         }
         let totals = self.known.totals(snap, forest);
+        self.tiers = Arc::new(self.standings.take(&totals, snap.mem.total_bytes));
         if let Some((t, last)) = self.rows.replace((snap.t, totals)) {
             let looks = Looks {
                 from: t,
@@ -285,6 +293,36 @@ impl History {
             .collect()
     }
 
+    /// How much each row takes now.
+    pub fn tiers(&self) -> &Arc<Tiers> {
+        &self.tiers
+    }
+
+    /// How much each row took by a moment, of a machine with `total` memory.
+    pub fn tiers_at(&self, t: SystemTime, total: u64) -> Tiers {
+        let steps = || self.older_rows.iter().chain(&self.recent_rows);
+        // The minute before, or else the step it is in.
+        let before = |looks: &&Looks| looks.last <= t && between(looks.last, t) < MINUTE;
+        let around = |looks: &&Looks| looks.from <= t && t < looks.last;
+        let (mut sum, mut count) = (RowTotals::default(), 0);
+        let minute = steps().filter(before).count() > 0;
+        for looks in steps().filter(|looks| match minute {
+            true => before(looks),
+            false => around(looks),
+        }) {
+            sum.add(&looks.sum);
+            count += looks.count;
+        }
+        if let Some((_, rows)) = self.rows.as_ref().filter(|(at, _)| *at <= t) {
+            sum.add(rows);
+            count += 1;
+        }
+        match count {
+            0 => Tiers::NOW,
+            _ => Tiers::of(&sum.over(count), total),
+        }
+    }
+
     /// The moment of the sample at a share of the axis from its start.
     pub fn moment(&self, share: f32) -> Option<SystemTime> {
         let t = self.axis()?.time(share);
@@ -319,7 +357,8 @@ fn middle(from: SystemTime, last: SystemTime) -> SystemTime {
 mod tests {
     use super::*;
     use crate::collect::{InterfaceTick, ProcTick};
-    use crate::process_tree::GroupKey;
+    use crate::process_tree::{GroupKey, Totals};
+    use crate::tiers::Tier;
 
     fn time(secs: u64) -> SystemTime {
         // A step begins with it.
@@ -435,6 +474,37 @@ mod tests {
         let mut history = after(50);
         history.push(&snap(10));
         assert_eq!(history.points(&history.cpu), [(time(10), 10.)]);
+    }
+
+    #[test]
+    fn rows_rank_by_the_minute_before() {
+        let mut history = History::default();
+        let key = RowKey::Group(GroupKey::Directory {
+            path: "/work".into(),
+        });
+        assert_eq!(history.tiers().as_ref(), &Tiers::NOW);
+        let mut last = snap(0);
+        last.mem.total_bytes = 1_000_000;
+        // Busy for five minutes, then not, with a look a second.
+        for second in 0..600 {
+            last.t = time(second);
+            last.procs[0].cpu_pct = if second < 300 { 30. } else { 0. };
+            last.procs[0].mem_rss = second;
+            history.push(&last);
+        }
+        let totals = |cpu| Totals {
+            cpu_pct: Some(cpu),
+            ..Totals::default()
+        };
+        let tier = |tiers: &Tiers| tiers.row(&last, &key, &totals(99.));
+        // Of two cores.
+        assert_eq!(tier(&history.tiers_at(time(175), 1_000_000)), Tier::Busy);
+        assert_eq!(tier(&history.tiers_at(time(400), 1_000_000)), Tier::Idle);
+        assert_eq!(tier(history.tiers()), Tier::Idle);
+        // Memory tells as much.
+        assert_eq!(tier(&history.tiers_at(time(400), 1_000)), Tier::Heavy);
+        // Nothing is known of the time before.
+        assert_eq!(history.tiers_at(time(0) - MINUTE, 1), Tiers::NOW);
     }
 
     #[test]

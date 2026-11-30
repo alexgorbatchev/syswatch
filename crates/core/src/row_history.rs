@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::collect::Snapshot;
-use crate::process_tree::{machine_pct, Forest, GroupMode, Metric, RowKey, Tree};
+use crate::process_tree::{machine_pct, Forest, GroupKey, GroupMode, RowKey, Tree};
 
 /// What a row used at one look at the processes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -32,8 +32,18 @@ impl Use {
 pub struct RowTotals(HashMap<u64, Use>);
 
 fn number(key: &RowKey) -> u64 {
+    if let RowKey::Group(key) = key {
+        return group_number(key);
+    }
     let mut hasher = DefaultHasher::new();
     key.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The number of the row that a group is.
+fn group_number(key: &GroupKey) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    ("group", key).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -52,17 +62,45 @@ impl RowTotals {
         number(key)
     }
 
+    /// What the row of a group is known by here.
+    pub(crate) fn group_number(key: &GroupKey) -> u64 {
+        group_number(key)
+    }
+
     pub(crate) fn get_number(&self, number: u64) -> Use {
-        self.0.get(&number).copied().unwrap_or_default()
+        self.find_number(number).unwrap_or_default()
+    }
+
+    pub(crate) fn find_number(&self, number: u64) -> Option<Use> {
+        self.0.get(&number).copied()
+    }
+
+    /// Each row's number and what it used.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, Use)> + '_ {
+        self.0.iter().map(|(number, used)| (*number, *used))
+    }
+
+    /// An even part of it.
+    pub(crate) fn over(mut self, parts: u32) -> Self {
+        for used in self.0.values_mut() {
+            *used = used.over(parts);
+        }
+        self
     }
 
     /// Put another look together with it.
-    pub(crate) fn add(&mut self, other: Self) {
-        for (number, used) in other.0 {
+    pub(crate) fn add(&mut self, other: &Self) {
+        for (number, used) in other.iter() {
             let sum = self.0.entry(number).or_default();
             sum.cpu += used.cpu;
             sum.memory += used.memory;
         }
+    }
+}
+
+impl FromIterator<(u64, Use)> for RowTotals {
+    fn from_iter<T: IntoIterator<Item = (u64, Use)>>(rows: T) -> Self {
+        Self(rows.into_iter().collect())
     }
 }
 
@@ -88,7 +126,7 @@ impl Rows {
         }
         let mut others = Vec::new();
         for (key, print, members) in forest.projects(snap) {
-            let number = number(&RowKey::Group(key.clone()));
+            let number = group_number(key);
             match self.0.get_mut(&number) {
                 Some(group) if group.print == print => group.met = true,
                 _ => others.push((number, print, key, members)),
@@ -96,7 +134,7 @@ impl Rows {
         }
         self.0.retain(|_, group| group.met);
         if !others.is_empty() {
-            let tree = Tree::new(snap, forest, GroupMode::Project, Metric::Cpu);
+            let tree = Tree::new(snap, forest, GroupMode::Project);
             for (number, print, key, members) in others {
                 let Some(group) = tree.group(key) else {
                     continue;
@@ -257,7 +295,7 @@ mod tests {
         later.procs[0].cpu_pct = 80.;
         let of = |snap: &Snapshot| RowTotals::of(snap, &Forest::new(snap));
         let mut both = of(&first);
-        both.add(of(&later));
+        both.add(&of(&later));
         let used = |pid| both.get(&RowKey::Process(pid, None)).over(2);
         assert_eq!(
             used(1),
