@@ -251,6 +251,38 @@ impl Details {
         most.map(|(at, _)| at)
     }
 
+    /// The command line of the process it is, or that started what it is.
+    pub fn command(&self) -> Option<&str> {
+        self.list(COMMAND).first().map(String::as_str)
+    }
+
+    /// Without that.
+    pub fn without_command(mut self) -> Self {
+        self.lists.retain(|list| list.label != COMMAND);
+        self
+    }
+
+    /// All of it as lines of text.
+    pub fn text(&self) -> String {
+        let mut lines = vec![format!("{} ({})", self.title, self.kind.name())];
+        for used in &self.used {
+            let of = [&used.value, &used.of];
+            let told: Vec<_> = of.into_iter().filter(|text| !text.is_empty()).collect();
+            let told: Vec<_> = told.into_iter().map(String::as_str).collect();
+            lines.push(format!("{}: {}", used.label, told.join(" ")));
+        }
+        let facts = self.facts.iter();
+        lines.extend(facts.map(|fact| format!("{}: {}", fact.label, fact.value)));
+        for list in &self.lists {
+            lines.extend(
+                list.items
+                    .iter()
+                    .map(|item| format!("{}: {item}", list.label)),
+            );
+        }
+        lines.join("\n")
+    }
+
     /// Without the programs of the rows in it, which tell theirs themselves.
     pub fn without_programs(&self) -> Self {
         let mut known = self.clone();
@@ -292,6 +324,7 @@ impl Details {
 }
 
 const PROGRAMS: &str = "Programs";
+const COMMAND: &str = "Command";
 /// Items of a list told one by one.
 const LISTED: usize = 12;
 
@@ -305,9 +338,6 @@ pub struct Subject {
     pub rows: usize,
     /// Its processes when it was shown, each once.
     pub targets: Vec<Target>,
-    /// Set for a single process.
-    pub pid: Option<u32>,
-    pub command: Option<String>,
     /// The one executable its processes run, while it is still on disk.
     pub executable: Option<String>,
     /// The directory it works in or stands for.
@@ -564,6 +594,80 @@ pub fn about(snap: &Snapshot, forest: &Forest, key: &RowKey) -> Option<Details> 
     Some(details(rows.iter().find(|row| &row.key == key)?, snap))
 }
 
+/// What can be told of rows, and where one of them leads.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Offer {
+    /// What can be copied, and what that is called.
+    pub copies: Vec<(&'static str, String)>,
+    /// The process that started it.
+    pub parent: Option<RowKey>,
+}
+
+/// What the rows with `keys` offer.
+pub fn offer(snap: &Snapshot, forest: &Forest, keys: &[RowKey]) -> Offer {
+    let tree = Tree::new(snap, forest, GroupMode::Project);
+    let groups = tree.groups(None);
+    let all = tree.expanded_rows(&groups);
+    let rows: Vec<_> = all.iter().filter(|row| keys.contains(&row.key)).collect();
+    let pids = || {
+        let pids: BTreeSet<_> = once(&rows).into_iter().map(|p| p.pid).collect();
+        let pids: Vec<_> = pids.into_iter().map(|pid| pid.to_string()).collect();
+        let label = match pids.len() {
+            1 => "Copy PID",
+            _ => "Copy PIDs",
+        };
+        (label, pids.join(" "))
+    };
+    let row = match rows.as_slice() {
+        [] => return Offer::default(),
+        [row] => *row,
+        several => {
+            let names: Vec<_> = several.iter().map(|row| row.label.as_str()).collect();
+            return Offer {
+                copies: vec![("Copy Names", names.join("\n")), pids()],
+                parent: None,
+            };
+        }
+    };
+    let subject = subject(row, &TreeState::default());
+    let path = row.key.path().map(str::to_owned);
+    let name = match &path {
+        // Of a path, only all of it is worth copying.
+        Some(path) => ("Copy Path", path.clone()),
+        None => ("Copy Name", row.label.clone()),
+    };
+    let first = row.process.or_else(|| first_of(row));
+    let command = first.map(|process| process.cmd.clone());
+    let container = match &row.key {
+        RowKey::Container(id) => Some(id.clone()),
+        _ => row
+            .process
+            .and_then(|process| process.docker_container.clone()),
+    };
+    let folder = subject.folder.filter(|_| path.is_none());
+    let more = [
+        ("Copy Command", command),
+        (
+            "Copy Program Path",
+            subject.executable.filter(|_| path.is_none()),
+        ),
+        ("Copy Folder Path", folder),
+        ("Copy Container ID", container),
+        ("Copy Details", Some(details(row, snap).text())),
+    ];
+    let known = more
+        .into_iter()
+        .filter_map(|(label, text)| Some((label, text.filter(|text| !text.is_empty())?)));
+    let parent = row.process.and_then(|process| {
+        let parent = snap.procs.iter().find(|other| other.pid == process.ppid)?;
+        Some(RowKey::Process(parent.pid, parent.start_time))
+    });
+    Offer {
+        copies: [name, pids()].into_iter().chain(known).collect(),
+        parent,
+    }
+}
+
 /// The branches under `key`, at every depth.
 pub fn branches_below(snap: &Snapshot, forest: &Forest, key: &RowKey) -> Vec<RowKey> {
     let tree = Tree::new(snap, forest, GroupMode::Project);
@@ -595,8 +699,6 @@ fn subjects(key: &RowKey, rows: &[&TreeRow<'_>]) -> Subject {
         label: format!("{} rows", rows.len()),
         rows: rows.len(),
         targets: once(rows).into_iter().map(target).collect(),
-        pid: None,
-        command: None,
         executable: None,
         folder: None,
         open: None,
@@ -630,11 +732,6 @@ fn subject(row: &TreeRow<'_>, state: &TreeState) -> Subject {
         label: row.label.clone(),
         rows: 1,
         targets: members().map(|p| target(p)).collect(),
-        pid: row.process.map(|p| p.pid),
-        command: row
-            .process
-            .map(|p| p.cmd.clone())
-            .filter(|command| !command.is_empty()),
         executable: only(members().filter_map(|p| p.exe.as_deref()).collect())
             .filter(|path| !path.is_empty() && !path.ends_with(" (deleted)")),
         folder: match &row.key {
@@ -807,6 +904,23 @@ fn is_checkout(row: &TreeRow<'_>, path: &str) -> bool {
         .any(|project| project.checkout == path)
 }
 
+/// The process that started all others of a program, where there is one.
+fn first_of<'s>(row: &TreeRow<'s>) -> Option<&'s ProcTick> {
+    let program = matches!(
+        row.key,
+        RowKey::Application(..) | RowKey::Helper(..) | RowKey::Group(GroupKey::Application { .. })
+    );
+    let pids: BTreeSet<_> = row.members.iter().map(|process| process.pid).collect();
+    let mut first = row
+        .members
+        .iter()
+        .filter(|process| !pids.contains(&process.ppid));
+    match (program, first.next(), first.next()) {
+        (true, Some(first), None) => Some(first),
+        _ => None,
+    }
+}
+
 fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
     let home = snap.host.home.as_deref();
     let shown = |path: &str| process_tree::display_path(path, home);
@@ -853,6 +967,9 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
     }
     let programs = paths(&|p| Some(shown(p.exe.as_deref()?)));
     details.add_list(PROGRAMS, Items::Paths, programs);
+    let command = first_of(row).map(|first| first.cmd.clone());
+    let command = command.filter(|command| !command.is_empty());
+    details.add_list(COMMAND, Items::Command, command);
     details
 }
 
@@ -916,7 +1033,7 @@ fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details
         Items::Paths,
         line(process.exe.as_deref().map(shown)),
     );
-    details.add_list("Command", Items::Command, line(Some(process.cmd.clone())));
+    details.add_list(COMMAND, Items::Command, line(Some(process.cmd.clone())));
     details
 }
 

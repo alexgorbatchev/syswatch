@@ -66,6 +66,11 @@ impl<K: 'static> Finder<K> {
         });
     }
 
+    /// Look for this.
+    pub fn look_for(&self, text: &str, cx: &mut App) {
+        self.field.update(cx, |field, cx| field.set_text(text, cx));
+    }
+
     /// Whether it has the keys.
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.field.read(cx).focus().is_focused(window)

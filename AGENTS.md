@@ -110,7 +110,8 @@ over SSH, with their own commands or with a copy of the CLI.
   what it scrolls.
 - Give details of every row the same heading: name, kind and an (i) that explains the
   kind. Nothing in them comes and goes as use changes. Show a row's own tree, with paths
-  and facts in the tooltips of its rows. Fold it by its shape alone
+  and facts in the tooltips of its rows, but never a command, which cannot be copied there:
+  the details have it with a button. Double-clicking a row of that tree drills down to it. Fold it by its shape alone
   (`crates/core/src/folds.rs`): programs that only started the next, and workers of one
   program. Never fold the list, places, containers or computers.
 - Find rows as fzf finds lines (`crates/core/src/finder.rs`): flat, best first, names

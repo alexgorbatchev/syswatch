@@ -92,6 +92,8 @@ pub(super) fn of_row(
                 None => named(&found.title, found.kind.name(), cx),
             };
             let meters = own(&found.used, used.as_ref(), &cx.theme().colors);
+            // What is in a tooltip cannot be copied.
+            let found = found.clone().without_command();
             let more: Details = match computer {
                 // Its programs are its rows, a press away.
                 Some(_) => found.without_programs(),

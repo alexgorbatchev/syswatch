@@ -51,6 +51,8 @@ enum Do {
     Point(f32, f32),
     /// Press it there.
     Pick(f32, f32),
+    /// Press it there twice.
+    Twice(f32, f32),
     /// Rest until tooltips show.
     Rest,
 }
@@ -192,8 +194,9 @@ fn main() -> anyhow::Result<()> {
                 Do::Width(width) => cx.update(|cx| {
                     set.update(cx, |set, cx| set.set_details_width(px(width), cx));
                 }),
-                Do::Point(x, y) => point_at((x, y), false, handle, &mut cx)?,
-                Do::Pick(x, y) => point_at((x, y), true, handle, &mut cx)?,
+                Do::Point(x, y) => point_at((x, y), 0, handle, &mut cx)?,
+                Do::Pick(x, y) => point_at((x, y), 1, handle, &mut cx)?,
+                Do::Twice(x, y) => point_at((x, y), 2, handle, &mut cx)?,
                 Do::Rest => cx.advance_clock(Duration::from_secs(1)),
                 Do::Measured(name, number) => {
                     let monitor: Entity<Monitor> = cx.update(|cx| {
@@ -274,7 +277,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn states() -> Vec<State> {
-    use Do::{Ask, Host, Measured, Offer, Past, Pick, Point, Press, Rest, Run, Type, Width};
+    use Do::{Ask, Host, Measured, Offer, Past, Pick, Point, Press, Rest, Run, Twice, Type, Width};
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
     let toggle = || Run(Command::Move(Step::Toggle));
     let next = || Run(Command::Move(Step::Next(1)));
@@ -349,6 +352,24 @@ fn states() -> Vec<State> {
             dark,
             LARGE,
             vec![Point(1190., 558.), Rest],
+        ),
+        (
+            "details-command",
+            dark,
+            LARGE,
+            vec![Run(Command::Find), Type("python3"), Press("enter")],
+        ),
+        (
+            "details-command-below",
+            light,
+            (820., 1100.),
+            vec![Run(Command::Find), Type("python3"), Press("enter")],
+        ),
+        (
+            "details-program",
+            dark,
+            LARGE,
+            vec![Twice(1150., 532.), Twice(1150., 506.)],
         ),
         (
             "details-unfolded",
@@ -586,15 +607,19 @@ fn states() -> Vec<State> {
             vec![first(), toggle(), next(), Run(Command::Menu)],
         ),
         (
-            "row-menu-copy",
+            "row-menu-process",
             light,
             LARGE,
             vec![
                 first(),
                 toggle(),
                 next(),
+                toggle(),
+                next(),
+                toggle(),
+                next(),
+                next(),
                 Run(Command::Menu),
-                Press("down down down down right"),
             ],
         ),
         (
@@ -847,7 +872,7 @@ fn example_minute(
 
 fn point_at(
     (x, y): (f32, f32),
-    press: bool,
+    presses: usize,
     window: AnyWindowHandle,
     cx: &mut HeadlessAppContext,
 ) -> anyhow::Result<()> {
@@ -862,20 +887,22 @@ fn point_at(
         pressed_button: None,
         modifiers,
     })];
-    if press {
+    for click_count in 1..=presses {
         events.push(PlatformInput::MouseDown(gpui::MouseDownEvent {
             button,
             position,
             modifiers,
-            click_count: 1,
+            click_count,
             first_mouse: false,
         }));
         events.push(PlatformInput::MouseUp(gpui::MouseUpEvent {
             button,
             position,
             modifiers,
-            click_count: 1,
+            click_count,
         }));
+    }
+    if presses > 0 {
         // Away again, so that only what was picked is marked.
         events.push(PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position: gpui::point(px(1.), px(1.)),

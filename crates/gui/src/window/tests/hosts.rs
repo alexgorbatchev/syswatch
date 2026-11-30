@@ -288,7 +288,7 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     // Its files are not here, so none are opened.
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    assert!(item("Copy", cx).is_some());
+    assert!(item("Copy Name", cx).is_some());
     assert!(item("Open Folder", cx).is_none());
     kill("2 Processes", "Force Quit", cx);
     type_keys("tab tab enter", cx);

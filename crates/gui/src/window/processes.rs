@@ -19,7 +19,7 @@ use syswatch_core::order::Sort;
 use syswatch_core::panels::RowUse;
 use syswatch_core::process_tree::{ForestCache, RowKey, Step, TreeState};
 use syswatch_core::procs::{
-    self, branches_below, main_tone, Kind, ProcessRow, ProcessTable, Span, Subject,
+    self, branches_below, main_tone, Kind, Offer, ProcessRow, ProcessTable, Span, Subject,
 };
 use syswatch_core::row_history::{look, RowTotals};
 use syswatch_core::series::Series;
@@ -82,6 +82,7 @@ pub struct Processes {
     held: Option<Held>,
     finder: Option<Finder<RowKey>>,
     preferences: Entity<Preferences>,
+    trail: details::Trail<RowKey>,
 }
 
 /// What rows are in the order of while they are not to move.
@@ -112,6 +113,7 @@ impl Held {
 /// A row's menu: what it was opened on, even when rows move meanwhile.
 struct RowMenu {
     subject: Subject,
+    offer: Offer,
     /// Counts openings.
     number: u64,
     /// Where it is to open. Told once: a list that comes back on screen would open
@@ -157,6 +159,7 @@ impl Processes {
             held: None,
             finder: None,
             preferences,
+            trail: details::Trail::default(),
         };
         this.refresh(cx);
         this
@@ -316,6 +319,48 @@ impl Processes {
         }
     }
 
+    /// Look for rows with this name.
+    pub(super) fn look_for(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.find(Command::Find, window, cx);
+        if let Some(finder) = &self.finder {
+            finder.look_for(name, cx);
+        }
+    }
+
+    /// Show a row where it is in the tree.
+    fn show_row(&mut self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(finder) = self.finder.take() {
+            finder.close(window, cx);
+        }
+        self.tree.choose(key.clone());
+        self.open_branches_over(cx);
+        self.rebuild(cx);
+        self.reveal();
+    }
+
+    /// Show a row that the selected one led to.
+    pub(super) fn drill(&mut self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
+        let monitor = self.monitor.read(cx);
+        let known = |snap: &Rc<Snapshot>| procs::about(snap, &monitor.forests.get(snap), key);
+        // It may have ended.
+        if monitor.shown().and_then(known).is_none() {
+            return;
+        }
+        if let Some(from) = self.tree.selected.clone() {
+            let name = self.table.details.title.clone();
+            self.trail.go(from, name, key.clone());
+        }
+        self.show_row(key, window, cx);
+    }
+
+    /// Show the row that led to the selected one again.
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.tree.selected.clone();
+        if let Some(from) = now.and_then(|now| self.trail.leave(&now)) {
+            self.show_row(&from, window, cx);
+        }
+    }
+
     /// Apply a selection command and keep the selection in view.
     pub fn run(&mut self, command: Command, cx: &mut Context<Self>) {
         self.refresh(cx);
@@ -403,8 +448,19 @@ impl Processes {
             self.select(row, Press::Alone, cx);
         }
         let number = self.menu.as_ref().map_or(0, |menu| menu.number) + 1;
+        let monitor = self.monitor.read(cx);
+        let keys: Vec<_> = self
+            .table
+            .chosen
+            .iter()
+            .map(|at| self.table.rows[*at].key.clone())
+            .collect();
+        let offer = monitor
+            .shown()
+            .map(|snap| procs::offer(snap, &monitor.forests.get(snap), &keys));
         self.menu = self.table.subject.clone().map(|subject| RowMenu {
             subject,
+            offer: offer.unwrap_or_default(),
             number,
             at: Some(at),
         });
@@ -433,7 +489,7 @@ impl Processes {
             // What was there then may be something else now.
             end: monitor.is_live() && monitor.look().is_none(),
         };
-        row_menu::menu(&menu.subject, allowed, &cx.entity())
+        row_menu::menu(&menu.subject, &menu.offer, allowed, &cx.entity())
     }
 
     fn visible_rows(&self) -> usize {
@@ -459,6 +515,20 @@ impl Processes {
                     change(&mut this.details);
                     cx.notify();
                 });
+            }),
+            drill: {
+                let this = cx.entity();
+                Rc::new(move |_, _, key, window, cx| {
+                    this.update(cx, |this, cx| this.drill(key, window, cx));
+                })
+            },
+            back: self.tree.selected.as_ref().and_then(|now| {
+                let (_, name) = self.trail.back(now)?;
+                let this = cx.entity();
+                let back = move |window: &mut Window, cx: &mut App| {
+                    this.update(cx, |this, cx| this.back(window, cx));
+                };
+                Some((name.to_owned().into(), Rc::new(back) as _))
             }),
         }
     }

@@ -114,9 +114,9 @@ fn a_menu_does_not_open_again_when_its_list_comes_back(cx: &mut TestAppContext) 
     assert_eq!(shown(&view, cx), View::Cpu);
     cx.simulate_keystrokes("1");
     cx.run_until_parked();
-    assert!(item("Copy", cx).is_none());
+    assert!(item("Copy Name", cx).is_none());
     press(0, &view, cx);
-    assert!(item("Copy", cx).is_some());
+    assert!(item("Copy Name", cx).is_some());
 }
 
 #[gpui::test]
@@ -124,7 +124,7 @@ fn the_menu_key_waits_for_processes(cx: &mut TestAppContext) {
     let (_, _, cx) = open(cx, None);
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    assert!(item("Copy", cx).is_none());
+    assert!(item("Copy Name", cx).is_none());
 }
 
 #[gpui::test]
@@ -162,17 +162,26 @@ fn a_process_offers_everything_known_about_it(cx: &mut TestAppContext) {
         })
         .expect("the helper");
     for (label, text) in [
-        ("Name", "helper"),
-        ("PID", "101"),
-        ("Command", "/usr/bin/helper --flag"),
-        ("Program Path", "/usr/bin/helper"),
-        ("Folder Path", "/work/repo00"),
+        ("Copy Name", "helper"),
+        ("Copy PID", "101"),
+        ("Copy Command", "/usr/bin/helper --flag"),
+        ("Copy Program Path", "/usr/bin/helper"),
+        ("Copy Folder Path", "/work/repo00"),
     ] {
         press(helper, &view, cx);
         assert!(item("Expand", cx).is_none(), "it does not open");
-        choose("Copy", cx);
         choose(label, cx);
         assert_eq!(copied(cx).as_deref(), Some(text));
+    }
+    press(helper, &view, cx);
+    choose("Copy Details", cx);
+    let told = copied(cx).unwrap();
+    for line in [
+        "helper (Process)",
+        "PID: 101",
+        "Command: /usr/bin/helper --flag",
+    ] {
+        assert!(told.lines().any(|told| told == line), "{told}");
     }
     press(helper, &view, cx);
     choose("Open Folder", cx);
@@ -207,9 +216,8 @@ fn a_path_is_copied_whole(cx: &mut TestAppContext) {
     for (label, path) in [("/trees/repo", "/trees/repo"), ("two", "/trees/repo/two")] {
         let row = labelled(label, cx);
         press(row, &view, cx);
-        choose("Copy", cx);
-        assert!(item("Name", cx).is_none() && item("Folder Path", cx).is_none());
-        choose("Path", cx);
+        assert!(item("Copy Name", cx).is_none() && item("Copy Folder Path", cx).is_none());
+        choose("Copy Path", cx);
         assert_eq!(copied(cx).as_deref(), Some(path));
     }
 }
@@ -224,11 +232,72 @@ fn a_group_offers_only_what_it_has(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(snap));
     press(0, &view, cx);
     assert!(item("Open Folder", cx).is_none());
-    choose("Copy", cx);
-    assert!(item("Name", cx).is_some());
-    for label in ["PID", "Command", "Program Path", "Folder Path"] {
+    assert!(item("Copy Name", cx).is_some() && item("Copy PIDs", cx).is_some());
+    for label in [
+        "Copy PID",
+        "Copy Program Path",
+        "Copy Folder Path",
+        "Show Parent",
+    ] {
         assert!(item(label, cx).is_none(), "{label}");
     }
+    choose("Copy PIDs", cx);
+    assert_eq!(copied(cx).as_deref(), Some("100 101"));
+}
+
+#[gpui::test]
+fn several_rows_are_copied_together(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(3)));
+    cx.simulate_keystrokes("shift-down");
+    for (label, text) in [
+        ("Copy Names", "owner/repo00\nowner/repo01"),
+        ("Copy PIDs", "100 101 102 103"),
+    ] {
+        press(0, &view, cx);
+        choose(label, cx);
+        assert_eq!(copied(cx).as_deref(), Some(text));
+    }
+}
+
+#[gpui::test]
+fn the_menu_leads_to_the_parent_and_to_rows_of_the_same_name(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(3)));
+    press(0, &view, cx);
+    choose("Expand All", cx);
+    let at = |pid: u32, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let rows = &view.processes().read(cx).table().rows;
+            rows.iter()
+                .position(|row| row.pid == Some(pid))
+                .expect("a process")
+        })
+    };
+    let helper = at(101, cx);
+    press(helper, &view, cx);
+    choose("Show Parent", cx);
+    let chosen = view.read_with(cx, |view, cx| {
+        view.processes().read(cx).table().subject.clone().unwrap()
+    });
+    assert_eq!(chosen.targets[0].pid, 100);
+    // And back, as from anything that was drilled down to.
+    let back = cx.debug_bounds("details-back").expect("a way back");
+    cx.simulate_click(back.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selected(&view, cx), "helper");
+    let helper = at(101, cx);
+    press(helper, &view, cx);
+    choose("Find by This Name", cx);
+    assert!(cx.debug_bounds("finder").is_some());
+    let found = view.read_with(cx, |view, cx| {
+        let rows = &view.processes().read(cx).table().rows;
+        rows.iter().map(|row| row.text()).collect::<Vec<_>>()
+    });
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found.iter().all(|row| row.ends_with("helper")));
+    // It has the keys.
+    cx.simulate_input("zz");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("found-none").is_some());
 }
 
 /// A child to end, reaped with the test.

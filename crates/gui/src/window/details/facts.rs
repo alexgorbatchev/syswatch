@@ -7,10 +7,13 @@ use ely_core::typography::Ellipsis;
 use gpui::{div, prelude::*, px, AnyElement, App, Axis, Div, FontWeight, Pixels, SharedString};
 use syswatch_core::procs::{Details, Fact, Items, List};
 
-use super::tiles::well;
+use super::tiles::{well, INSET};
 use super::{column, cut_at_start, thumb, State, APART};
 use crate::components::quiet;
+use crate::layout::LINE as LINE_OF_TEXT;
 
+/// A line of a command.
+const WRAPPED: Pixels = px(16.);
 /// A fact's line.
 const LINE: Pixels = px(24.);
 /// The most characters of a fact told in half the width.
@@ -30,9 +33,60 @@ pub(super) fn all_known(details: &Details, state: &State, cx: &App) -> Div {
                 .overflow_x_hidden()
                 .overflow_y_scroll()
                 .track_scroll(&state.page)
-                .child(known(details, cx)),
+                .child(
+                    column()
+                        .gap(APART)
+                        .children(
+                            details
+                                .command()
+                                .map(|text| command(text, div().child(text.to_owned()), cx)),
+                        )
+                        .child(known(&details.clone().without_command(), cx)),
+                ),
         )
         .child(thumb(bar, px(0.)))
+}
+
+/// A command line and a button that copies it.
+fn command(text: &str, shown: Div, cx: &App) -> Div {
+    let theme = cx.theme();
+    column()
+        .debug_selector(|| "details-command".into())
+        .gap_1()
+        .text_size(theme.text_size(TextSize::Xs))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(LINE_OF_TEXT)
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.colors.fg_muted)
+                .child("Command")
+                // Its sign ends where what is under it does.
+                .child(
+                    div()
+                        .mr(px(-6.))
+                        .child(CopyButton::new("copy-command", text.to_owned())),
+                ),
+        )
+        .child(well(cx).child(shown.line_height(WRAPPED)))
+}
+
+/// The same over a tree, of which so many lines are in view.
+pub(super) fn command_of_tree(text: &str, state: &State, lines: usize, cx: &App) -> Div {
+    let bar = Scrollbar::new("command-bar", &state.command, Axis::Vertical);
+    let scrolled = div()
+        .id("command")
+        .max_h(WRAPPED * lines as f32)
+        .overflow_y_scroll()
+        .track_scroll(&state.command)
+        .child(text.to_owned());
+    let shown = div()
+        .relative()
+        .child(scrolled)
+        .child(div().absolute().top_0().bottom_0().right(-INSET).child(bar));
+    command(text, shown, cx).flex_none()
 }
 
 /// Facts in two columns, those that are too long on lines of their own, and then where

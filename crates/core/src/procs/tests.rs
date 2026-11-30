@@ -604,6 +604,88 @@ fn rows_that_tell_the_same_do_not_change_places() {
 }
 
 #[test]
+fn a_program_has_the_command_of_the_process_that_started_the_others() {
+    let mut snap = machine();
+    let tool = |row: &TreeRow<'_>| row.label == "zed" && row.count == 3;
+    let found = details_for(&snap, tool);
+    assert_eq!(found.command(), Some("/usr/bin/zed --flag"));
+    assert_eq!(found.clone().without_command().command(), None);
+    let repository = details_for(&snap, |row| row.label == "owner/repo");
+    assert_eq!(repository.command(), None, "a place runs nothing");
+    // Two that nothing of it started.
+    let lost = snap
+        .procs
+        .iter_mut()
+        .filter(|process| process.name != "zed");
+    for process in lost {
+        process.ppid = 1;
+    }
+    let found = details_for(&snap, |row| row.label == "rust-analyzer" && row.count == 2);
+    assert_eq!(found.command(), None);
+}
+
+#[test]
+fn rows_offer_what_can_be_copied_of_them() {
+    let mut snap = machine();
+    let pid = snap
+        .procs
+        .iter()
+        .find(|process| process.name == "rust-analyzer")
+        .unwrap()
+        .pid;
+    let forest = Forest::new(&snap);
+    let all = ProcessTable::expanded(&snap).rows;
+    let key = |wanted: &dyn Fn(&ProcessRow) -> bool| {
+        all.iter()
+            .find(|row| wanted(row))
+            .expect("a row")
+            .key
+            .clone()
+    };
+    let offer = |keys: &[RowKey]| super::offer(&snap, &forest, keys);
+    let text = |offer: &Offer, label: &str| {
+        let found = offer.copies.iter().find(|(name, _)| *name == label);
+        found.map(|(_, text)| text.clone())
+    };
+    let process = offer(&[key(&|row| row.pid == Some(pid))]);
+    let labels: Vec<_> = process.copies.iter().map(|(label, _)| *label).collect();
+    assert_eq!(
+        labels[..4],
+        ["Copy Name", "Copy PID", "Copy Command", "Copy Program Path"]
+    );
+    assert_eq!(text(&process, "Copy PID"), Some(pid.to_string()));
+    let details = text(&process, "Copy Details").unwrap();
+    assert!(
+        details.starts_with("rust-analyzer (Process)\nCPU: "),
+        "{details}"
+    );
+    assert!(matches!(process.parent, Some(RowKey::Process(..))));
+    let container = offer(&[key(&|row| matches!(row.key, RowKey::Container(_)))]);
+    assert_eq!(
+        text(&container, "Copy Container ID").as_deref(),
+        Some("abcdef123456789")
+    );
+    assert_eq!(container.parent, None);
+    let tool = offer(&[key(&|row| row.text() == "zed" && row.count == 3)]);
+    assert_eq!(
+        text(&tool, "Copy Command").as_deref(),
+        Some("/usr/bin/zed --flag")
+    );
+    assert_eq!(
+        text(&tool, "Copy PIDs").map(|pids| pids.split(' ').count()),
+        Some(3)
+    );
+    let several = offer(&[
+        key(&|row| row.text() == "zed"),
+        key(&|row| row.text() == "Docker"),
+    ]);
+    assert!(text(&several, "Copy Names").unwrap().contains("Docker"));
+    assert_eq!(several.copies.len(), 2);
+    assert_eq!(offer(&[]), Offer::default());
+    snap.procs.clear();
+}
+
+#[test]
 fn a_row_tells_the_branches_it_is_in() {
     let snap = machine();
     let forest = Forest::new(&snap);
@@ -806,7 +888,6 @@ fn a_group_stands_for_its_processes() {
     let found = subject_of(&snap, |row| row.text() == "owner/repo");
     let pids: BTreeSet<_> = found.targets.iter().map(|target| target.pid).collect();
     assert_eq!(pids, BTreeSet::from([10, 11, 12]));
-    assert_eq!((found.pid, found.command), (None, None));
     assert_eq!(found.executable, None, "it runs two programs");
     assert_eq!(found.folder.as_deref(), Some("/work/repo"));
     assert_eq!(found.open, Some(true));
@@ -842,18 +923,13 @@ fn a_process_stands_for_itself() {
             name: "rust-analyzer".into()
         }]
     );
-    assert_eq!(found.pid, Some(11));
-    assert_eq!(
-        found.command.as_deref(),
-        Some("/usr/bin/rust-analyzer --flag")
-    );
     assert_eq!(found.folder.as_deref(), Some("/work/repo/sub"));
     assert_eq!(found.open, None);
 
     snap.procs[1].exe = Some("/opt/worker (deleted)".into());
     snap.procs[1].cmd.clear();
     let found = subject_of(&snap, |row| row.pid == Some(11));
-    assert_eq!((found.executable, found.command), (None, None));
+    assert_eq!(found.executable, None);
 }
 
 #[test]

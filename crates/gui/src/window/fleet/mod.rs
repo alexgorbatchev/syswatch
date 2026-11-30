@@ -15,7 +15,7 @@ use gpui_components::Sections as Headers;
 use syswatch_core::fleet::{Key, Machine, State, Subject, Table};
 use syswatch_core::order::Order;
 use syswatch_core::process_tree::{ForestCache, Step};
-use syswatch_core::procs;
+use syswatch_core::procs::{self, Offer};
 use syswatch_core::signal::Signal;
 
 use crate::command::Command;
@@ -77,6 +77,7 @@ pub struct Fleet {
     held: Option<HashMap<String, Held>>,
     finder: Option<Finder<Key>>,
     preferences: Entity<Preferences>,
+    trail: details::Trail<Key>,
 }
 
 impl EventEmitter<Asked> for Fleet {}
@@ -116,6 +117,7 @@ impl Fleet {
             held: None,
             finder: None,
             preferences,
+            trail: details::Trail::default(),
         }
     }
 
@@ -260,6 +262,42 @@ impl Fleet {
         }
     }
 
+    /// Look for rows with this name.
+    pub(super) fn look_for(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.find(Command::Find, window, cx);
+        if let Some(finder) = &self.finder {
+            finder.look_for(name, cx);
+        }
+    }
+
+    /// Show a row where it is in the tree.
+    fn show_row(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(finder) = self.finder.take() {
+            finder.close(window, cx);
+        }
+        self.state.choose(key.clone());
+        self.with_machines(cx, |machines, this| this.state.reveal(machines, key));
+        self.rebuild(cx);
+        self.reveal();
+    }
+
+    /// Show a row that the selected one led to.
+    pub(super) fn drill(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(from) = self.state.selected.clone() {
+            let name = self.table.details.title.clone();
+            self.trail.go(from, name, key.clone());
+        }
+        self.show_row(&key, window, cx);
+    }
+
+    /// Show the row that led to the selected one again.
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.state.selected.clone();
+        if let Some(from) = now.and_then(|now| self.trail.leave(&now)) {
+            self.show_row(&from, window, cx);
+        }
+    }
+
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.due = None;
         if !self.active {
@@ -383,6 +421,27 @@ impl Fleet {
                     cx.notify();
                 });
             }),
+            drill: {
+                let (this, work) = (cx.entity(), self.state.selected.clone());
+                Rc::new(move |id, computer, row, window, cx| {
+                    let Some(id) = id.map(str::to_owned) else {
+                        return;
+                    };
+                    let key = match (&work, computer) {
+                        (Some(Key::Work(work)), true) => Key::Host(work.clone(), id),
+                        _ => Key::Row(id, row.clone()),
+                    };
+                    this.update(cx, |this, cx| this.drill(key, window, cx));
+                })
+            },
+            back: self.state.selected.as_ref().and_then(|now| {
+                let (_, name) = self.trail.back(now)?;
+                let this = cx.entity();
+                let back = move |window: &mut Window, cx: &mut App| {
+                    this.update(cx, |this, cx| this.back(window, cx));
+                };
+                Some((name.to_owned().into(), Rc::new(back) as _))
+            }),
         }
     }
 
@@ -421,13 +480,52 @@ impl Fleet {
         self.rebuild(cx);
     }
 
+    /// What the chosen rows offer.
+    fn offer(&self, cx: &App) -> Offer {
+        let Some(subject) = &self.table.subject else {
+            return Offer::default();
+        };
+        let chosen = self.table.chosen.iter().map(|at| &self.table.rows[*at]);
+        // PIDs and all else are of one machine.
+        let known = match subject.on.as_slice() {
+            [on] => self.columns.iter().position(|(_, id)| id == &on.id),
+            _ => None,
+        };
+        let mut offer = known
+            .and_then(|at| {
+                let keys: Vec<_> = chosen
+                    .clone()
+                    .filter_map(|row| row.own[at].clone())
+                    .collect();
+                let id = &self.columns[at].1;
+                let member = self.members.iter().find(|member| &member.id == id)?;
+                let monitor = member.monitor.read(cx);
+                let snap = monitor.latest()?;
+                Some(procs::offer(snap, &monitor.forests.get(snap), &keys))
+            })
+            .unwrap_or_default();
+        let names = match (subject.rows, &subject.path) {
+            (1, Some(path)) => ("Copy Path", path.clone()),
+            (1, None) => ("Copy Name", subject.label.clone()),
+            _ => {
+                let names: Vec<_> = chosen.map(|row| row.text()).collect();
+                ("Copy Names", names.join("\n"))
+            }
+        };
+        // As the list calls them.
+        offer.copies.splice(..offer.copies.len().min(1), [names]);
+        offer
+    }
+
     fn open_menu(&mut self, row: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
         if !self.table.chosen.contains(&row) {
             self.select(row, Press::Alone, cx);
         }
         let number = self.menu.as_ref().map_or(0, |menu| menu.number) + 1;
+        let offer = self.offer(cx);
         self.menu = self.table.subject.clone().map(|subject| list::RowMenu {
             subject,
+            offer,
             number,
             at: Some(at),
         });

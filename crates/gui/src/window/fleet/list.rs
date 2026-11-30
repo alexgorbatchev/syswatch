@@ -6,13 +6,14 @@ use ely_core::layout::Scrollbar;
 use ely_core::primitives::IconName;
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Axis, ClipboardItem, Context, Entity, FontWeight, Hsla,
-    Pixels, Point, ScrollStrategy, Window,
+    div, prelude::*, px, AnyElement, App, Axis, Context, Entity, FontWeight, Hsla, Pixels, Point,
+    ScrollStrategy, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, MenuItem, TreeRow};
 use syswatch_core::fleet::{Key, Row, Share, Subject, Table};
 use syswatch_core::order::{HostSort, Sort};
 use syswatch_core::panels::RowUse;
+use syswatch_core::procs::Offer;
 use syswatch_core::series::Series;
 use syswatch_core::signal::Signal;
 use syswatch_core::tone::Tone;
@@ -27,6 +28,7 @@ use crate::window::ending;
 use crate::window::finder;
 use crate::window::head::{self, Head};
 use crate::window::processes::{characters, key_menu_place, row_label, row_line, Press, ADVANCE};
+use crate::window::row_menu;
 use crate::window::section::{self, Glows, Sections};
 
 const COUNT: Pixels = px(84.);
@@ -45,6 +47,7 @@ const NAMES: Pixels = px(320.);
 /// A row's menu: what it was opened on, even when rows move meanwhile.
 pub(super) struct RowMenu {
     pub subject: Subject,
+    pub offer: Offer,
     /// Counts openings.
     pub number: u64,
     /// Where it is to open. Told once: a list that comes back on screen would open
@@ -284,7 +287,7 @@ impl Fleet {
     }
 
     fn menu(&self, cx: &mut Context<Self>) -> Menu {
-        let Some(RowMenu { subject, .. }) = &self.menu else {
+        let Some(RowMenu { subject, offer, .. }) = &self.menu else {
             return Menu::new();
         };
         let this = cx.entity();
@@ -307,16 +310,21 @@ impl Fleet {
                 });
             menu = menu.item(item);
         }
+        menu = row_menu::copies(menu.separator(), &offer.copies);
         if subject.rows == 1 {
-            let (label, name) = match &subject.path {
-                Some(path) => ("Copy Path", path.clone()),
-                None => ("Copy Name", subject.label.clone()),
-            };
-            menu = menu.item(MenuItem::new(label).icon(IconName::Copy).on_click(
-                move |_, cx: &mut App| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
-                },
-            ));
+            let (view, name) = (this.clone(), subject.label.clone());
+            let find = MenuItem::new("Find by This Name").icon(IconName::Search);
+            menu = menu.separator().item(find.on_click(move |window, cx| {
+                view.update(cx, |view, cx| view.look_for(&name, window, cx));
+            }));
+        }
+        if let (Some(parent), [on]) = (offer.parent.clone(), subject.on.as_slice()) {
+            let (view, key) = (this.clone(), Key::Row(on.id.clone(), parent));
+            let show = MenuItem::new("Show Parent").icon(IconName::ArrowUp);
+            menu = menu.item(show.on_click(move |window, cx| {
+                let key = key.clone();
+                view.update(cx, |view, cx| view.drill(key, window, cx));
+            }));
         }
         let asked = subject.clone();
         let ask = move |signal: Signal, cx: &mut App| {
@@ -324,11 +332,7 @@ impl Fleet {
             this.update(cx, |_, cx| cx.emit(Asked::End { signal, subject }));
         };
         let targets = subject.on.iter().flat_map(|on| &on.targets);
-        // Several rows of several machines have nothing else in common.
-        if subject.rows == 1 || subject.on.len() == 1 {
-            menu = menu.separator();
-        }
-        menu.item(ending::item(targets, true, ask))
+        menu.separator().item(ending::item(targets, true, ask))
     }
 
     /// The sections of the rows, lit where the pointer is.

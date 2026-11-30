@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use ely_core::primitives::IconName;
-use gpui::{App, ClipboardItem, Entity};
+use gpui::{App, ClipboardItem, Entity, Window};
 use gpui_components::{Menu, MenuItem};
-use syswatch_core::procs::Subject;
+use syswatch_core::procs::{Offer, Subject};
 use syswatch_core::signal::Signal;
 
 use super::ending;
@@ -40,7 +40,12 @@ const FILES: &str = if cfg!(target_os = "macos") {
     "Files"
 };
 
-pub(super) fn menu(subject: &Subject, allowed: Allowed, view: &Entity<Processes>) -> Menu {
+pub(super) fn menu(
+    subject: &Subject,
+    offer: &Offer,
+    allowed: Allowed,
+    view: &Entity<Processes>,
+) -> Menu {
     let mut menu = Menu::new();
     let ask = {
         let (view, subject) = (view.clone(), subject.clone());
@@ -51,7 +56,11 @@ pub(super) fn menu(subject: &Subject, allowed: Allowed, view: &Entity<Processes>
     };
     let targets = subject.targets.iter();
     if subject.rows > 1 {
-        return menu.item(ending::item(targets, allowed.end, ask));
+        return copies(menu, &offer.copies).separator().item(ending::item(
+            targets,
+            allowed.end,
+            ask,
+        ));
     }
     if let Some(open) = subject.open {
         let item = |label: &'static str, expanded: bool, all: bool| {
@@ -69,7 +78,25 @@ pub(super) fn menu(subject: &Subject, allowed: Allowed, view: &Entity<Processes>
             .item(item("Collapse All", false, true))
             .separator();
     }
-    menu = menu.item(MenuItem::submenu("Copy", copies(subject)).icon(IconName::Copy));
+    menu = copies(menu, &offer.copies).separator();
+    let find = {
+        let (view, name) = (view.clone(), subject.label.clone());
+        move |window: &mut Window, cx: &mut App| {
+            view.update(cx, |view, cx| view.look_for(&name, window, cx));
+        }
+    };
+    menu = menu.item(
+        MenuItem::new("Find by This Name")
+            .icon(IconName::Search)
+            .on_click(find),
+    );
+    if let Some(parent) = offer.parent.clone() {
+        let view = view.clone();
+        let item = MenuItem::new("Show Parent").icon(IconName::ArrowUp);
+        menu = menu.item(item.on_click(move |window, cx| {
+            view.update(cx, |view, cx| view.drill(&parent, window, cx));
+        }));
+    }
     if allowed.files {
         let item = |label: String, icon: IconName, asked: Asked| {
             let view = view.clone();
@@ -87,7 +114,7 @@ pub(super) fn menu(subject: &Subject, allowed: Allowed, view: &Entity<Processes>
         if let Some(program) = &subject.executable {
             menu = menu.item(item(
                 format!("Show Program in {FILES}"),
-                IconName::Search,
+                IconName::FileText,
                 Asked::Reveal(program.into()),
             ));
         }
@@ -96,20 +123,17 @@ pub(super) fn menu(subject: &Subject, allowed: Allowed, view: &Entity<Processes>
         .item(ending::item(targets, allowed.end, ask))
 }
 
-fn copies(subject: &Subject) -> Menu {
-    let item = |menu: Menu, label: &'static str, text: Option<String>| match text {
-        None => menu,
-        Some(text) => menu.item(MenuItem::new(label).on_click(move |_, cx: &mut App| {
+/// With what can be copied.
+pub(super) fn copies(mut menu: Menu, copies: &[(&'static str, String)]) -> Menu {
+    for (at, (label, text)) in copies.iter().enumerate() {
+        let text = text.clone();
+        let item = MenuItem::new(*label).on_click(move |_, cx: &mut App| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-        })),
-    };
-    // Of a path, only all of it is worth copying.
-    if let Some(path) = subject.key.path() {
-        return item(Menu::new(), "Path", Some(path.to_owned()));
+        });
+        menu = menu.item(match at {
+            0 => item.icon(IconName::Copy),
+            _ => item,
+        });
     }
-    let menu = item(Menu::new(), "Name", Some(subject.label.clone()));
-    let menu = item(menu, "PID", subject.pid.map(|pid| pid.to_string()));
-    let menu = item(menu, "Command", subject.command.clone());
-    let menu = item(menu, "Program Path", subject.executable.clone());
-    item(menu, "Folder Path", subject.folder.clone())
+    menu
 }

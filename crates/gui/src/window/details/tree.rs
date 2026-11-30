@@ -151,7 +151,7 @@ pub(super) fn tree(
         colors: colors.clone(),
     });
     let (labelled, cells, toggled) = (lines.clone(), lines.clone(), lines.clone());
-    let toggle = labels.clone();
+    let (toggle, drill, drilled) = (labels.clone(), labels.clone(), lines.clone());
     let tree = ColumnTree::new("inside", lines.iter().map(tree_row).collect::<Vec<_>>())
         .title(title, move |title| {
             title.pl(INSET).text_size(small).text_color(quiet)
@@ -174,6 +174,8 @@ pub(super) fn tree(
         .row_height(ROW)
         .track_scroll(&state.tree)
         .on_toggle(move |at, _, _, cx| toggle.toggle(&toggled[at], cx))
+        .activates_branches(true)
+        .on_activate(move |at, window, cx| drill.drill(&drilled[at], window, cx))
         .size_full();
     column().child(
         div()
@@ -207,6 +209,14 @@ impl Labels {
                 cx,
             ),
         }
+    }
+
+    /// Show the row instead of the one it is in.
+    fn drill(&self, line: &Line, window: &mut Window, cx: &mut App) {
+        let machine = line.machine.as_ref().or(self.machine.as_ref());
+        let computer = line.computer.is_some();
+        let key = &line.folded.row.key;
+        (self.source.drill)(machine.map(String::as_str), computer, key, window, cx);
     }
 
     /// Shows programs that each started the next one by one, or as one again.

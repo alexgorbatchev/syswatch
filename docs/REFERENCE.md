@@ -63,13 +63,20 @@ or under it in windows less than 960 pixels wide. The first row is selected at f
 ## Row menu
 
 Right-click a row to select it and open its menu. Right-click one of several selected
-rows for a menu of them all, which signals their processes.
+rows for a menu of them all, which copies their names and PIDs and signals their
+processes.
 
 | Item | Does |
 | :--- | :--- |
 | Expand, Collapse | Opens or closes the row |
 | Expand All, Collapse All | Does the same to every row under it |
-| Copy | Copies the name, or the PID, command, program path or folder path where the row has one |
+| Copy Name, Copy Path | Copies the row's name, or the whole path it stands for |
+| Copy PID, Copy PIDs | Copies the PID, or those of all its processes with spaces between them |
+| Copy Command | Copies the command line of the process, or of the one that started all others of a program |
+| Copy Program Path, Copy Folder Path, Copy Container ID | Copies these where the row has one |
+| Copy Details | Copies all that the details tell, as lines of text |
+| Find by This Name | Finds rows with the name |
+| Show Parent | Selects the process that started this one |
 | Open Folder | Opens the process's working directory, or the folder, checkout or only checkout the row stands for |
 | Show Program in Files (Finder on macOS) | Shows the one program the row's processes run, while it is still on disk |
 | Kill | Sends a signal to every process in the row, or in all selected rows |
@@ -415,7 +422,9 @@ is shown stays where it is as use changes.
   past.
 - **Rows with rows in them**: the same tree as the list's, of that row alone, with what
   repeats folded. Point at a row in it for its lines, path and facts, and at the (i) for
-  the row's own.
+  the row's own. Double-click one to go on from there: it is selected in the list, and an
+  arrow before its name leads back. A program also has the command of the process that
+  started all others of it, if one did.
   - Programs that each started only the next are one row, `just › +2 › cargo`, with what
     all of them use. Point at it for the PID of each and what it uses itself. `+2`, or the
     arrows where all names fit, show them one by one, and the arrows fold them again. One
@@ -423,10 +432,10 @@ is shown stays where it is as use changes.
   - Processes that are all a program has, with its name, are one closed row, `rustc ×4`.
   - Repositories, checkouts, folders, containers and computers never fold, and the list
     never folds anything.
-- **A process**: its PID, parent, owning tool and user; its state, GPU, disk activity and
+- **A process**: its whole command, with a button that copies it; its PID, parent, owning tool and user; its state, GPU, disk activity and
   threads; peak, swapped and reserved memory; how long it has run; its repository,
-  container, folder, program and whole command. Paths show what they end with over where
-  that is; point at one, or at a command, for a button that copies it whole.
+  container, folder and program. Paths show what they end with over where that is; point
+  at one for a button that copies it whole.
 - **Several rows**: the same for all of them, each process counted once though one row
   holds another.
 - **All Hosts**: a row on several hosts has a row for each, which opens to that host's

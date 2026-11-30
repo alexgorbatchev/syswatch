@@ -9,12 +9,13 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use ely_core::buttons::IconButton;
 use ely_core::layout::{resize_edge, Scrollbar};
 use ely_core::primitives::{Icon, IconName};
-use ely_core::theme::{ActiveTheme as _, IconSize, TextSize};
+use ely_core::theme::{ActiveTheme as _, ControlSize, IconSize, TextSize};
 use gpui::{
     div, prelude::*, px, App, Axis, CursorStyle, Div, DragMoveEvent, EmptyView, Entity, FontWeight,
-    Pixels, ScrollHandle, UniformListScrollHandle, Window,
+    Pixels, ScrollHandle, SharedString, UniformListScrollHandle, Window,
 };
 use syswatch_core::folds::Folds;
 use syswatch_core::panels::RowUse;
@@ -24,7 +25,7 @@ use syswatch_core::procs::{Details, ProcessRow};
 use crate::components::{glyph, quiet, Panel};
 use crate::layout::{self, DETAILS_BELOW, GAP, PANEL_PADDING, ROW};
 use crate::preferences::Preferences;
-use facts::{all_known, known};
+use facts::{all_known, command_of_tree, known};
 use tiles::{meters, tiles, HIGH, LOW};
 use tip::tip;
 
@@ -35,6 +36,9 @@ const APART: Pixels = px(12.);
 const SUMMARY: Pixels = px(330.);
 const NARROW_SUMMARY: Pixels = px(280.);
 const NARROW: Pixels = px(800.);
+/// How much of a command is shown at once, over a tree.
+const COMMAND_LINES: usize = 3;
+const COMMAND_LINES_BELOW: usize = 1;
 /// Icons are wider than their size.
 const ICON: Pixels = px(20.);
 
@@ -126,6 +130,7 @@ fn resize(
 #[derive(Default)]
 pub(super) struct State {
     page: ScrollHandle,
+    command: ScrollHandle,
     tree: UniformListScrollHandle,
     /// What was opened, closed and unfolded, by machine where it is of several.
     folds: HashMap<Option<String>, Folds>,
@@ -154,6 +159,8 @@ type Recent = Rc<dyn Fn(Option<&str>, &RowKey, &App) -> Option<RowUse>>;
 type About = Rc<dyn Fn(Option<&str>, &RowKey, &App) -> Option<Details>>;
 type Inside = Rc<dyn Fn(&str, &RowKey, &App) -> Vec<ProcessRow>>;
 type Change = Rc<dyn Fn(&dyn Fn(&mut State), &mut App)>;
+type Drill = Rc<dyn Fn(Option<&str>, bool, &RowKey, &mut Window, &mut App)>;
+type Back = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Where details learn more of a row, by its machine among several.
 #[derive(Clone)]
@@ -166,6 +173,51 @@ pub(super) struct Source {
     pub inside: Inside,
     /// Changes what details keep.
     pub change: Change,
+    /// Shows a row of the tree instead, by its machine among several, or that machine's
+    /// row.
+    pub drill: Drill,
+    /// Goes back to the row that this one was come to from, and what that is called.
+    pub back: Option<(SharedString, Back)>,
+}
+
+/// The rows gone through to the one that is shown.
+#[derive(Debug)]
+pub(super) struct Trail<K>(Vec<Step<K>>);
+
+#[derive(Debug)]
+struct Step<K> {
+    from: K,
+    name: String,
+    to: K,
+}
+
+impl<K> Default for Trail<K> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<K: PartialEq> Trail<K> {
+    /// Go from a row, which has this name, to another.
+    pub fn go(&mut self, from: K, name: String, to: K) {
+        if self.back(&from).is_none() {
+            // It was come to another way.
+            self.0.clear();
+        }
+        self.0.push(Step { from, name, to });
+    }
+
+    /// The row that this one was come to from, and its name.
+    pub fn back(&self, now: &K) -> Option<(&K, &str)> {
+        let last = self.0.last().filter(|last| &last.to == now)?;
+        Some((&last.from, &last.name))
+    }
+
+    /// Go back there.
+    pub fn leave(&mut self, now: &K) -> Option<K> {
+        self.back(now)?;
+        Some(self.0.pop()?.from)
+    }
 }
 
 /// `list` with its details.
@@ -180,7 +232,19 @@ pub(super) fn with(
 ) -> Div {
     let contents = match details.machines.is_empty() && details.tree.is_empty() {
         true => all_known(details, state, cx),
-        false => tree::tree(details, state, &source, room.name(), cx),
+        false => {
+            let lines = match room.sidebar {
+                Some(_) => COMMAND_LINES,
+                None => COMMAND_LINES_BELOW,
+            };
+            let command = details.command();
+            let command = command.map(|text| command_of_tree(text, state, lines, cx));
+            let tree = tree::tree(details, state, &source, room.name(), cx);
+            column()
+                .gap_2()
+                .children(command)
+                .child(tree.flex_1().min_h_0())
+        }
     };
     let tiles = |height| tiles(meters(details, &source, cx), height, cx);
     let panel = Panel::new("Details").headless();
@@ -195,7 +259,7 @@ pub(super) fn with(
                     .flex_none()
                     .w(sidebar)
                     .h_full()
-                    .child(heading(details, cx))
+                    .child(heading(details, &source, cx))
                     .child(tiles(LOW).flex_none())
                     .child(contents.flex_1().min_h_0()),
             ),
@@ -215,7 +279,7 @@ pub(super) fn with(
                                 .flex_none()
                                 .w(room.summary())
                                 .gap_2()
-                                .child(heading(details, cx))
+                                .child(heading(details, &source, cx))
                                 .child(tiles(HIGH)),
                         )
                         .child(contents.flex_1().min_w_0().h_full()),
@@ -250,10 +314,11 @@ fn thumb(bar: Scrollbar, top: Pixels) -> Div {
 }
 
 /// The row's icon, its name and what sort of thing it is.
-fn heading(details: &Details, cx: &App) -> Div {
+fn heading(details: &Details, source: &Source, cx: &App) -> Div {
     let theme = cx.theme();
     let colors = &theme.colors;
-    let more = Rc::new(details.without_programs());
+    // What is in a tooltip cannot be copied.
+    let more = Rc::new(details.without_programs().without_command());
     let kind = div()
         .id("details-kind")
         .debug_selector(|| "details-kind".into())
@@ -281,6 +346,19 @@ fn heading(details: &Details, cx: &App) -> Div {
         .flex_none()
         .items_center()
         .gap_2()
+        .children(source.back.clone().map(|(name, back)| {
+            div()
+                .debug_selector(|| "details-back".into())
+                .flex_none()
+                .ml(px(-6.))
+                .my(px(-4.))
+                .child(
+                    IconButton::new("details-back", IconName::ChevronLeft)
+                        .size(ControlSize::Sm)
+                        .tooltip(format!("Back to {name}"))
+                        .on_click(move |_, window, cx| back(window, cx)),
+                )
+        }))
         .children(details.icon.map(|icon| {
             div()
                 .debug_selector(|| "details-icon".into())
@@ -320,6 +398,25 @@ mod tests {
         let [narrow, wide] = [px(1.), px(0.)].map(|less| Room::new(NARROW - less, px(360.)));
         assert!(narrow.summary() < wide.summary());
         assert!(narrow.name() > wide.name());
+    }
+
+    #[test]
+    fn a_trail_leads_back_where_it_was_followed() {
+        let mut trail = Trail::default();
+        assert_eq!(trail.back(&1), None);
+        trail.go(1, "one".into(), 2);
+        trail.go(2, "two".into(), 3);
+        assert_eq!(trail.back(&3), Some((&2, "two")));
+        assert_eq!(trail.back(&9), None, "another row was chosen");
+        assert_eq!(trail.leave(&9), None);
+        assert_eq!(trail.leave(&3), Some(2));
+        assert_eq!(trail.leave(&2), Some(1));
+        assert_eq!(trail.leave(&1), None);
+        trail.go(1, "one".into(), 2);
+        trail.go(7, "seven".into(), 8);
+        assert_eq!(trail.leave(&8), Some(7));
+        assert_eq!(trail.leave(&7), None, "from elsewhere");
+        assert_eq!(trail.back(&2), None, "that is long ago");
     }
 
     #[test]
