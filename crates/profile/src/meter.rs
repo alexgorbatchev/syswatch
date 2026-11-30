@@ -1,7 +1,8 @@
 //! CPU time and allocations of the thread that does the work.
 //!
-//! CPU time does not pass while other programs run instead, and of several runs
-//! the least disturbed one counts, so a busy computer measures much the same.
+//! CPU time does not pass while other programs run instead. They still take caches and
+//! share cores, so work is compared to other work done right before and after it, and of
+//! several runs the one in the middle counts.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -73,16 +74,21 @@ pub fn cost(work: impl FnOnce()) -> Cost {
     }
 }
 
-/// The least of what `runs` of `work` took.
-pub fn least(runs: usize, mut work: impl FnMut()) -> Cost {
-    let costs = (0..runs).map(|_| cost(&mut work));
-    costs
-        .reduce(|least, one| Cost {
-            time: least.time.min(one.time),
-            allocations: least.allocations.min(one.allocations),
-        })
-        .expect("at least one run")
-}
+/// How often work to compare to is done before other work, and after it.
+const BESIDE: u32 = 8;
+
+/// A file to read, and the microseconds it took to read 400 times. Not one of this
+/// process, which take the longer the more threads it has.
+const SMALL_FILE: &str = if cfg!(target_os = "linux") {
+    "/proc/1/stat"
+} else {
+    "/etc/hosts"
+};
+const READS: u64 = if cfg!(target_os = "linux") {
+    2_600
+} else {
+    2_900
+};
 
 /// Work to compare others to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +103,7 @@ impl Reference {
     /// What it took on the computer budgets were set on.
     fn known(self) -> Duration {
         match self {
-            Self::System => Duration::from_micros(2_900),
+            Self::System => Duration::from_micros(READS),
             Self::Memory => Duration::from_micros(1_120),
         }
     }
@@ -106,12 +112,7 @@ impl Reference {
         match self {
             Self::System => {
                 for _ in 0..400 {
-                    let own = if cfg!(target_os = "linux") {
-                        "/proc/self/stat"
-                    } else {
-                        "/etc/hosts"
-                    };
-                    black_box(std::fs::read(own).is_ok());
+                    black_box(std::fs::read(SMALL_FILE).is_ok());
                 }
             }
             Self::Memory => {
@@ -128,10 +129,27 @@ impl Reference {
         }
     }
 
-    /// How many times as long as on that computer this one takes.
-    pub fn slowness(self) -> f64 {
-        let took = least(100, || self.run()).time;
-        took.as_secs_f64() / self.known().as_secs_f64()
+    /// How many times as long as on that computer it takes now.
+    fn slowness(self) -> f64 {
+        let took = cost(|| (0..BESIDE).for_each(|_| self.run())).time;
+        took.as_secs_f64() / f64::from(BESIDE) / self.known().as_secs_f64()
+    }
+
+    /// What `runs` of some work like this would take there, and how many times as long
+    /// they took.
+    pub fn compare(self, runs: usize, mut run: impl FnMut() -> Cost) -> (Cost, f64) {
+        let mut costs: Vec<(Duration, f64, u64)> = (0..runs.max(1))
+            .map(|_| {
+                let before = self.slowness();
+                let cost = run();
+                let slowness = (before + self.slowness()) / 2.;
+                (cost.time.div_f64(slowness), slowness, cost.allocations)
+            })
+            .collect();
+        let allocations = costs.iter().map(|one| one.2).min().unwrap_or_default();
+        costs.sort_by_key(|one| one.0);
+        let (time, slowness, _) = costs[costs.len() / 2];
+        (Cost { time, allocations }, slowness)
     }
 }
 
@@ -174,15 +192,28 @@ mod tests {
     }
 
     #[test]
-    fn the_least_disturbed_run_counts() {
+    fn the_run_in_the_middle_counts_and_the_fewest_allocations() {
         let mut run = 0;
-        let cost = least(3, || {
+        let (cost, slowness) = Reference::Memory.compare(3, || {
             run += 1;
-            if run != 2 {
-                black_box(vec![String::from("more"); 10]);
+            Cost {
+                time: Duration::from_secs([1, 900, 30][run - 1]),
+                allocations: [9, 7, 8][run - 1],
             }
         });
-        assert_eq!((run, cost.allocations), (3, 0));
+        assert_eq!((run, cost.allocations), (3, 7));
+        let took = cost.time.as_secs_f64() * slowness;
+        assert!((took - 30.).abs() < 0.01, "{took}");
+    }
+
+    #[test]
+    fn a_slow_moment_is_no_excuse_and_no_offence() {
+        // Work that is the reference itself takes what it is known to.
+        for reference in [Reference::System, Reference::Memory] {
+            let (cost, _) = reference.compare(5, || cost(|| reference.run()));
+            let share = cost.time.as_secs_f64() / reference.known().as_secs_f64();
+            assert!((0.4..2.5).contains(&share), "{share}");
+        }
     }
 
     #[test]

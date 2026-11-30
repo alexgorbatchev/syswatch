@@ -30,7 +30,7 @@ pub struct Size {
     pub hosts: usize,
     /// Threads that only wait, as a machine has many of.
     pub threads: usize,
-    /// How often it is done; the least disturbed time counts.
+    /// How often it is done.
     pub runs: usize,
 }
 
@@ -77,7 +77,7 @@ fn sampling(size: Size) -> anyhow::Result<Row> {
     let mut collector = Collector::new(1000, Probes::APP);
     let mut now = Instant::now();
     let processes = processes();
-    let cycle = least(size.runs, || {
+    let (cost, slowness) = Reference::System.compare(size.runs, || {
         cost(|| {
             for _ in 0..machine::SCAN {
                 now += SECOND;
@@ -92,8 +92,8 @@ fn sampling(size: Size) -> anyhow::Result<Row> {
     Ok(Row {
         name: format!("Sampling this computer ({processes} processes)"),
         every: SECOND * machine::SCAN as u32,
-        like: Reference::System,
-        cost: cycle,
+        cost,
+        slowness,
         budget: Budget {
             time: SAMPLING + SAMPLING_PROCESS * processes,
             allocations: None,
@@ -126,16 +126,6 @@ fn processes() -> u32 {
     }
 }
 
-fn least(runs: usize, mut run: impl FnMut() -> Cost) -> Cost {
-    let mut least = run();
-    for _ in 1..runs {
-        let one = run();
-        least.time = least.time.min(one.time);
-        least.allocations = least.allocations.min(one.allocations);
-    }
-    least
-}
-
 /// Taking samples in and drawing them.
 fn drawing(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
     let mut app = App::open(size, text)?;
@@ -161,11 +151,11 @@ fn drawing(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
         app.show(view)?;
         // What is drawn for the first time is not drawn again.
         app.seconds(SECONDS);
-        let cost = least(size.runs, || app.seconds(SECONDS));
+        let (cost, slowness) = Reference::Memory.compare(size.runs, || app.seconds(SECONDS));
         rows.push(Row {
             name: format!("{name} ({} processes a machine)", size.processes),
             every: SECOND,
-            like: Reference::Memory,
+            slowness,
             cost: Cost {
                 time: cost.time / SECONDS as u32,
                 allocations: cost.allocations / SECONDS,
