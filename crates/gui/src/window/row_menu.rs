@@ -46,7 +46,6 @@ pub(super) fn menu(
     allowed: Allowed,
     view: &Entity<Processes>,
 ) -> Menu {
-    let mut menu = Menu::new();
     let ask = {
         let (view, subject) = (view.clone(), subject.clone());
         move |signal, cx: &mut App| {
@@ -55,12 +54,11 @@ pub(super) fn menu(
         }
     };
     let targets = subject.targets.iter();
+    let mut menu = Menu::new()
+        .item(ending::item(targets, allowed.end, ask))
+        .separator();
     if subject.rows > 1 {
-        return copies(menu, &offer.copies).separator().item(ending::item(
-            targets,
-            allowed.end,
-            ask,
-        ));
+        return copies(menu, &offer.copies);
     }
     if let Some(open) = subject.open {
         let item = |label: &'static str, expanded: bool, all: bool| {
@@ -119,8 +117,7 @@ pub(super) fn menu(
             ));
         }
     }
-    menu.separator()
-        .item(ending::item(targets, allowed.end, ask))
+    menu
 }
 
 /// With what can be copied.

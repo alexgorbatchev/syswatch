@@ -292,7 +292,15 @@ impl Fleet {
         };
         let this = cx.entity();
         let row = &subject.row;
-        let mut menu = Menu::new();
+        let (view, asked) = (this.clone(), subject.clone());
+        let ask = move |signal: Signal, cx: &mut App| {
+            let subject = Box::new(asked.clone());
+            view.update(cx, |_, cx| cx.emit(Asked::End { signal, subject }));
+        };
+        let targets = subject.on.iter().flat_map(|on| &on.targets);
+        let mut menu = Menu::new()
+            .item(ending::item(targets, true, ask))
+            .separator();
         if row.expandable && subject.rows == 1 {
             let (view, key, expanded) = (this.clone(), row.key.clone(), row.expanded);
             let label = if expanded { "Collapse" } else { "Expand" };
@@ -310,7 +318,11 @@ impl Fleet {
                 });
             menu = menu.item(item);
         }
-        menu = row_menu::copies(menu.separator(), &offer.copies);
+        // Several rows of several machines are ended and copied, nothing else.
+        if (row.expandable && subject.rows == 1) || subject.on.len() == 1 {
+            menu = menu.separator();
+        }
+        menu = row_menu::copies(menu, &offer.copies);
         if subject.rows == 1 {
             let (view, name) = (this.clone(), subject.label.clone());
             let find = MenuItem::new("Find by This Name").icon(IconName::Search);
@@ -326,13 +338,7 @@ impl Fleet {
                 view.update(cx, |view, cx| view.drill(key, window, cx));
             }));
         }
-        let asked = subject.clone();
-        let ask = move |signal: Signal, cx: &mut App| {
-            let subject = Box::new(asked.clone());
-            this.update(cx, |_, cx| cx.emit(Asked::End { signal, subject }));
-        };
-        let targets = subject.on.iter().flat_map(|on| &on.targets);
-        menu.separator().item(ending::item(targets, true, ask))
+        menu
     }
 
     /// The sections of the rows, lit where the pointer is.

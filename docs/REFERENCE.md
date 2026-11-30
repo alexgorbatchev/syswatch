@@ -68,6 +68,7 @@ processes.
 
 | Item | Does |
 | :--- | :--- |
+| Kill | Sends a signal to every process in the row, or in all selected rows |
 | Expand, Collapse | Opens or closes the row |
 | Expand All, Collapse All | Does the same to every row under it |
 | Copy Name, Copy Path | Copies the row's name, or the whole path it stands for |
@@ -79,7 +80,6 @@ processes.
 | Show Parent | Selects the process that started this one |
 | Open Folder | Opens the process's working directory, or the folder, checkout or only checkout the row stands for |
 | Show Program in Files (Finder on macOS) | Shows the one program the row's processes run, while it is still on disk |
-| Kill | Sends a signal to every process in the row, or in all selected rows |
 
 Each signal has its name at the right edge, and a tooltip that says what it does and what
 programs usually do on it. It shows beside the menu once the pointer or the keyboard rests

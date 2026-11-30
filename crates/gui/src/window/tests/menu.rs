@@ -99,8 +99,8 @@ fn the_menu_has_the_keys_while_it_is_open(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("p 3");
     assert!(!monitor.read_with(cx, |monitor, _| monitor.paused()));
     assert_eq!(shown(&view, cx), View::Overview);
-    type_keys("down enter", cx);
-    assert_eq!(row_count(&view, cx), 5, "Expand comes first");
+    type_keys("down down enter", cx);
+    assert_eq!(row_count(&view, cx), 5, "Expand comes after Kill");
     cx.simulate_keystrokes("3");
     assert_eq!(shown(&view, cx), View::Memory, "keys come back");
 }
@@ -422,7 +422,7 @@ fn every_signal_is_offered(cx: &mut TestAppContext) {
 fn signals_are_named_at_the_end_and_explained(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(2)));
     press(1, &view, cx);
-    type_keys("up right", cx);
+    type_keys("down right", cx);
     let mut ends = Vec::new();
     for (label, name) in [
         ("Terminate", "SIGTERM"),

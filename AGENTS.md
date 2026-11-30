@@ -121,7 +121,7 @@ over SSH, with their own commands or with a copy of the CLI.
   narrow windows, with the first row selected at first. Their width is dragged, one for
   all lists, and kept in the settings. Never cut a host's name in
   a column header.
-- Signal processes from the Kill submenu of a row's menu, for one row or several, on
+- Signal processes from the Kill submenu, which is first in a row's menu, for one row or several, on
   every host a row is on, always after a confirmation that names how many and where
   and says what the signal does.
 - Show every row's process count, also of one. The app has no column of PIDs: they are in
