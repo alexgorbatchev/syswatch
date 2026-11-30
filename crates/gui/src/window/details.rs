@@ -562,6 +562,8 @@ impl Render for Tip {
                 .border_1()
                 .border_color(colors.border_strong)
                 .bg(colors.overlay)
+                // It is drawn outside of what has the window's font.
+                .font_family(theme.font_family.clone())
                 .text_color(colors.fg)
                 .text_size(theme.text_size(TextSize::Xs))
                 .shadow_lg()
@@ -573,6 +575,24 @@ impl Render for Tip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn tooltips_have_the_font_of_the_app(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| crate::init(cx).expect("the app"));
+        let (seen, found) = std::sync::mpsc::channel();
+        cx.add_window(move |_, _| {
+            Tip(Rc::new(move |_| {
+                let seen = seen.clone();
+                let text = gpui::canvas(
+                    move |_, window, _| seen.send(window.text_style().font_family),
+                    |_, _, _, _| (),
+                );
+                div().child(text)
+            }))
+        });
+        cx.run_until_parked();
+        assert_eq!(found.recv().expect("a tooltip"), crate::FONT);
+    }
 
     #[test]
     fn paths_are_split_before_what_they_end_with() {
