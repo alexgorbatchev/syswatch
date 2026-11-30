@@ -68,12 +68,21 @@ impl CollectorHandle {
     /// screen costs nothing and no snapshots pile up behind it.
     pub fn set_paused(&self, paused: bool) {
         self.ctrl.paused.store(paused, Ordering::Relaxed);
+        self.wake();
+    }
+
+    /// Have the worker look at its knobs now, whatever it waits for.
+    fn wake(&self) {
+        if let Some(worker) = &self.join {
+            worker.thread().unpark();
+        }
     }
 }
 
 impl Drop for CollectorHandle {
     fn drop(&mut self) {
         self.ctrl.stop.store(true, Ordering::Relaxed);
+        self.wake();
         // Do not join: a subprocess inside `sample()` is bounded by
         // `command::PERIODIC_TIMEOUT`, but quitting should never wait
         // for it. The thread dies with the process.
@@ -84,24 +93,42 @@ impl Drop for CollectorHandle {
 fn run_loop(tx: Sender<Snapshot>, ctrl: Arc<Control>, tick_ms: u64, probes: Probes) {
     let mut collector = Collector::new(tick_ms, probes);
     let tick = Duration::from_millis(tick_ms.clamp(MIN_TICK_MS, MAX_TICK_MS));
-    // Poll the control flags at this granularity so pause, tick
-    // changes and quit are picked up promptly without busy-waiting.
-    const SLICE: Duration = Duration::from_millis(50);
     // Any sooner, and the first sample would read an idle machine.
     let mut next_sample = Instant::now() + sysinfo::MINIMUM_CPU_UPDATE_INTERVAL;
     loop {
         if ctrl.stop.load(Ordering::Relaxed) {
             return;
         }
-        let now = Instant::now();
-        if now < next_sample || ctrl.paused.load(Ordering::Relaxed) {
-            std::thread::sleep(SLICE.min(next_sample.saturating_duration_since(now).max(SLICE)));
-            continue;
+        let paused = ctrl.paused.load(Ordering::Relaxed);
+        // A turned knob ends either wait, so nothing is looked at meanwhile.
+        match wait(Instant::now(), next_sample, paused) {
+            Wait::UntilTold => std::thread::park(),
+            Wait::For(due_in) => std::thread::park_timeout(due_in),
+            Wait::No => {
+                if !deliver(&tx, collector.sample()) {
+                    return;
+                }
+                next_sample = Instant::now() + tick;
+            }
         }
-        if !deliver(&tx, collector.sample()) {
-            return;
-        }
-        next_sample = Instant::now() + tick;
+    }
+}
+
+/// What the worker waits for before its next sample.
+#[derive(Debug, PartialEq, Eq)]
+enum Wait {
+    /// It is paused.
+    UntilTold,
+    /// The sample is due in this long.
+    For(Duration),
+    No,
+}
+
+fn wait(now: Instant, next_sample: Instant, paused: bool) -> Wait {
+    match next_sample.checked_duration_since(now) {
+        _ if paused => Wait::UntilTold,
+        Some(due_in) if !due_in.is_zero() => Wait::For(due_in),
+        _ => Wait::No,
     }
 }
 
@@ -153,6 +180,30 @@ mod tests {
             handle.snapshots().try_recv().is_err(),
             "paused worker kept sampling"
         );
+    }
+
+    #[test]
+    fn a_resumed_worker_samples_again() {
+        let handle = CollectorHandle::spawn(100, Probes::PROCESSES);
+        first(&handle);
+        handle.set_paused(true);
+        std::thread::sleep(Duration::from_millis(400));
+        while handle.snapshots().try_recv().is_ok() {}
+        handle.set_paused(false);
+        first(&handle);
+    }
+
+    /// It sleeps through to its sample instead of waking to look at its knobs.
+    #[test]
+    fn a_worker_waits_until_its_sample_is_due() {
+        let now = Instant::now();
+        let second = Duration::from_secs(1);
+        assert_eq!(wait(now, now + second, false), Wait::For(second));
+        assert_eq!(wait(now, now, false), Wait::No);
+        assert_eq!(wait(now + second, now, false), Wait::No);
+        for due in [now, now + second] {
+            assert_eq!(wait(now, due, true), Wait::UntilTold);
+        }
     }
 
     #[test]
