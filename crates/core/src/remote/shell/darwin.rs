@@ -162,16 +162,17 @@ fn memory(vm: &str, sysctl: &str, page: u64, total: u64) -> MemTick {
             .and_then(|rest| rest.trim().trim_end_matches('.').parse::<u64>().ok())
             .unwrap_or_default()
     };
-    // Counted as the local collector counts them.
-    let (speculative, compressed) = (
-        pages("Pages speculative"),
-        pages("Pages occupied by compressor"),
-    );
-    let used = pages("Pages active") + pages("Pages wired down") + compressed + speculative;
+    // Counted as the local collector counts them, which is what has no file behind
+    // it. `vm_stat` leaves what is speculative out of what is free.
+    let used = pages("Anonymous pages").saturating_sub(pages("Pages purgeable"))
+        + pages("Pages wired down")
+        + pages("Pages occupied by compressor");
     let used = (used * page).min(total);
-    let available =
-        pages("Pages free") + speculative + pages("Pages inactive") + pages("Pages purgeable");
-    let available = (available.saturating_sub(compressed) * page).min(total);
+    let available = pages("Pages active")
+        + pages("Pages inactive")
+        + pages("Pages free")
+        + pages("Pages speculative");
+    let available = (available * page).min(total);
     // `total = 2048.00M  used = 1024.50M  free = …`
     let swap = |key: &str| {
         let usage = value(sysctl, "vm.swapusage")?;
@@ -401,13 +402,15 @@ mod tests {
         let mem = memory(
             "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n\
              Pages free:      100.\nPages active:   1000.\nPages wired down:  500.\n\
-             Pages occupied by compressor:  250.\nPages speculative: 50.\n",
+             Pages occupied by compressor:  250.\nPages speculative: 50.\n\
+             Pages inactive: 700.\nPages purgeable: 30.\nAnonymous pages: 600.\n",
             "vm.swapusage: total = 2048.00M  used = 512.50M  free = 1535.50M  (encrypted)\n\
              kern.memorystatus_vm_pressure_level: 2\n",
             16384,
             64 * 1024 * 1024,
         );
-        assert_eq!(mem.used_bytes, 1800 * 16384);
+        assert_eq!(mem.used_bytes, (600 - 30 + 500 + 250) * 16384);
+        assert_eq!(mem.available_bytes, (1000 + 700 + 100 + 50) * 16384);
         assert_eq!(mem.swap_used_bytes, 537_395_200);
         assert_eq!(mem.pressure_level, Some(MemPressureLevel::Warning));
         assert_eq!(
