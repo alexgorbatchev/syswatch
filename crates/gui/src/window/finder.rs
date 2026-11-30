@@ -102,27 +102,27 @@ pub(super) fn field<K: 'static>(finder: Option<&Finder<K>>, cx: &App) -> Div {
     };
     let close = ask(Command::Unfind);
     let quiet = cx.theme().colors.fg_subtle;
-    space
-        .gap_1()
-        .child(
-            div()
-                .key_context("Finder")
-                .debug_selector(|| "finder".into())
-                .w(FIELD)
-                .child(
-                    Input::new(&finder.field)
-                        .size(ControlSize::Sm)
-                        .prefix(Icon::new(IconName::Search).size(IconSize::Sm).color(quiet)),
-                ),
-        )
-        .child(
-            div().debug_selector(|| "unfind".into()).child(
-                IconButton::new("unfind", IconName::X)
-                    .size(ControlSize::Sm)
-                    .tooltip("Show all (Esc)")
-                    .on_click(move |_, window, cx| close(window, cx)),
+    let icon = Icon::new(IconName::Search).size(IconSize::Sm).color(quiet);
+    // As far from the end as from the top.
+    let close = div().debug_selector(|| "unfind".into()).mr(px(-11.)).child(
+        IconButton::new("unfind", IconName::X)
+            .size(ControlSize::Sm)
+            .tooltip("Show all (Esc)")
+            .on_click(move |_, window, cx| close(window, cx)),
+    );
+    space.child(
+        div()
+            .key_context("Finder")
+            .debug_selector(|| "finder".into())
+            .w(FIELD)
+            .child(
+                // Its button is inside of its frame at this size.
+                Input::new(&finder.field)
+                    .size(ControlSize::Md)
+                    .prefix(icon)
+                    .suffix(close),
             ),
-        )
+    )
 }
 
 /// What a list that finds nothing says.

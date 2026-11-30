@@ -123,7 +123,10 @@ fn escape_goes_back_to_what_was_selected(cx: &mut TestAppContext) {
     cx.simulate_input("repo07");
     cx.run_until_parked();
     assert_ne!(names(&view, cx), all);
-    let close = cx.debug_bounds("unfind").unwrap().center();
+    let field = cx.debug_bounds("finder").unwrap();
+    let close = cx.debug_bounds("unfind").unwrap();
+    assert!(field.contains(&close.origin) && field.contains(&close.bottom_right()));
+    let close = close.center();
     cx.simulate_click(close, Modifiers::none());
     cx.run_until_parked();
     assert_eq!((names(&view, cx), at(&view, cx)), (all, Some(2)));
