@@ -14,6 +14,7 @@ use syswatch_core::format;
 use syswatch_core::process_tree::{RowKey, Step, TreeState};
 use syswatch_core::procs::{self, branches_below, Kind, ProcessRow, ProcessTable, Span, Subject};
 use syswatch_core::row_history::look;
+use syswatch_core::series::Series;
 use syswatch_core::tone::Tone;
 
 use super::details;
@@ -515,19 +516,31 @@ impl Painter {
             Cell::MemoryLine => (used.memory, row.memory.tone, Hue::Memory),
             _ => (used.cpu, row.tone(), Hue::Cpu),
         };
-        // What uses little stays quiet, as its label does.
-        let color = match on {
-            Tone::Idle | Tone::Muted if self.table.chosen.contains(&at) => self.colors.fg_subtle,
-            Tone::Idle | Tone::Muted => self.colors.border_strong,
-            _ => hue.color(&self.colors),
-        };
-        div()
-            .w_full()
-            .pl_3()
-            .h(ROW - px(8.))
-            .child(chart([Trace::up(series, color)], None))
-            .into_any_element()
+        let chosen = self.table.chosen.contains(&at);
+        row_line(series, on, hue, chosen, &self.colors)
     }
+}
+
+/// What a row used over time.
+pub(super) fn row_line(
+    series: Series,
+    on: Tone,
+    hue: Hue,
+    chosen: bool,
+    colors: &Palette,
+) -> AnyElement {
+    // What uses little stays quiet, as its label does.
+    let color = match on {
+        Tone::Idle | Tone::Muted if chosen => colors.fg_subtle,
+        Tone::Idle | Tone::Muted => colors.border_strong,
+        _ => hue.color(colors),
+    };
+    div()
+        .w_full()
+        .pl_3()
+        .h(ROW - px(8.))
+        .child(chart([Trace::up(series, color)], None))
+        .into_any_element()
 }
 
 fn tree_row(row: &ProcessRow) -> TreeRow {

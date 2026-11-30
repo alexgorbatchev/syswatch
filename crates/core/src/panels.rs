@@ -384,6 +384,42 @@ impl RowUse {
             memory: shares(&|used| used.memory as f64 / total.max(1) as f64),
         }
     }
+
+    /// The memory of one row on several machines, each with its history, the row of its
+    /// own tree and its memory, of what they have together.
+    pub fn memory_together(parts: &[(&History, &RowKey, u64)]) -> Series {
+        let axes: Vec<_> = parts.iter().filter_map(|part| part.0.axis()).collect();
+        let Some(axis) = axes.iter().max_by_key(|axis| axis.covers()) else {
+            return Series::fixed([], 0.0, 1.0);
+        };
+        // Each machine has a clock of its own, and is measured at its own times.
+        let used: Vec<Vec<(Duration, u64)>> = parts
+            .iter()
+            .filter_map(|(history, key, _)| {
+                let until = history.newest()?;
+                let used = history.row(key).into_iter();
+                let ago = |t| until.duration_since(t).unwrap_or_default();
+                Some(used.map(|(t, used)| (ago(t), used.memory)).collect())
+            })
+            .collect();
+        let then = |ago: Duration| -> u64 {
+            let last = |used: &Vec<(Duration, u64)>| {
+                let began = used.partition_point(|one| one.0 >= ago);
+                used[..began].last().map_or(0, |one| one.1)
+            };
+            used.iter().map(last).sum()
+        };
+        let total: u64 = parts.iter().map(|part| part.2).sum();
+        let longest = used.iter().max_by_key(|used| used.len());
+        let points = longest.into_iter().flatten().filter_map(|(ago, _)| {
+            let share = then(*ago) as f64 / total.max(1) as f64;
+            Some((
+                axis.place(axis.until.checked_sub(*ago)?)?,
+                perceptual(share),
+            ))
+        });
+        Series::fixed(points, 0.0, 1.0)
+    }
 }
 
 #[cfg(test)]

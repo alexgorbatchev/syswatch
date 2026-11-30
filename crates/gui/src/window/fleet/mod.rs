@@ -232,7 +232,7 @@ impl Fleet {
         let (about, machine) = (find.clone(), self.table.details.machine.clone());
         let this = cx.entity();
         details::Source {
-            recent: Rc::new(move |id, key, cx| Some(find(id?)?.read(cx).recent(key))),
+            recent: Rc::new(move |id, key, cx| Some(find(id?)?.read(cx).recent_now(key))),
             about: Rc::new(move |key, cx| {
                 let monitor = about(machine.as_deref()?)?;
                 let monitor = monitor.read(cx);

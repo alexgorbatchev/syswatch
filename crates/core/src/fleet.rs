@@ -68,6 +68,8 @@ pub struct Row {
     /// CPU on each machine, in the order of the machines; `None` where it does
     /// not run.
     pub cpu: Vec<Option<Share>>,
+    /// The row of each machine's own tree, in the same order.
+    pub own: Vec<Option<RowKey>>,
     pub memory: Span,
     pub expandable: bool,
     pub expanded: bool,
@@ -362,8 +364,10 @@ impl Table {
         for work in &works {
             let rank = work.rank();
             let mut shares = vec![None; machines.len()];
+            let mut own = vec![None; machines.len()];
             for (at, group) in &work.on {
                 shares[*at] = Some(share(&group.totals));
+                own[*at] = Some(RowKey::Group(group.key.clone()));
             }
             let key = Key::Work(work.key.clone());
             let expanded = state.is_expanded(&key);
@@ -385,6 +389,7 @@ impl Table {
                     label,
                     count: work.on.iter().map(|(_, group)| group.members.len()).sum(),
                     cpu: shares,
+                    own,
                     memory: memory(work.on.iter().map(|(_, group)| group.totals.mem_rss).sum()),
                     expandable: true,
                     expanded,
@@ -479,10 +484,12 @@ fn on_machine<'a>(
     state: &State,
 ) {
     let machine = &machines[at];
-    let only = |share: Share| {
+    let only = |totals: &Totals, key: &RowKey| {
         let mut shares = vec![None; machines.len()];
-        shares[at] = Some(share);
-        shares
+        let mut own = vec![None; machines.len()];
+        shares[at] = Some(share(totals));
+        own[at] = Some(key.clone());
+        (shares, own)
     };
     let key = Key::Host(work.key.clone(), machine.id.to_owned());
     let expanded = state.is_expanded(&key);
@@ -494,6 +501,7 @@ fn on_machine<'a>(
         text: format!("  {place}"),
         tone: Tone::Muted,
     }));
+    let (cpu, own) = only(&group.totals, &RowKey::Group(group.key.clone()));
     rows.push(Drawn {
         row: Row {
             key,
@@ -501,7 +509,8 @@ fn on_machine<'a>(
             icon: HOST,
             label,
             count: group.members.len(),
-            cpu: only(share(&group.totals)),
+            cpu,
+            own,
             memory: memory(group.totals.mem_rss),
             expandable: true,
             expanded,
@@ -541,13 +550,15 @@ fn on_machine<'a>(
             depth => depth + 1,
         };
         let expandable = row.process.is_none();
+        let (cpu, own) = only(&row.totals, &row.key);
         rows.push(Drawn {
             row: Row {
                 depth: deeper,
                 icon: row.icon,
                 label: procs::label(&row),
                 count: row.count,
-                cpu: only(share(&row.totals)),
+                cpu,
+                own,
                 memory: memory(row.totals.mem_rss),
                 expandable,
                 expanded: expandable && is_expanded(&row.key),

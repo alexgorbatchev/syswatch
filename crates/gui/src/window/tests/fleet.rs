@@ -337,6 +337,50 @@ fn the_list_fits_narrow_windows(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn rows_have_lines_where_there_is_room(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    let lines = ["fleet-line-Cpu-0", "fleet-line-Memory-0"];
+    cx.simulate_resize(size(px(2000.), px(1200.)));
+    cx.run_until_parked();
+    for line in lines {
+        assert!(cx.debug_bounds(line).is_some(), "{line}");
+    }
+    let first = table(&view, cx).rows[0].clone();
+    assert!(first.own.iter().any(Option::is_some));
+    cx.simulate_resize(size(px(900.), px(900.)));
+    cx.run_until_parked();
+    for line in lines {
+        assert!(cx.debug_bounds(line).is_none(), "{line}");
+    }
+}
+
+#[gpui::test]
+fn a_past_that_is_looked_at_changes_no_line_of_all_hosts(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    let web = monitor("web", &view, cx);
+    let key = table(&view, cx)
+        .rows
+        .iter()
+        .find_map(|row| row.own.get(1)?.clone())
+        .expect("a row of web");
+    web.update(cx, |monitor, cx| {
+        let mut next = machine(1);
+        let began = next.t;
+        let mut take = |seconds, monitor: &mut Monitor, cx: &mut Context<Monitor>| {
+            next.t = began + Duration::from_secs(seconds);
+            next.procs[0].cpu_pct = 100. + seconds as f32;
+            monitor.push(next.clone(), cx);
+        };
+        take(60, monitor, cx);
+        take(120, monitor, cx);
+        monitor.look_at(began + Duration::from_secs(60), cx);
+        assert!(monitor.look().is_some());
+        take(240, monitor, cx);
+        assert_ne!(monitor.recent(&key), monitor.recent_now(&key));
+    });
+}
+
+#[gpui::test]
 fn questions_wait_for_a_press(cx: &mut TestAppContext) {
     let lab = Lab::new(CONFIG);
     lab.write("bin/syswatch", &helper());

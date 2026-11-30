@@ -179,7 +179,8 @@ in one row, with a row for each computer under it and that computer's own tree u
 that. Local repositories match by name and directories by how they are written from the
 home directory. CPU is each computer's share of itself, so every computer has a column
 and none are added up; rows rank by the busiest. Where the columns do not fit, the
-busiest computer and its CPU are shown instead. Computers that are not connected are
+busiest computer and its CPU are shown instead. Lists with more room have the lines of
+each row, its CPU on every computer and its memory on all of them. Computers that are not connected are
 left out of the list. A row's menu shows its computer and ends its processes, on every
 computer it is on; the confirmation says how many on each.
 

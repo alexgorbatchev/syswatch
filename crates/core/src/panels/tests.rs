@@ -237,6 +237,41 @@ fn rows_are_perceptually_scaled() {
 }
 
 #[test]
+fn memory_of_several_machines_is_that_of_each_by_how_long_ago_it_was() {
+    let machine = |from: u64, seconds: &[u64], memory: u64| {
+        let mut history = History::default();
+        for second in seconds {
+            let mut snap = snap(from + second);
+            snap.procs = vec![ProcTick {
+                pid: 7,
+                name: "qemu".into(),
+                mem_rss: memory + second,
+                ..ProcTick::default()
+            }];
+            history.push(&snap);
+        }
+        history
+    };
+    // Each with its own clock.
+    let long = machine(0, &[0, 30, 60, 90, 120], 1_000);
+    let short = machine(90_000, &[0, 30], 5_000);
+    let key = RowKey::Process(7, None);
+    let one = [(&long, &key, 10_000)];
+    let alone = RowUse::memory_together(&one);
+    assert_eq!(alone, RowUse::new(&long, &key, 10_000).memory);
+    let both = [(&long, &key, 10_000), (&short, &key, 10_000)];
+    let sum = RowUse::memory_together(&both);
+    assert_eq!(sum.places, alone.places);
+    let share = |bytes: f64| (bytes / 20_000.0).sqrt();
+    let expected = [1_000., 1_030., 1_060., 1_090. + 5_000., 1_120. + 5_030.];
+    assert_eq!(sum.values.len(), expected.len());
+    for (found, bytes) in sum.values.iter().zip(expected) {
+        assert!((found - share(bytes)).abs() < 1e-6, "{:?}", sum.values);
+    }
+    assert!(RowUse::memory_together(&[]).values.is_empty());
+}
+
+#[test]
 fn a_host_is_its_readings_and_its_fullest_volume() {
     let mut snap = snap(3);
     let volume = |mount: &str, usage| DiskUsageTick {

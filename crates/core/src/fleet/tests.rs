@@ -88,6 +88,13 @@ fn rows(table: &Table) -> Vec<String> {
         .iter()
         .map(|row| {
             let cpu: Vec<_> = row.cpu.iter().map(cell).collect();
+            // The row of the tree of each machine it is on.
+            let on = |share: &Option<Share>| share.is_some();
+            assert!(row
+                .cpu
+                .iter()
+                .map(on)
+                .eq(row.own.iter().map(Option::is_some)));
             let indent = "  ".repeat(row.depth);
             format!("{indent}{} | {}", row.text(), cpu.join(" "))
         })

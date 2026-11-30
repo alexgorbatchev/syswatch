@@ -231,6 +231,16 @@ impl Monitor {
         RowUse::new(self.charts(), row, total)
     }
 
+    /// What a row used until now, whatever is shown.
+    pub fn recent_now(&self, row: &RowKey) -> RowUse {
+        RowUse::new(&self.history, row, self.memory())
+    }
+
+    /// The memory there is.
+    pub fn memory(&self) -> u64 {
+        self.latest().map_or(0, |snap| snap.mem.total_bytes)
+    }
+
     /// Take in what a connection reports.
     pub fn take(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
