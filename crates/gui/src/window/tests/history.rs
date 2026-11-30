@@ -1,11 +1,9 @@
 use std::time::{Duration, SystemTime};
 
 use syswatch_core::config::{HistorySettings, Settings, SettingsFile};
-use syswatch_core::history::Lens;
 
 use super::menu::{choose, item, kill, type_keys};
 use super::*;
-use crate::preferences::Range;
 use crate::window::cursor::Cursor;
 
 fn start() -> SystemTime {
@@ -65,10 +63,6 @@ fn pointed(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Option<f32>
     })
 }
 
-fn range(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Range {
-    view.read_with(cx, |view, cx| view.preferences.read(cx).range())
-}
-
 #[gpui::test]
 fn pointing_at_a_chart_marks_every_chart(cx: &mut TestAppContext) {
     let (view, _, cx) = open_past(cx);
@@ -87,16 +81,15 @@ fn pointing_at_a_chart_marks_every_chart(cx: &mut TestAppContext) {
 fn pressing_a_chart_shows_the_machine_as_it_was(cx: &mut TestAppContext) {
     let (view, monitor, cx) = open_past(cx);
     assert_eq!(row_count(&view, cx), 4);
-    // Sixty samples, the last one at 239.
+    // Four minutes, evenly, the last sample at 239.
     pick("cpu-chart", 0., cx);
-    assert_eq!(looked_at(&monitor, cx), Some(180), "the moment by then");
-    pick("memory-chart", 0.45, cx);
-    assert_eq!(looked_at(&monitor, cx), Some(205), "207 itself is not kept");
+    assert_eq!(looked_at(&monitor, cx), Some(0));
+    pick("memory-chart", 0.87, cx);
+    assert_eq!(looked_at(&monitor, cx), Some(205), "208 itself is not kept");
     assert_eq!(shown(&view, cx), View::Overview, "the card stays closed");
     cx.simulate_keystrokes("2");
     cx.run_until_parked();
-    // A page shows five minutes, of which there are four.
-    pick("cpu-chart", 0.39, cx);
+    pick("cpu-chart", 0.24, cx);
     assert_eq!(looked_at(&monitor, cx), Some(55));
     cx.simulate_keystrokes("1");
     assert_eq!(row_count(&view, cx), 1, "there was one repository then");
@@ -167,22 +160,22 @@ fn processes_of_the_past_cannot_be_ended(cx: &mut TestAppContext) {
 fn charts_stay_as_they_were_and_hold_the_moment(cx: &mut TestAppContext) {
     let (_, monitor, cx) = open_past(cx);
     monitor.update(cx, |monitor, cx| {
-        assert_eq!(monitor.lens(60), Lens::from(60));
+        let until = |monitor: &Monitor| monitor.charts().newest();
         monitor.look_at(at(200), cx);
-        let lens = |second| Lens {
-            samples: 60,
-            until: Some(at(second)),
-        };
-        assert_eq!(monitor.lens(60), lens(239));
         monitor.push(past(240), cx);
-        assert_eq!(monitor.lens(60), lens(239), "newer samples move nothing");
+        assert_eq!(until(monitor), Some(at(239)), "newer samples move nothing");
         monitor.step(1, cx);
-        assert_eq!(monitor.lens(60), lens(239));
+        assert_eq!(until(monitor), Some(at(239)));
         monitor.look_at(at(100), cx);
-        assert_eq!(monitor.lens(60), lens(130), "around an older moment");
+        assert_eq!(until(monitor), Some(at(239)));
+        let axis = monitor.charts().axis().unwrap();
+        assert!(axis.place(at(100)).is_some(), "it is on them");
         // The latest moment is later than what was shown.
         monitor.look_at(at(240), cx);
-        assert_eq!(monitor.lens(60), lens(240));
+        assert_eq!(until(monitor), Some(at(240)));
+        monitor.look_at_now(cx);
+        monitor.push(past(241), cx);
+        assert_eq!(until(monitor), Some(at(241)));
     });
 }
 
@@ -192,26 +185,52 @@ fn only_charts_that_go_on_end_now(cx: &mut TestAppContext) {
     let end = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let dashboard = &view.read(cx).machines[0].dashboard;
-            let cursor = Cursor::new(Lens::from(60), None, dashboard, &monitor, cx);
+            let cursor = Cursor::new(None, dashboard, &monitor, cx);
             cursor.ends(Some(Duration::from_secs(60)))
         })
     };
     assert_eq!(end(cx), ("60s ago".into(), "now".into()));
     let clock = |second| syswatch_core::format::clock(at(second));
     monitor.update(cx, |monitor, cx| monitor.look_at(at(200), cx));
-    assert_eq!(end(cx), (clock(180), clock(239)));
+    assert_eq!(end(cx), (clock(0), clock(239)));
     monitor.update(cx, |monitor, cx| {
         monitor.look_at_now(cx);
         let lost = Status::Ended("The connection was lost".into());
         monitor.take(syswatch_core::remote::Event::Status(lost), cx);
     });
-    assert_eq!(end(cx), (clock(180), clock(239)), "nothing is measured");
+    assert_eq!(end(cx), (clock(0), clock(239)), "nothing is measured");
 }
 
 #[gpui::test]
-fn groups_have_the_history_up_to_the_moment(cx: &mut TestAppContext) {
+fn what_is_older_is_marked_where_it_begins(cx: &mut TestAppContext) {
+    let (_, monitor, cx) = open_past(cx);
+    assert!(cx.debug_bounds("axis-recent").is_none(), "all is recent");
+    monitor.update(cx, |monitor, cx| {
+        for second in (240..3_600).step_by(2) {
+            let mut sample = past(60);
+            sample.t = at(second);
+            monitor.push(sample, cx);
+        }
+    });
+    cx.run_until_parked();
+    let mark = cx.debug_bounds("axis-recent").expect("a mark");
+    let chart = cx.debug_bounds("disk-chart").unwrap();
+    assert!(mark.top() >= chart.bottom());
+    let place = (mark.left() - chart.left()) / chart.size.width;
+    assert!((place - 0.45).abs() < 0.02, "{place}");
+    // A place before it is far longer ago.
+    pick("cpu-chart", 0.2, cx);
+    let early = looked_at(&monitor, cx).expect("a moment");
+    assert!((1_000..2_200).contains(&early), "{early}");
+    pick("cpu-chart", 0.6, cx);
+    let late = looked_at(&monitor, cx).expect("a moment");
+    assert!(late > 3_300, "{late}");
+}
+
+#[gpui::test]
+fn rows_have_the_history_charts_have(cx: &mut TestAppContext) {
     let (view, monitor, cx) = open_past(cx);
-    let group = view.read_with(cx, |view, cx| {
+    let key = view.read_with(cx, |view, cx| {
         let rows = &view.processes().read(cx).table().rows;
         rows.iter()
             .find(|row| row.text() == "owner/repo02")
@@ -220,28 +239,14 @@ fn groups_have_the_history_up_to_the_moment(cx: &mut TestAppContext) {
             .clone()
     });
     monitor.update(cx, |monitor, cx| {
-        assert_eq!(monitor.recent(&group).cpu.axis, 20);
-        // It began at 120; a minute is twelve moments.
+        let cpu = monitor.recent(&key).cpu;
+        // It began at 120, of 240 seconds.
+        let began = cpu.values.iter().position(|value| *value > 0.).unwrap();
+        assert!((cpu.places[began] - 0.5).abs() < 0.05, "{:?}", cpu.places);
         monitor.look_at(at(145), cx);
-        let recent = monitor.recent(&group).cpu;
-        assert_eq!((recent.values.len(), recent.axis), (12, 12));
-        let idle = recent.values.iter().filter(|value| **value == 0.).count();
-        assert_eq!(idle, 6, "{:?}", recent.values);
+        monitor.push(past(240), cx);
+        assert_eq!(monitor.recent(&key).cpu, cpu, "as charts do");
     });
-}
-
-#[gpui::test]
-fn the_range_is_chosen_in_the_toolbar(cx: &mut TestAppContext) {
-    let (view, _, cx) = open_past(cx);
-    click_on("range", cx);
-    choose("15 min", cx);
-    assert_eq!(range(&view, cx), Range::Minutes(15));
-    // A quarter of an hour, of which there are four minutes.
-    cx.simulate_resize(size(px(700.), px(700.)));
-    cx.run_until_parked();
-    click_on("range", cx);
-    choose("Auto", cx);
-    assert_eq!(range(&view, cx), Range::Auto);
 }
 
 #[gpui::test]
@@ -251,9 +256,8 @@ fn settings_are_changed_saved_and_applied(cx: &mut TestAppContext) {
     let (view, monitor, cx) = open_past(cx);
     cx.update(|_, cx| {
         let preferences = view.read(cx).preferences.clone();
-        preferences.update(cx, |preferences, cx| {
+        preferences.update(cx, |preferences, _| {
             *preferences = Preferences::new(Some(file.clone()));
-            preferences.set_range(Range::Minutes(120), cx);
         });
         crate::command::bind(cx);
     });
@@ -274,7 +278,6 @@ fn settings_are_changed_saved_and_applied(cx: &mut TestAppContext) {
         assert_eq!(monitor.recording.settings(), history);
         assert_eq!(monitor.recording.step(at(0), 1), Some(at(30)), "thinned");
     });
-    assert_eq!(range(&view, cx), Range::Auto, "two hours are not kept");
     type_keys("escape", cx);
     assert!(view.read_with(cx, |view, _| view.dialog.is_none()));
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::collect::{DiskUsageTick, FanTick, InterfaceTick, ThermalZone};
+use crate::collect::{DiskUsageTick, FanTick, InterfaceTick, ProcTick, ThermalZone};
 use std::time::SystemTime;
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -51,14 +51,14 @@ fn history(samples: u64) -> History {
 
 #[test]
 fn cpu_reports_the_machine_and_its_graph_on_a_fixed_axis() {
-    let panel = CpuPanel::new(&snap(9), &history(5), 10);
+    let panel = CpuPanel::new(&snap(9), &history(5), 300);
     assert_eq!(panel.subtitle, "AMD Ryzen 9 · 2 threads");
     assert_eq!(panel.hostname, "box");
     assert_eq!(panel.uptime, "01:01");
     assert_eq!(panel.graph.values.len(), 5);
     assert_eq!(panel.graph.ceiling, 100.0);
     assert_eq!(panel.load, [1.5, 0.0, 0.0]);
-    assert_eq!(panel.span, Some(Duration::from_secs(9)));
+    assert_eq!(panel.span, Some(Duration::from_secs(60)));
     let mut unknown = snap(0);
     unknown.cpu.per_core.clear();
     let panel = CpuPanel::new(&unknown, &History::default(), 10);
@@ -113,23 +113,23 @@ fn a_full_speed_limit_is_not_throttling() {
 #[test]
 fn memory_meters_use_their_own_denominators() {
     let mut snap = snap(9);
-    let panel = MemPanel::new(&snap, &history(3), 10);
+    let panel = MemPanel::new(&snap, &history(3), 300);
     let shares: Vec<_> = panel.meters.iter().map(|m| m.share).collect();
     assert_eq!(shares, [0.28, 0.72, 0.0]);
     assert_eq!(panel.meters[1].kind, MeterKind::Headroom);
-    assert_eq!(panel.span, Some(Duration::from_secs(9)));
+    assert_eq!(panel.span, Some(Duration::from_secs(60)));
     assert_eq!(panel.resident.ceiling, (100 * GIB) as f64);
     assert_eq!(panel.resident.average, (28 * GIB) as f64);
 
     snap.mem.swap_total_bytes = 4 * GIB;
     snap.mem.swap_used_bytes = GIB;
-    let panel = MemPanel::new(&snap, &history(3), 10);
+    let panel = MemPanel::new(&snap, &history(3), 300);
     assert_eq!(panel.meters[2].share, 0.25);
 }
 
 #[test]
 fn the_network_mirror_shares_one_ceiling_and_names_the_busiest_link() {
-    let panel = NetPanel::new(&snap(9), &history(3), 10);
+    let panel = NetPanel::new(&snap(9), &history(3), 300);
     assert_eq!(panel.interface, "lan0");
     assert_eq!(panel.interfaces_up, 2);
     assert_eq!(panel.up.current, 400.0);
@@ -139,7 +139,7 @@ fn the_network_mirror_shares_one_ceiling_and_names_the_busiest_link() {
         (interface.rx_rate, interface.tx_rate) = (0.0, 0.0);
         interface.rx_bytes = carried;
     }
-    let panel = NetPanel::new(&idle, &history(3), 10);
+    let panel = NetPanel::new(&idle, &history(3), 300);
     assert_eq!(panel.interface, "lan0");
     let offline = NetPanel::new(&Snapshot::default(), &History::default(), 10);
     assert_eq!(offline.interface, "no link");
@@ -147,11 +147,11 @@ fn the_network_mirror_shares_one_ceiling_and_names_the_busiest_link() {
 
 #[test]
 fn cores_keep_topology_order_and_their_own_history() {
-    let panel = CoresPanel::new(&snap(9), &history(4), 3);
+    let panel = CoresPanel::new(&snap(9), &history(4), 300);
     assert_eq!(panel.cores.len(), 2);
-    assert_eq!(panel.cores[0].graph.values, [0.5, 0.5, 0.5]);
+    assert_eq!(panel.cores[0].graph.values, [0.5; 4]);
     assert_eq!(panel.cores[1].graph.current, 1.0);
-    assert_eq!(panel.span, Some(Duration::from_secs(2)));
+    assert_eq!(panel.span, Some(Duration::from_secs(60)));
     let fresh = CoresPanel::new(&snap(9), &History::default(), 3);
     assert!(fresh.cores[0].graph.values.is_empty());
 }
@@ -170,13 +170,13 @@ fn disk_hides_empty_filesystems_and_names_the_largest_device() {
         disk("/proc", "proc", 0),
         disk("/big", "sda", 900),
     ];
-    let panel = DiskPanel::new(&snap, &history(3), 10);
+    let panel = DiskPanel::new(&snap, &history(3), 300);
     assert_eq!(panel.device, "sda");
     let mounts: Vec<_> = panel.volumes.iter().map(|v| v.mount.as_str()).collect();
     assert_eq!(mounts, ["/", "/big"]);
     assert_eq!(panel.read.ceiling, panel.write.ceiling);
     assert_eq!(panel.write.ceiling, 2048.0);
-    assert_eq!(panel.span, Some(Duration::from_secs(9)));
+    assert_eq!(panel.span, Some(Duration::from_secs(60)));
     assert_eq!(
         DiskPanel::new(&Snapshot::default(), &History::default(), 10).device,
         "disk"
@@ -198,20 +198,42 @@ fn a_mount_point_is_one_volume() {
         disk("/ssd", "systemd-1"),
         disk("/ssd", "sda2"),
     ];
-    let panel = DiskPanel::new(&snap, &history(3), 10);
+    let panel = DiskPanel::new(&snap, &history(3), 300);
     let mounts: Vec<_> = panel.volumes.iter().map(|v| v.mount.as_str()).collect();
     assert_eq!(mounts, ["/", "/ssd"]);
 }
 
 #[test]
 fn rows_are_perceptually_scaled() {
-    let used = [(0.0, 0), (25.0, 25), (100.0, 1)].map(|(cpu, memory)| Use { cpu, memory });
-    let row = RowUse::new(&used, 5, 100);
-    assert_eq!(row.cpu.values, [0.0, 0.5, 1.0]);
-    assert_eq!(row.memory.values, [0.0, 0.5, 0.1]);
-    assert_eq!((row.cpu.ceiling, row.cpu.axis), (1.0, 5));
+    let mut history = History::default();
+    for (second, cpu) in [(0, 0.0), (3, 100.0), (6, 400.0)] {
+        let mut snap = snap(second);
+        snap.cpu.per_core = vec![0.0; 4];
+        snap.mem.total_bytes = 400;
+        snap.procs = vec![ProcTick {
+            pid: 7,
+            name: "qemu".into(),
+            cpu_pct: cpu,
+            mem_rss: 100,
+            ..ProcTick::default()
+        }];
+        history.push(&snap);
+    }
+    let row = RowUse::new(&history, &RowKey::Process(7, None), 400);
+    // The looks of a quarter of a minute are put together, but the last.
+    assert_eq!(row.cpu.values.last(), Some(&1.0));
+    assert_eq!(row.memory.values.last(), Some(&0.5));
+    assert_eq!(row.cpu.places.last(), Some(&1.0));
+    assert_eq!(row.cpu.ceiling, 1.0);
+    let none = RowUse::new(&history, &RowKey::Process(8, None), 400);
+    assert!(none.cpu.values.iter().all(|value| *value == 0.0));
     // Before the memory is known, nothing is drawn over the edge.
-    assert_eq!(RowUse::new(&used, 5, 0).memory.ceiling, 1.0);
+    assert_eq!(
+        RowUse::new(&history, &RowKey::Process(7, None), 0)
+            .memory
+            .peak,
+        1.0
+    );
 }
 
 #[test]

@@ -15,6 +15,17 @@ pub struct Use {
     pub memory: u64,
 }
 
+impl Use {
+    /// An even part of it.
+    pub fn over(self, parts: u32) -> Self {
+        let parts = parts.max(1);
+        Self {
+            cpu: self.cpu / parts as f32,
+            memory: self.memory / u64::from(parts),
+        }
+    }
+}
+
 /// What every row of the tree used at one look at the processes, open or not.
 /// Rows are known by a number made of their key, which takes far less than it.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -33,15 +44,34 @@ impl RowTotals {
 
     /// Nothing where there was no such row.
     pub fn get(&self, key: &RowKey) -> Use {
-        self.0.get(&number(key)).copied().unwrap_or_default()
+        self.get_number(number(key))
+    }
+
+    /// What a row is known by here.
+    pub(crate) fn number(key: &RowKey) -> u64 {
+        number(key)
+    }
+
+    pub(crate) fn get_number(&self, number: u64) -> Use {
+        self.0.get(&number).copied().unwrap_or_default()
+    }
+
+    /// Put another look together with it.
+    pub(crate) fn add(&mut self, other: Self) {
+        for (number, used) in other.0 {
+            let sum = self.0.entry(number).or_default();
+            sum.cpu += used.cpu;
+            sum.memory += used.memory;
+        }
     }
 }
 
 /// Which processes each row stands for. Building the tree takes long, so it is
 /// built again only of groups whose processes are others than before.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Rows(HashMap<u64, Group>);
 
+#[derive(Clone)]
 struct Group {
     /// What its processes are.
     print: u64,
@@ -218,6 +248,32 @@ mod tests {
         assert!(last.iter().any(|group| first.contains(group)));
         assert_eq!(totals.get(&RowKey::Process(2, None)), Use::default());
         assert_eq!(totals.get(&RowKey::Process(99, None)).memory, 100);
+    }
+
+    #[test]
+    fn looks_are_put_together_by_row() {
+        let (first, mut later) = (snap(), snap());
+        later.procs.truncate(1);
+        later.procs[0].cpu_pct = 80.;
+        let of = |snap: &Snapshot| RowTotals::of(snap, &Forest::new(snap));
+        let mut both = of(&first);
+        both.add(of(&later));
+        let used = |pid| both.get(&RowKey::Process(pid, None)).over(2);
+        assert_eq!(
+            used(1),
+            Use {
+                cpu: 15.,
+                memory: 100
+            }
+        );
+        assert_eq!(
+            used(2),
+            Use {
+                cpu: 2.5,
+                memory: 50
+            },
+            "it was there half the time"
+        );
     }
 
     #[test]

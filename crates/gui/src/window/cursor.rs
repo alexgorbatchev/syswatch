@@ -5,8 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use ely_core::theme::ActiveTheme as _;
 use gpui::{App, Entity, Hsla, Stateful};
+use syswatch_core::axis::Axis;
 use syswatch_core::format;
-use syswatch_core::history::Lens;
 
 use super::dashboard::Dashboard;
 use crate::components::{plot, Marks, OnPlace, OnPoint, Trace};
@@ -15,7 +15,6 @@ use crate::monitor::Monitor;
 /// What every chart of one stretch of the past shares.
 #[derive(Clone)]
 pub(super) struct Cursor {
-    pub lens: Lens,
     marks: Marks,
     /// When what is pointed at, or else shown, was.
     at: Option<SystemTime>,
@@ -27,38 +26,38 @@ pub(super) struct Cursor {
 
 impl Cursor {
     pub fn new(
-        lens: Lens,
         pointed: Option<f32>,
         dashboard: &Entity<Dashboard>,
         monitor: &Entity<Monitor>,
         cx: &App,
     ) -> Self {
         let shown = monitor.read(cx);
-        let history = &shown.history;
+        let history = shown.charts();
+        let axis = history.axis();
+        let place = |t| axis.as_ref()?.place(t);
         let marks = Marks {
             pointed,
-            shown: shown
-                .look()
-                .and_then(|look| history.share_of(lens, look.at)),
+            shown: shown.look().and_then(|look| place(look.at)),
+            recent: axis.as_ref().and_then(Axis::recent),
         };
-        let time = |share| history.time_at(lens, share);
+        let time = |share| history.moment(share);
         let (view, machine) = (dashboard.clone(), monitor.clone());
         Self {
-            lens,
             marks,
             at: pointed
                 .and_then(time)
                 .or_else(|| marks.shown.and(shown.look()).map(|look| look.at)),
             ends: (shown.look().is_some() || !shown.is_live()).then(|| {
-                let clock = |share| time(share).map_or_else(String::new, format::clock);
-                (clock(0.), clock(1.))
+                let clock = |t: Option<_>| t.map_or_else(String::new, format::clock);
+                let first = axis.as_ref().map(|axis| axis.time(0.));
+                (clock(first), clock(history.newest()))
             }),
             on_point: Rc::new(move |at, _, cx| {
                 view.update(cx, |view, cx| view.point_at(at, cx));
             }),
             on_pick: Rc::new(move |share, _, cx| {
                 machine.update(cx, |machine, cx| {
-                    if let Some(t) = machine.history.time_at(lens, share) {
+                    if let Some(t) = machine.charts().moment(share) {
                         machine.look_at(t, cx);
                     }
                 });
@@ -94,6 +93,11 @@ impl Cursor {
     pub fn time(&self) -> Option<(f32, String)> {
         let place = self.marks.pointed.or(self.marks.shown)?;
         Some((place, format::clock(self.at?)))
+    }
+
+    /// Where the last minutes begin.
+    pub fn recent(&self) -> Option<f32> {
+        self.marks.recent
     }
 
     /// What is written at the ends of the axis.

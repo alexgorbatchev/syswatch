@@ -71,8 +71,8 @@ impl Trace {
     }
 }
 
-/// `traces` over the axis of each. The newest sample is at the right edge; a
-/// short history leaves the left side empty. Grid lines need a colour.
+/// `traces` over one axis. The newest sample is at the right edge; a short
+/// history leaves the left side empty. Grid lines need a colour.
 pub fn chart(traces: impl IntoIterator<Item = Trace>, grid: Option<Hsla>) -> Canvas<()> {
     let traces: Vec<Trace> = traces.into_iter().collect();
     canvas(
@@ -105,21 +105,37 @@ fn half(bounds: Bounds<Pixels>, growth: Growth, mirrored: bool) -> Bounds<Pixels
 
 /// The trace's points, oldest first, kept a line's width inside `bounds`.
 fn points(series: &Series, growth: Growth, bounds: Bounds<Pixels>) -> Vec<Point<Pixels>> {
-    let step = bounds.size.width / series.axis.saturating_sub(1).max(1) as f32;
     let reach = (bounds.size.height - LINE).max(px(0.));
-    let newest = series.values.len().saturating_sub(1);
-    series
+    let points = series
         .shares()
-        .enumerate()
-        .map(|(index, share)| {
+        .zip(&series.places)
+        .map(|(share, place)| {
             let rise = LINE / 2. + reach * share as f32;
             let y = match growth {
                 Growth::Up => bounds.bottom() - rise,
                 Growth::Down => bounds.top() + rise,
             };
-            point(bounds.right() - step * (newest - index) as f32, y)
+            point(bounds.left() + bounds.size.width * *place, y)
         })
-        .collect()
+        .collect::<Vec<_>>();
+    level(points)
+}
+
+/// How little a line moves without being seen to.
+const STILL: Pixels = px(0.2);
+
+/// The points without those in the middle of a level stretch, which draw nothing
+/// of their own. Most lines are level most of the time.
+fn level(points: Vec<Point<Pixels>>) -> Vec<Point<Pixels>> {
+    let mut kept: Vec<Point<Pixels>> = Vec::with_capacity(points.len());
+    for (at, point) in points.iter().enumerate() {
+        let same = |other: &Point<Pixels>| (other.y - point.y).abs() < STILL;
+        let needless = kept.last().is_some_and(same) && points.get(at + 1).is_some_and(same);
+        if !needless {
+            kept.push(*point);
+        }
+    }
+    kept
 }
 
 /// A cubic from the point before it.
@@ -220,8 +236,12 @@ mod tests {
         Bounds::new(point(px(10.), px(20.)), size(px(90.), px(41.5)))
     }
 
+    /// Values evenly up to the end of an axis with room for `columns` of them.
     fn series(values: &[f64], columns: usize) -> Series {
-        Series::fixed(values.iter().copied(), columns, 8.0)
+        let last = (columns.max(2) - 1) as f32;
+        let place = |at: usize| 1. - (values.len() - 1 - at) as f32 / last;
+        let points = values.iter().enumerate();
+        Series::fixed(points.map(|(at, value)| (place(at), *value)), 0.0, 8.0)
     }
 
     #[test]
@@ -232,7 +252,7 @@ mod tests {
         let down = Trace::down(series(&values, 2), gpui::red());
         assert_eq!(down.height(0.), Some(0.25));
         assert_eq!(Trace::up(series(&[], 2), gpui::red()).height(1.), None);
-        let flat = Trace::up(Series::fixed([1.0], 1, 0.0), gpui::red());
+        let flat = Trace::up(Series::fixed([(1.0, 1.0)], 0.0, 0.0), gpui::red());
         assert_eq!(flat.height(1.), Some(1.));
     }
 
@@ -241,10 +261,25 @@ mod tests {
         let short = points(&series(&[8.0, 4.0], 10), Growth::Up, bounds());
         assert_eq!(short[1].x, px(100.));
         assert_eq!(short[0].x, px(90.));
-        let long = points(&series(&[8.0, 1.0, 2.0, 3.0], 3), Growth::Up, bounds());
-        assert_eq!(long.len(), 3);
-        assert_eq!(long[0].x, px(10.));
+        let full = points(&series(&[8.0, 1.0, 2.0], 3), Growth::Up, bounds());
+        assert_eq!(full.len(), 3);
+        assert_eq!(full[0].x, px(10.));
         assert!(points(&series(&[], 10), Growth::Up, bounds()).is_empty());
+    }
+
+    #[test]
+    fn level_stretches_keep_only_their_ends() {
+        let xs = |values: &[f64]| -> Vec<_> {
+            let drawn = points(&series(values, 7), Growth::Up, bounds());
+            drawn.iter().map(|at| at.x).collect()
+        };
+        let all = [10., 25., 40., 55., 70., 85., 100.].map(px);
+        assert_eq!(xs(&[1.; 7]), [all[0], all[6]]);
+        let step = xs(&[1., 1., 1., 5., 5., 5., 5.]);
+        assert_eq!(step, [all[0], all[2], all[3], all[6]]);
+        // A slow climb is not level, however little each of its steps is.
+        let climb = xs(&[1., 1.03, 1.06, 1.09, 1.12, 1.15, 1.18]);
+        assert!(climb.len() > 2, "{climb:?}");
     }
 
     #[test]

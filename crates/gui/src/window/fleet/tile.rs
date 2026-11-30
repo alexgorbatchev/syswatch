@@ -11,18 +11,13 @@ use syswatch_core::tone::Tone;
 
 use super::{Asked, Fleet, Member};
 use crate::components::{chart, marked, meter, quiet, swatch, Panel, Trace};
+use crate::layout::CARD_DETAIL;
 use crate::theme::{tone, Hue};
 use crate::window::readings::{rate, FULL_VOLUME, GRID};
 
 const CHART: Pixels = px(28.);
 
-pub(super) fn tile(
-    member: &Member,
-    name: String,
-    samples: usize,
-    fleet: &Entity<Fleet>,
-    cx: &App,
-) -> Panel {
+pub(super) fn tile(member: &Member, name: String, fleet: &Entity<Fleet>, cx: &App) -> Panel {
     let colors = &cx.theme().colors;
     let monitor = member.monitor.read(cx);
     let icon = match member.id.is_empty() {
@@ -41,7 +36,7 @@ pub(super) fn tile(
         .on_open(move |_, cx| show.update(cx, |_, cx| cx.emit(Asked::Show(shown.clone()))));
     match (monitor.latest(), monitor.status()) {
         (Some(snap), status) if live => {
-            let data = HostPanel::new(snap, &monitor.history, samples);
+            let data = HostPanel::new(snap, &monitor.history, CARD_DETAIL);
             let panel = match status.is_some() && monitor.paused() {
                 true => panel.note("Paused"),
                 false => panel,

@@ -157,7 +157,7 @@ mod tests {
         assert!(estimate(&[machine("box", None)]).contains("first sample"));
         assert_eq!(
             HistorySettings::KEEP.map(keep),
-            ["15 min", "30 min", "1 hour", "2 hours"]
+            ["15 min", "30 min", "1 hour"]
         );
     }
 }

@@ -1,96 +1,100 @@
 //! Bounded series behind the graphs.
+//!
+//! The last minutes are kept second by second. What is older is put together in
+//! steps, up to an hour.
 
+use std::collections::VecDeque;
 use std::time::{Duration, SystemTime};
 
-use crate::collect::{Ring, Snapshot};
+use crate::axis::{Axis, KEPT, RECENT, STEP};
+use crate::collect::Snapshot;
 use crate::process_tree::{Forest, RowKey};
 use crate::row_history::{look, RowTotals, Rows, Use};
-use crate::series::Samples;
 
-/// Samples kept per scalar series, unless told: two hours of one a second.
-const SAMPLES: usize = 7200;
-/// Looks at the processes. Each holds every row, so there are few.
-pub const ROW_LOOKS: usize = 20;
+/// Recent looks at the processes are put together in these, as each holds every
+/// row.
+const ROW_STEP: Duration = Duration::from_secs(15);
 
-/// The stretch of the past a graph shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Lens {
-    /// Samples across the graph.
-    pub samples: usize,
-    /// The last moment it shows; the newest sample unless set.
-    pub until: Option<SystemTime>,
+/// A moment and how much was used, or rather the middle of a step and its average.
+pub type Point = (SystemTime, f64);
+
+/// The time between two moments, none where the clock was set back.
+fn between(from: SystemTime, until: SystemTime) -> Duration {
+    until.duration_since(from).unwrap_or_default()
 }
 
-impl From<usize> for Lens {
-    fn from(samples: usize) -> Self {
-        Self {
-            samples,
-            until: None,
-        }
+/// When the step that a moment is in began.
+fn step_of(t: SystemTime, step: Duration) -> SystemTime {
+    let since = t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    t - Duration::from_nanos((since.as_nanos() % step.as_nanos()) as u64)
+}
+
+/// Samples of several series, second by second and then in steps.
+#[derive(Debug, Clone, Default)]
+struct Times {
+    recent: VecDeque<SystemTime>,
+    /// When each step began, its last sample, and how many it has.
+    older: VecDeque<(SystemTime, SystemTime, u32)>,
+}
+
+/// One series of those.
+#[derive(Debug, Clone, Default)]
+pub struct Track {
+    recent: VecDeque<f64>,
+    /// The sum of each step.
+    older: VecDeque<f64>,
+}
+
+impl Track {
+    pub fn last(&self) -> Option<f64> {
+        self.recent.back().copied()
     }
 }
 
+/// What every row used, put together.
+#[derive(Debug, Clone)]
+struct Looks {
+    from: SystemTime,
+    last: SystemTime,
+    count: u32,
+    sum: RowTotals,
+}
+
+#[derive(Clone, Default)]
 pub struct History {
-    /// Samples ever taken.
-    taken: usize,
-    /// Samples kept.
-    kept: usize,
-    times: Ring<SystemTime>,
+    times: Times,
     /// Aggregate CPU, 0..=100.
-    pub cpu: Ring<f64>,
+    pub cpu: Track,
     /// Memory in use, bytes.
-    pub memory: Ring<f64>,
-    pub net_down: Ring<f64>,
-    pub net_up: Ring<f64>,
-    pub disk_read: Ring<f64>,
-    pub disk_write: Ring<f64>,
-    /// One ring per logical core, 0..=100.
-    pub cores: Vec<Ring<f64>>,
-    rows: Ring<RowTotals>,
+    pub memory: Track,
+    pub net_down: Track,
+    pub net_up: Track,
+    pub disk_read: Track,
+    pub disk_write: Track,
+    /// One for each logical core, 0..=100.
+    pub cores: Vec<Track>,
+    /// The last look at the processes.
+    rows: Option<(SystemTime, RowTotals)>,
+    recent_rows: VecDeque<Looks>,
+    older_rows: VecDeque<Looks>,
     known: Rows,
     /// The processes last taken in.
     look: Option<u64>,
 }
 
-impl Default for History {
-    fn default() -> Self {
-        let ring = || Ring::new(SAMPLES);
-        Self {
-            taken: 0,
-            kept: SAMPLES,
-            times: Ring::new(SAMPLES),
-            cpu: ring(),
-            memory: ring(),
-            net_down: ring(),
-            net_up: ring(),
-            disk_read: ring(),
-            disk_write: ring(),
-            cores: Vec::new(),
-            rows: Ring::new(ROW_LOOKS),
-            known: Rows::default(),
-            look: None,
+/// Put a look together with those of its step.
+fn put(steps: &mut VecDeque<Looks>, step: Duration, looks: Looks) {
+    match steps.back_mut() {
+        Some(back) if step_of(back.from, step) == step_of(looks.from, step) => {
+            back.sum.add(looks.sum);
+            back.count += looks.count;
+            back.last = looks.last;
         }
+        _ => steps.push_back(looks),
     }
 }
 
 impl History {
-    /// Keep this many samples from now on.
-    pub fn keep(&mut self, samples: usize) {
-        self.times.resize(samples);
-        let series = [
-            &mut self.cpu,
-            &mut self.memory,
-            &mut self.net_down,
-            &mut self.net_up,
-            &mut self.disk_read,
-            &mut self.disk_write,
-        ];
-        for ring in series.into_iter().chain(&mut self.cores) {
-            ring.resize(samples);
-        }
-        self.kept = samples;
-    }
-
     pub fn push(&mut self, snap: &Snapshot) {
         self.push_with(snap, &Forest::new(snap));
     }
@@ -98,91 +102,217 @@ impl History {
     /// As [`Self::push`], with the grouping of the snapshot's processes, which
     /// is made once for all samples and views of the same processes.
     pub fn push_with(&mut self, snap: &Snapshot, forest: &Forest) {
-        self.taken += 1;
-        self.times.push(snap.t);
-        self.cpu.push(f64::from(snap.cpu.usage_pct));
-        self.memory.push(snap.mem.used_bytes as f64);
-        self.net_down.push(snap.net.iter().map(|i| i.rx_rate).sum());
-        self.net_up.push(snap.net.iter().map(|i| i.tx_rate).sum());
-        self.disk_read.push(snap.disk_io.read_rate);
-        self.disk_write.push(snap.disk_io.write_rate);
+        if self.newest().is_some_and(|newest| snap.t < newest) {
+            // The clock was set back, and the past is no longer in order.
+            *self = Self::default();
+        }
         // The first snapshot may precede the core count.
-        if self.cores.len() < snap.cpu.per_core.len() {
-            self.cores
-                .resize_with(snap.cpu.per_core.len(), || Ring::new(self.kept));
+        let cores = self.cores.len().max(snap.cpu.per_core.len());
+        let before = Track {
+            recent: self.times.recent.iter().map(|_| 0.).collect(),
+            older: self.times.older.iter().map(|_| 0.).collect(),
+        };
+        self.cores.resize(cores, before);
+        self.times.recent.push_back(snap.t);
+        let sum = |of: fn(&crate::collect::InterfaceTick) -> f64| snap.net.iter().map(of).sum();
+        for (track, value) in [
+            (&mut self.cpu, f64::from(snap.cpu.usage_pct)),
+            (&mut self.memory, snap.mem.used_bytes as f64),
+            (&mut self.net_down, sum(|link| link.rx_rate)),
+            (&mut self.net_up, sum(|link| link.tx_rate)),
+            (&mut self.disk_read, snap.disk_io.read_rate),
+            (&mut self.disk_write, snap.disk_io.write_rate),
+        ] {
+            track.recent.push_back(value);
         }
-        for (ring, &pct) in self.cores.iter_mut().zip(&snap.cpu.per_core) {
-            ring.push(f64::from(pct));
+        for (at, core) in self.cores.iter_mut().enumerate() {
+            let value = snap.cpu.per_core.get(at).copied().unwrap_or_default();
+            core.recent.push_back(f64::from(value));
         }
+        self.put_together(snap.t);
+        self.push_rows(snap, forest);
+    }
+
+    fn tracks(&mut self) -> impl Iterator<Item = &mut Track> {
+        [
+            &mut self.cpu,
+            &mut self.memory,
+            &mut self.net_down,
+            &mut self.net_up,
+            &mut self.disk_read,
+            &mut self.disk_write,
+        ]
+        .into_iter()
+        .chain(&mut self.cores)
+    }
+
+    /// Move what is no longer recent into steps, and drop what is too old.
+    fn put_together(&mut self, now: SystemTime) {
+        while let Some(&t) = self.times.recent.front() {
+            if between(t, now) <= RECENT {
+                break;
+            }
+            self.times.recent.pop_front();
+            let step = step_of(t, STEP);
+            let begins = self.times.older.back().is_none_or(|back| back.0 != step);
+            match self.times.older.back_mut() {
+                Some(back) if !begins => (back.1, back.2) = (t, back.2 + 1),
+                _ => self.times.older.push_back((step, t, 1)),
+            }
+            for track in self.tracks() {
+                let value = track.recent.pop_front().unwrap_or_default();
+                match track.older.back_mut() {
+                    Some(sum) if !begins => *sum += value,
+                    _ => track.older.push_back(value),
+                }
+            }
+        }
+        while let Some(&(step, last, _)) = self.times.older.front() {
+            if between(middle(step, last), now) <= KEPT {
+                break;
+            }
+            self.times.older.pop_front();
+            for track in self.tracks() {
+                track.older.pop_front();
+            }
+        }
+    }
+
+    fn push_rows(&mut self, snap: &Snapshot, forest: &Forest) {
         // Processes are looked at every few samples.
         let look = look(snap);
-        if self.look.replace(look) != Some(look) {
-            self.rows.push(self.known.totals(snap, forest));
+        if self.look.replace(look) == Some(look) {
+            return;
+        }
+        let totals = self.known.totals(snap, forest);
+        if let Some((t, last)) = self.rows.replace((snap.t, totals)) {
+            let looks = Looks {
+                from: t,
+                last: t,
+                count: 1,
+                sum: last,
+            };
+            put(&mut self.recent_rows, ROW_STEP, looks);
+        }
+        while let Some(front) = self.recent_rows.front() {
+            if between(front.last, snap.t) <= RECENT {
+                break;
+            }
+            if let Some(looks) = self.recent_rows.pop_front() {
+                put(&mut self.older_rows, STEP, looks);
+            }
+        }
+        while let Some(front) = self.older_rows.front() {
+            if between(middle(front.from, front.last), snap.t) <= KEPT {
+                break;
+            }
+            self.older_rows.pop_front();
         }
     }
 
-    /// Samples newer than the last one a lens shows.
-    fn newer(&self, lens: Lens) -> usize {
-        let Some(until) = lens.until else {
-            return 0;
+    /// The stretch charts show. `None` before the first sample.
+    pub fn axis(&self) -> Option<Axis> {
+        let first = match self.times.older.front() {
+            Some((step, last, _)) => middle(*step, *last),
+            None => *self.times.recent.front()?,
         };
-        (0..self.times.len())
-            .take_while(|&back| self.times.nth_back(back).is_some_and(|t| *t > until))
-            .count()
+        Some(Axis::new(first, self.newest()?))
     }
 
-    /// The samples of a series that a lens shows.
-    pub fn samples(&self, ring: &Ring<f64>, lens: Lens) -> Samples {
-        let end = ring.len().saturating_sub(self.newer(lens));
-        let start = end.saturating_sub(lens.samples);
-        Samples {
-            values: ring.iter().skip(start).take(end - start).copied().collect(),
-            first: self.taken - ring.len() + start,
-        }
+    /// A series, oldest first.
+    pub fn points(&self, track: &Track) -> Vec<Point> {
+        let older = self.times.older.iter().zip(&track.older);
+        let older = older.map(|((step, last, count), sum)| {
+            (middle(*step, *last), sum / f64::from((*count).max(1)))
+        });
+        let recent = self.times.recent.iter().copied();
+        older
+            .chain(recent.zip(track.recent.iter().copied()))
+            .collect()
     }
 
-    /// Wall-clock time a lens covers, from the measured sample spacing rather
-    /// than the configured one. `None` until two samples exist.
-    pub fn span(&self, lens: impl Into<Lens>) -> Option<Duration> {
-        let lens = lens.into();
-        let newer = self.newer(lens);
-        let samples = lens.samples.min(self.times.len().saturating_sub(newer));
-        if samples < 2 {
-            return None;
-        }
-        let newest = *self.times.nth_back(newer)?;
-        let oldest = *self.times.nth_back(newer + samples - 1)?;
-        let covered = newest.duration_since(oldest).ok()?;
-        Some(covered.mul_f64((lens.samples - 1) as f64 / (samples - 1) as f64))
-    }
-
-    /// When the sample at a share of a lens, from its start, was taken.
-    pub fn time_at(&self, lens: Lens, share: f32) -> Option<SystemTime> {
-        let last = lens.samples.checked_sub(1)?;
-        let back = last - (last as f32 * share.clamp(0., 1.)).round() as usize;
-        self.times.nth_back(self.newer(lens) + back).copied()
-    }
-
-    /// Where in a lens a moment is, as a share from its start.
-    pub fn share_of(&self, lens: Lens, t: SystemTime) -> Option<f32> {
-        let after = Lens {
-            until: Some(t),
-            ..lens
+    /// A series by the place of each point on the axis, with about `detail` points
+    /// across it, each the highest of what it stands for.
+    pub fn placed(&self, track: &Track, detail: usize) -> Vec<(f32, f64)> {
+        let Some(axis) = self.axis() else {
+            return Vec::new();
         };
-        let back = self.newer(after).checked_sub(self.newer(lens))?;
-        let last = lens.samples.checked_sub(1).filter(|last| *last > 0)?;
-        (back <= last).then(|| (last - back) as f32 / last as f32)
+        // Points begin with multiples of their length, so they keep their samples
+        // as newer ones arrive.
+        let step = RECENT.as_secs().div_ceil(detail.max(1) as u64).max(1);
+        let step = Duration::from_secs(step);
+        let recent = self.times.recent.front().copied();
+        let mut placed: Vec<(f32, f64)> = Vec::with_capacity(detail + self.times.older.len() + 2);
+        let mut open = None;
+        for (t, value) in self.points(track) {
+            let Some(place) = axis.place(t) else {
+                continue;
+            };
+            let point = recent
+                .is_some_and(|recent| t >= recent)
+                .then(|| step_of(t, step));
+            match placed.last_mut() {
+                Some(last) if point.is_some() && open == point => {
+                    *last = (place, last.1.max(value));
+                }
+                _ => placed.push((place, value)),
+            }
+            open = point;
+        }
+        placed
+    }
+
+    /// The average of every sample of a series.
+    pub fn average(&self, track: &Track) -> f64 {
+        let older = self.times.older.iter().map(|(_, _, count)| *count as usize);
+        let count = older.sum::<usize>() + self.times.recent.len();
+        let sum: f64 = track.older.iter().chain(&track.recent).sum();
+        sum / count.max(1) as f64
+    }
+
+    /// What a row used, oldest first.
+    pub fn row(&self, key: &RowKey) -> Vec<(SystemTime, Use)> {
+        let number = RowTotals::number(key);
+        let steps = self.older_rows.iter().chain(&self.recent_rows);
+        let steps = steps.map(|looks| {
+            let used = looks.sum.get_number(number);
+            (middle(looks.from, looks.last), used.over(looks.count))
+        });
+        // It is used until processes are looked at again.
+        let now = self.newest().zip(self.rows.as_ref());
+        steps
+            .chain(now.map(|(t, (_, rows))| (t, rows.get_number(number))))
+            .collect()
+    }
+
+    /// The moment of the sample at a share of the axis from its start.
+    pub fn moment(&self, share: f32) -> Option<SystemTime> {
+        let t = self.axis()?.time(share);
+        let first = self.nearest(SystemTime::UNIX_EPOCH)?;
+        // Samples are a little early or late.
+        (t + Duration::from_secs(1) >= first)
+            .then(|| self.nearest(t))
+            .flatten()
+    }
+
+    /// The moment of the sample nearest to `t`.
+    pub fn nearest(&self, t: SystemTime) -> Option<SystemTime> {
+        let off = |other: &SystemTime| between(*other, t).max(between(t, *other));
+        let older = self.times.older.iter();
+        let older = older.map(|(step, last, _)| middle(*step, *last));
+        older
+            .chain(self.times.recent.iter().copied())
+            .min_by_key(off)
     }
 
     /// The newest sample's time.
     pub fn newest(&self) -> Option<SystemTime> {
-        self.times.last().copied()
+        self.times.recent.back().copied()
     }
+}
 
-    /// What a row used at the last looks at the processes, oldest first.
-    pub fn row(&self, key: &RowKey) -> Vec<Use> {
-        self.rows.iter().map(|totals| totals.get(key)).collect()
-    }
+fn middle(from: SystemTime, last: SystemTime) -> SystemTime {
+    from + between(from, last) / 2
 }
 
 #[cfg(test)]
@@ -191,11 +321,17 @@ mod tests {
     use crate::collect::{InterfaceTick, ProcTick};
     use crate::process_tree::GroupKey;
 
+    fn time(secs: u64) -> SystemTime {
+        // A step begins with it.
+        SystemTime::UNIX_EPOCH + Duration::from_secs(300_000 + secs)
+    }
+
     fn snap(secs: u64) -> Snapshot {
         let mut snap = Snapshot {
-            t: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
+            t: time(secs),
             ..Default::default()
         };
+        snap.cpu.usage_pct = secs as f32;
         snap.cpu.per_core = vec![10.0, 20.0];
         snap.net = vec![
             InterfaceTick {
@@ -213,110 +349,192 @@ mod tests {
             pid: 1,
             name: "zed".into(),
             cwd: Some("/work".into()),
-            cpu_pct: secs as f32,
+            cpu_pct: (secs / 3) as f32,
+            mem_rss: 100,
             ..Default::default()
         }];
         snap
     }
 
+    fn after(seconds: u64) -> History {
+        let mut history = History::default();
+        for second in 0..seconds {
+            history.push(&snap(second));
+        }
+        history
+    }
+
     #[test]
     fn a_push_records_every_series() {
-        let mut history = History::default();
-        history.push(&snap(4));
-        assert_eq!(history.net_down.last(), Some(&11.0));
-        assert_eq!(history.net_up.last(), Some(&22.0));
+        let history = after(5);
+        assert_eq!(history.net_down.last(), Some(11.0));
+        assert_eq!(history.net_up.last(), Some(22.0));
         assert_eq!(history.cores.len(), 2);
-        assert_eq!(history.cores[1].last(), Some(&20.0));
+        assert_eq!(history.cores[1].last(), Some(20.0));
+        let points = history.points(&history.cpu);
+        assert_eq!(points[0], (time(0), 0.));
+        assert_eq!(points[4], (time(4), 4.));
+        assert_eq!(history.average(&history.cpu), 2.);
+        assert!(History::default().axis().is_none());
     }
 
     #[test]
-    fn spans_extrapolate_to_the_whole_graph() {
+    fn a_core_known_later_was_idle_before() {
         let mut history = History::default();
-        assert_eq!(history.span(10), None);
-        history.push(&snap(0));
-        assert_eq!(history.span(10), None);
-        history.push(&snap(2));
-        assert_eq!(history.span(10), Some(Duration::from_secs(18)));
-        assert_eq!(history.span(2), Some(Duration::from_secs(2)));
-        assert_eq!(history.span(0), None);
+        let mut first = snap(0);
+        first.cpu.per_core.clear();
+        history.push(&first);
+        history.push(&snap(1));
+        let points = history.points(&history.cores[1]);
+        assert_eq!(points, [(time(0), 0.), (time(1), 20.)]);
     }
 
-    fn lens(samples: usize, until: Option<u64>) -> Lens {
-        Lens {
-            samples,
-            until: until.map(|secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
+    #[test]
+    fn what_is_older_is_put_together() {
+        let history = after(1_000);
+        let points = history.points(&history.cpu);
+        // Seconds 699 to 999, and 0 to 698 in three steps.
+        assert_eq!(points.len(), 301 + 3);
+        assert_eq!(points[0], (time(149) + Duration::from_millis(500), 149.5));
+        assert_eq!(points[1], (time(449) + Duration::from_millis(500), 449.5));
+        assert_eq!(points[2], (time(649), 649.));
+        assert_eq!(points[3], (time(699), 699.));
+        assert_eq!(points.last(), Some(&(time(999), 999.)));
+        assert_eq!(history.average(&history.cpu), 499.5, "of every sample");
+        assert!(points.is_sorted_by_key(|point| point.0));
+        assert_eq!(history.axis().unwrap().until, time(999));
+    }
+
+    #[test]
+    fn an_hour_is_kept() {
+        let history = after(9_000);
+        let points = history.points(&history.cpu);
+        assert!(points.len() <= 301 + 13, "{}", points.len());
+        let covered = between(points[0].0, time(8_999));
+        assert!(covered <= KEPT && covered > KEPT - STEP * 2, "{covered:?}");
+        assert!(history.axis().unwrap().covers() <= KEPT);
+        for track in [&history.cpu, &history.disk_write, &history.cores[1]] {
+            assert_eq!(history.points(track).len(), points.len());
         }
     }
 
     #[test]
-    fn a_lens_shows_any_stretch() {
-        let mut history = History::default();
-        for secs in 0..20 {
-            history.push(&snap(secs));
-        }
-        let shown = |lens| {
-            let samples = history.samples(&history.cpu, lens);
-            (samples.first, samples.values.len())
-        };
-        assert_eq!(shown(lens(5, None)), (15, 5));
-        assert_eq!(shown(lens(5, Some(9))), (5, 5));
-        assert_eq!(shown(lens(50, Some(9))), (0, 10));
-        assert_eq!(history.span(lens(5, Some(9))), Some(Duration::from_secs(4)));
-        let time = |secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
-        assert_eq!(history.time_at(lens(5, Some(9)), 1.), Some(time(9)));
-        assert_eq!(history.time_at(lens(5, Some(9)), 0.), Some(time(5)));
-        assert_eq!(history.time_at(lens(50, None), 0.), None);
-        assert_eq!(history.share_of(lens(5, Some(9)), time(7)), Some(0.5));
-        assert_eq!(history.share_of(lens(5, Some(9)), time(5)), Some(0.));
+    fn a_pause_leaves_a_gap() {
+        let mut history = after(10);
+        history.push(&snap(2_000));
+        let points = history.points(&history.cpu);
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[1].0, time(2_000));
+        // Nothing is left of what is too old.
+        history.push(&snap(9_000));
+        assert_eq!(history.points(&history.cpu).len(), 1);
+    }
+
+    #[test]
+    fn a_clock_that_was_set_back_starts_over() {
+        let mut history = after(50);
+        history.push(&snap(10));
+        assert_eq!(history.points(&history.cpu), [(time(10), 10.)]);
+    }
+
+    #[test]
+    fn rows_have_each_look_at_the_processes_in_steps() {
+        let key = RowKey::Group(GroupKey::Directory {
+            path: "/work".into(),
+        });
+        let history = after(1_000);
+        let row = history.row(&key);
+        // Of two cores, and changing every three seconds.
         assert_eq!(
-            history.share_of(lens(5, Some(9)), time(4)),
-            None,
-            "before it"
+            row.last(),
+            Some(&(
+                time(999),
+                Use {
+                    cpu: 166.5,
+                    memory: 100
+                }
+            ))
         );
-        assert_eq!(
-            history.share_of(lens(5, Some(9)), time(11)),
-            None,
-            "after it"
-        );
-        assert_eq!(history.newest(), Some(time(19)));
+        assert!(row.is_sorted_by_key(|point| point.0));
+        assert!(row.len() <= 1 + 22 + 4, "{}", row.len());
+        // The first step is of seconds 0 to 299.
+        assert!((row[0].1.cpu - 24.75).abs() < 1., "{:?}", row[0]);
+        assert_eq!(row[0].1.memory, 100);
+        let none = history.row(&RowKey::Group(GroupKey::Docker));
+        assert!(none.iter().all(|(_, used)| *used == Use::default()));
+        let long = after(9_000).row(&key);
+        assert!(long.len() <= 1 + 22 + 13, "{}", long.len());
     }
 
     #[test]
-    fn less_can_be_kept() {
-        let mut history = History::default();
-        for secs in 0..20 {
-            history.push(&snap(secs));
-        }
-        history.keep(5);
-        assert_eq!((history.cpu.len(), history.cores[1].len()), (5, 5));
-        history.push(&snap(20));
-        assert_eq!(history.cpu.len(), 5);
-        let samples = history.samples(&history.cpu, Lens::from(10));
-        assert_eq!((samples.first, samples.values.len()), (16, 5));
-    }
-
-    #[test]
-    fn rows_have_a_sample_for_each_look_at_the_processes() {
+    fn the_processes_of_one_look_are_taken_once() {
         let mut history = History::default();
         let key = RowKey::Group(GroupKey::Directory {
             path: "/work".into(),
         });
-        // The processes of second 2 are still shown in the next sample.
-        let mut again = snap(3);
-        again.procs = snap(2).procs;
-        for snap in [snap(2), again, snap(4)] {
-            history.push(&snap);
-        }
-        let cpu = |key: &RowKey| -> Vec<f32> {
-            let used = history.row(key);
-            used.iter().map(|used| used.cpu).collect()
-        };
-        assert_eq!(cpu(&key), [1.0, 2.0], "of two cores");
-        assert_eq!(cpu(&RowKey::Group(GroupKey::Docker)), [0.0, 0.0]);
-        for second in 5..60 {
+        for second in [3, 4, 5] {
             history.push(&snap(second));
         }
-        assert_eq!(history.row(&key).len(), ROW_LOOKS);
-        assert_eq!(history.row(&key).last().unwrap().cpu, 29.5);
+        assert_eq!(history.row(&key).len(), 1);
+        assert_eq!(history.row(&key)[0].0, time(5), "it lasts");
+        history.push(&snap(6));
+        assert_eq!(history.row(&key).len(), 2);
+    }
+
+    /// With a second of far more than those around it.
+    fn later_spike(history: &History) -> History {
+        let mut history = history.clone();
+        let mut high = snap(1_000);
+        high.cpu.usage_pct = 5_000.;
+        history.push(&high);
+        for second in [1_001, 1_002, 1_003] {
+            history.push(&snap(second));
+        }
+        history
+    }
+
+    #[test]
+    fn points_are_placed_and_put_together_for_small_charts() {
+        let history = after(1_000);
+        let all = history.placed(&history.cpu, 400);
+        assert_eq!(all.len(), history.points(&history.cpu).len());
+        assert_eq!(all.last(), Some(&(1., 999.)));
+        assert!(all.is_sorted_by(|a, b| a.0 < b.0));
+        let recent = history.axis().unwrap().recent().unwrap();
+        assert!(all[2].0 < recent && all[3].0 >= recent - 0.001);
+        // Three seconds a point, the highest of them.
+        let few = history.placed(&history.cpu, 120);
+        assert_eq!(few.len(), 3 + 101);
+        assert_eq!(few[few.len() - 2].1, 998.);
+        // Newer samples move no other point.
+        let mut later = history.clone();
+        later.push(&snap(1_000));
+        let later = later.placed(&later.cpu, 120);
+        let values = |points: &[(f32, f64)]| points.iter().map(|point| point.1).collect::<Vec<_>>();
+        assert_eq!(values(&few)[5..100], values(&later)[5..100]);
+        let mut spike = later_spike(&history);
+        spike.push(&snap(1_004));
+        let spike = spike.placed(&spike.cpu, 120);
+        assert_eq!(spike[spike.len() - 2].1, 5_000., "also before lower ones");
+        assert!(History::default().placed(&Track::default(), 10).is_empty());
+    }
+
+    #[test]
+    fn moments_are_those_of_samples() {
+        let history = after(1_000);
+        let half = Duration::from_millis(400);
+        assert_eq!(history.nearest(time(900) + half), Some(time(900)));
+        assert_eq!(history.nearest(time(650)), Some(time(649)));
+        assert_eq!(history.nearest(time(99_999)), Some(time(999)));
+        assert_eq!(History::default().nearest(time(1)), None);
+        assert_eq!(history.moment(1.), Some(time(999)));
+        assert_eq!(
+            history.moment(0.),
+            Some(time(149) + Duration::from_millis(500))
+        );
+        // Before the first sample there is nothing.
+        let young = after(10);
+        assert_eq!(young.moment(0.5), None);
+        assert_eq!(young.moment(0.99), Some(time(8)));
     }
 }

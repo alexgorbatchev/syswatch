@@ -145,7 +145,7 @@ impl MainWindow {
             this.show_fleet(cx);
         })
         .detach();
-        let fleet = cx.new(|cx| Fleet::new(preferences.clone(), cx));
+        let fleet = cx.new(|_| Fleet::new());
         cx.subscribe(&fleet, |this, _, asked: &fleet::Asked, cx| match asked {
             fleet::Asked::Show(id) if id.is_empty() => this.show_this_computer(cx),
             fleet::Asked::Show(id) => this.show_host(id, cx),
@@ -210,7 +210,7 @@ impl MainWindow {
     ) -> Machine {
         let history = preferences.read(cx).history();
         monitor.update(cx, |monitor, cx| monitor.keep(history, cx));
-        let dashboard = cx.new(|cx| Dashboard::new(monitor.clone(), preferences.clone(), cx));
+        let dashboard = cx.new(|cx| Dashboard::new(monitor.clone(), cx));
         let processes = cx.new(|cx| Processes::new(monitor.clone(), cx));
         cx.subscribe(&dashboard, |this, _, &Show(view), cx| this.show(view, cx))
             .detach();
@@ -874,9 +874,8 @@ impl Render for MainWindow {
         let main = cx.entity();
         let paused = self.paused(cx);
         let toolbar = {
-            let (shown, preferences) = (self.shown(cx), &self.preferences);
-            toolbar::toolbar(self.view, paused, shown, &main, preferences, window, cx)
-                .into_any_element()
+            let shown = self.shown(cx);
+            toolbar::toolbar(self.view, paused, shown, &main, window, cx).into_any_element()
         };
         let content = self.content(window, cx);
         let dialog = self.dialog(window, cx);

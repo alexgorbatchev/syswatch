@@ -12,6 +12,7 @@
 //! Models carry semantic [`tone::Tone`]s rather than colours, so the GUI and
 //! the CLI resolve them against their own palettes.
 
+pub mod axis;
 pub mod collect;
 pub mod config;
 pub mod fleet;

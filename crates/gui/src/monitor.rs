@@ -2,25 +2,18 @@
 
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use gpui::{Context, EventEmitter, Task};
 use syswatch_core::collect::{CollectorHandle, Probes, Snapshot};
 use syswatch_core::config::HistorySettings;
-use syswatch_core::history::{History, Lens, ROW_LOOKS};
+use syswatch_core::history::History;
 use syswatch_core::panels::RowUse;
-use syswatch_core::process_tree::{Forest, ForestCache, RowKey};
+use syswatch_core::process_tree::{ForestCache, RowKey};
 use syswatch_core::recording::Recording;
 use syswatch_core::remote::askpass::{Prompt, Question};
 use syswatch_core::remote::{Connection, Event, Measure, Request, Status};
-use syswatch_core::row_history::RowTotals;
 use syswatch_core::signal::{self, Refusal, Signal, Target};
-
-use crate::preferences::kept_samples;
-use crate::TICK_MS;
-
-/// Seconds of the past that rows show.
-const RECENT_SECS: u64 = 60;
 
 #[derive(Default)]
 pub struct Monitor {
@@ -49,13 +42,9 @@ pub struct Monitor {
 pub struct Look {
     /// The moment shown.
     pub at: SystemTime,
-    /// The last moment charts show. They stay as they were when it was picked.
-    until: SystemTime,
+    /// What charts show. They stay as they were when it was picked.
+    history: Box<History>,
     snapshot: Rc<Snapshot>,
-    /// What rows used in the moments up to it.
-    rows: Vec<RowTotals>,
-    /// How many of those there could be.
-    most: usize,
 }
 
 /// What changes about a machine more rarely than its readings.
@@ -160,7 +149,6 @@ impl Monitor {
 
     /// Keep this much of the past from now on.
     pub fn keep(&mut self, history: HistorySettings, cx: &mut Context<Self>) {
-        self.history.keep(kept_samples(history));
         if self.recording.settings() != history {
             self.recording.set(history);
         }
@@ -210,21 +198,15 @@ impl Monitor {
         let Some(snapshot) = self.recording.at(at) else {
             return;
         };
-        let newest = self.history.newest().unwrap_or(at);
-        let every = self.recording.settings().every_secs.max(1);
-        let most = (RECENT_SECS / every).clamp(2, ROW_LOOKS as u64) as usize;
-        let before = self.recording.before(at, most);
+        let history = match self.look.take() {
+            Some(look) if look.history.newest() >= Some(at) => look.history,
+            // It is later than what was shown.
+            _ => Box::new(self.history.clone()),
+        };
         self.look = Some(Look {
             at,
-            until: match &self.look {
-                Some(look) => look.until.max(at),
-                None => newest.max(at),
-            },
+            history,
             snapshot: Rc::new(snapshot),
-            rows: before
-                .map(|snap| RowTotals::of(&snap, &Forest::new(&snap)))
-                .collect(),
-            most,
         });
         cx.notify();
     }
@@ -235,36 +217,18 @@ impl Monitor {
         cx.notify();
     }
 
-    /// The stretch a chart of `samples` shows.
-    pub fn lens(&self, samples: usize) -> Lens {
-        let Some(look) = &self.look else {
-            return samples.into();
-        };
-        let until = |until| Lens {
-            samples,
-            until: Some(until),
-        };
-        let picked = until(look.until);
-        match self.history.share_of(picked, look.at) {
-            Some(_) => picked,
-            // It is in the middle of what is shown, then.
-            None => {
-                let half = Duration::from_millis(TICK_MS) * (samples / 2) as u32;
-                until((look.at + half).min(look.until))
-            }
+    /// What charts show.
+    pub fn charts(&self) -> &History {
+        match &self.look {
+            Some(look) => &look.history,
+            None => &self.history,
         }
     }
 
     /// What a row used up to what is shown.
     pub fn recent(&self, row: &RowKey) -> RowUse {
         let total = self.shown().map_or(0, |snap| snap.mem.total_bytes);
-        match &self.look {
-            None => RowUse::new(&self.history.row(row), ROW_LOOKS, total),
-            Some(look) => {
-                let used: Vec<_> = look.rows.iter().map(|rows| rows.get(row)).collect();
-                RowUse::new(&used, look.most, total)
-            }
-        }
+        RowUse::new(self.charts(), row, total)
     }
 
     /// Take in what a connection reports.

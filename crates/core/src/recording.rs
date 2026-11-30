@@ -11,9 +11,12 @@ use std::mem::size_of;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::axis::{KEPT, RECENT, STEP};
 use crate::collect::{ProcTick, Snapshot};
 use crate::config::HistorySettings;
 
+/// What the history takes for a row and a step.
+const ROW: usize = 2 * size_of::<u64>() * 2;
 /// Processes refresh this often, so closer moments share them.
 const PROCESSES_REFRESH: u64 = 3;
 
@@ -276,8 +279,12 @@ impl Recording {
                 weight(&used.program) + rare
             })
             .sum();
-        // One number a second for each chart, and each core's.
-        let series = settings.keep_secs as usize * size_of::<f64>() * (7 + self.cores(last));
+        // One number a second for each chart, and each core's, while it is recent.
+        let series = RECENT.as_secs() as usize * size_of::<f64>() * (7 + self.cores(last));
+        // What each row of the process tree used, of which there are about two a
+        // process.
+        let steps = RECENT.as_secs() / 15 + KEPT.as_secs() / STEP.as_secs();
+        let series = series + last.processes.len() * 2 * ROW * steps as usize;
         Some(moments * moment as u64 + lists * list + (programs + series) as u64)
     }
 
@@ -564,7 +571,9 @@ mod tests {
             })
             .sum::<usize>()
             + 200 * (weight(&process(1, 0.)) + SHARED_RARE)
-            + 900 * 8 * (7 + 32);
+            + 300 * 8 * (7 + 32)
+            // Two rows a process, in 20 recent and 12 older steps.
+            + 200 * 2 * 32 * 32;
         let guess = recording.estimate(settings).unwrap() as f64;
         assert!((guess / taken as f64 - 1.).abs() < 0.05, "{guess} {taken}");
         // What changes is kept again each time.
@@ -587,9 +596,9 @@ mod tests {
             };
             recording.estimate(settings).unwrap()
         };
-        assert!(estimate(1, 7200) > estimate(5, 7200));
-        assert!(estimate(5, 7200) > estimate(30, 7200));
-        assert!(estimate(5, 7200) > estimate(5, 900));
+        assert!(estimate(1, 3600) > estimate(5, 3600));
+        assert!(estimate(5, 3600) > estimate(30, 3600));
+        assert!(estimate(5, 3600) > estimate(5, 900));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use gpui::{
     Window,
 };
 use syswatch_core::collect::Snapshot;
-use syswatch_core::history::{History, Lens};
+use syswatch_core::history::History;
 use syswatch_core::panels::{CoresPanel, CpuPanel, DiskPanel, MemPanel, NetPanel};
 use syswatch_core::series::EasedCeiling;
 
@@ -13,16 +13,14 @@ use super::cursor::Cursor;
 use super::{cards, pages};
 use crate::command::{Show, View};
 use crate::components::{quiet, scrolled};
-use crate::layout::{cards_across, CARD, CARD_SAMPLES, GAP, PAGE_SAMPLES};
+use crate::layout::{cards_across, CARD, CARD_DETAIL, GAP, PAGE_DETAIL};
 use crate::monitor::Monitor;
-use crate::preferences::Preferences;
 
 /// Runs when a card is pressed.
 pub(super) type OnShow = Box<dyn Fn(&mut App)>;
 
 pub(super) struct Dashboard {
     monitor: Entity<Monitor>,
-    preferences: Entity<Preferences>,
     view: View,
     /// Where charts are pointed at, as a share from their start.
     pointed: Option<f32>,
@@ -37,21 +35,14 @@ pub(super) struct Dashboard {
 impl EventEmitter<Show> for Dashboard {}
 
 impl Dashboard {
-    pub fn new(
-        monitor: Entity<Monitor>,
-        preferences: Entity<Preferences>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(monitor: Entity<Monitor>, cx: &mut Context<Self>) -> Self {
         cx.observe(&monitor, |this, _, cx| {
             this.sampled = true;
             cx.notify();
         })
         .detach();
-        cx.observe(&preferences, |this, _, cx| this.restart(cx))
-            .detach();
         Self {
             monitor,
-            preferences,
             view: View::default(),
             pointed: None,
             scroll: ScrollHandle::new(),
@@ -87,16 +78,24 @@ impl Dashboard {
         self.pointed
     }
 
-    fn net(&mut self, snap: &Snapshot, history: &History, lens: Lens) -> NetPanel {
-        let mut panel = NetPanel::new(snap, history, lens);
+    /// Points across its charts' last minutes.
+    fn detail(&self) -> usize {
+        match self.view {
+            View::Overview | View::Processes | View::AllHosts => CARD_DETAIL,
+            _ => PAGE_DETAIL,
+        }
+    }
+
+    fn net(&mut self, snap: &Snapshot, history: &History) -> NetPanel {
+        let mut panel = NetPanel::new(snap, history, self.detail());
         let ceiling = ease(&mut self.net_ceiling, panel.down.ceiling, self.sampled);
         panel.down.ceiling = ceiling;
         panel.up.ceiling = ceiling;
         panel
     }
 
-    fn disk(&mut self, snap: &Snapshot, history: &History, lens: Lens) -> DiskPanel {
-        let mut panel = DiskPanel::new(snap, history, lens);
+    fn disk(&mut self, snap: &Snapshot, history: &History) -> DiskPanel {
+        let mut panel = DiskPanel::new(snap, history, self.detail());
         let ceiling = ease(&mut self.disk_ceiling, panel.read.ceiling, self.sampled);
         panel.read.ceiling = ceiling;
         panel.write.ceiling = ceiling;
@@ -116,18 +115,18 @@ impl Dashboard {
             let this = this.clone();
             Box::new(move |cx| this.update(cx, |_, cx| cx.emit(Show(view))))
         };
-        let lens = cursor.lens;
-        let net = self.net(snap, history, lens);
-        let disk = self.disk(snap, history, lens);
+        let detail = self.detail();
+        let net = self.net(snap, history);
+        let disk = self.disk(snap, history);
         let cpu = cards::cpu(
-            &CpuPanel::new(snap, history, lens),
-            &CoresPanel::new(snap, history, lens),
+            &CpuPanel::new(snap, history, detail),
+            &CoresPanel::new(snap, history, 0),
             cursor,
             opener(View::Cpu),
             cx,
         );
         let memory = cards::memory(
-            &MemPanel::new(snap, history, lens),
+            &MemPanel::new(snap, history, detail),
             cursor,
             opener(View::Memory),
             cx,
@@ -157,17 +156,11 @@ impl Render for Dashboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (this, monitor) = (cx.entity(), self.monitor.clone());
         let app: &App = cx;
-        let range = self.preferences.read(app).range();
-        let samples = range.samples(match self.view {
-            View::Overview | View::Processes | View::AllHosts => CARD_SAMPLES,
-            _ => PAGE_SAMPLES,
-        });
-        let cores = range.samples(CARD_SAMPLES);
+        let detail = self.detail();
         let entity = &monitor;
         let monitor = entity.read(app);
-        let (lens, cores) = (monitor.lens(samples), monitor.lens(cores));
-        let cursor = &Cursor::new(lens, self.pointed, &this, entity, app);
-        let (snap, history) = (monitor.shown().cloned(), &monitor.history);
+        let cursor = &Cursor::new(self.pointed, &this, entity, app);
+        let (snap, history) = (monitor.shown().cloned(), monitor.charts());
         let Some(snap) = snap else {
             return div()
                 .flex()
@@ -180,22 +173,21 @@ impl Render for Dashboard {
         let width = window.viewport_size().width;
         let view = match self.view {
             View::Cpu => pages::cpu(
-                &CpuPanel::new(&snap, history, lens),
-                &CoresPanel::new(&snap, history, cores),
+                &CpuPanel::new(&snap, history, detail),
+                &CoresPanel::new(&snap, history, CARD_DETAIL),
                 cursor,
                 width,
                 app,
             )
             .into_any_element(),
-            View::Memory => {
-                pages::memory(&MemPanel::new(&snap, history, lens), cursor, app).into_any_element()
-            }
+            View::Memory => pages::memory(&MemPanel::new(&snap, history, detail), cursor, app)
+                .into_any_element(),
             View::Network => {
-                let net = self.net(&snap, history, lens);
+                let net = self.net(&snap, history);
                 pages::network(&net, cursor, app).into_any_element()
             }
             View::Disk => {
-                let disk = self.disk(&snap, history, lens);
+                let disk = self.disk(&snap, history);
                 pages::disk(&disk, cursor, width, app).into_any_element()
             }
             View::Overview | View::Processes | View::AllHosts => {

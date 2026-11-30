@@ -6,7 +6,7 @@
 - **Projects, not PIDs**: Processes group by repository, checkout, tool and helper, so a build and everything it spawned read as one row. Each row has the lines of its CPU and memory.
 - **Containers stay together**: Docker containers and their processes form their own group.
 - **Whole-machine numbers**: CPU percentages are shares of the machine, so rows compare directly.
-- **The last two hours**: Press a chart to see the whole window as it was at that moment, processes included.
+- **The last hour**: Press a chart to see the whole window as it was at that moment, processes included.
 - **All hosts at once**: One view has a tile for every computer and the work of them all, so a repository building on three of them is one row.
 - **Other computers**: The same views show any Linux or Mac you reach over SSH, from your SSH config or from details you type.
 - **Scriptable**: `syswatch procs tree` prints the fully expanded tree, compactly when `AGENT=1`.

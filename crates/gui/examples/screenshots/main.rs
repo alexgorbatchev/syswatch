@@ -25,7 +25,7 @@ use syswatch_core::remote::{Event, Helpers, Host, HostFile, Measure, Ssh, Status
 use syswatch_gui::command::{Command, View};
 use syswatch_gui::hosts::Hosts;
 use syswatch_gui::monitor::Monitor;
-use syswatch_gui::preferences::{Preferences, Range};
+use syswatch_gui::preferences::Preferences;
 use syswatch_gui::theme;
 use syswatch_gui::window::MainWindow;
 
@@ -41,8 +41,8 @@ enum Do {
     Measured(&'static str, usize),
     /// Offer to install on the host shown.
     Offer,
-    /// Show this much of a past of quarter of an hour.
-    Past(Range),
+    /// Show a past of three quarters of an hour.
+    Past,
     /// Point at a place of the window.
     Point(f32, f32),
     /// Press it there.
@@ -138,11 +138,10 @@ fn main() -> anyhow::Result<()> {
             _ => hosts.clone(),
         };
         let preferences = cx.update(|cx| cx.new(|_| Preferences::new(Some(settings.clone()))));
-        let root = match steps.iter().any(|step| matches!(step, Do::Past(_))) {
+        let root = match steps.iter().any(|step| matches!(step, Do::Past)) {
             true => past.clone(),
             false => root,
         };
-        let set = preferences.clone();
         let window = cx.open_window(size(px(width), px(height)), |window, cx| {
             cx.new(|cx| MainWindow::new(root, hosts, preferences, window, cx))
         })?;
@@ -169,9 +168,7 @@ fn main() -> anyhow::Result<()> {
                         press(key, handle, &mut cx)?;
                     }
                 }
-                Do::Past(range) => {
-                    cx.update(|cx| set.update(cx, |set, cx| set.set_range(range, cx)));
-                }
+                Do::Past => {}
                 Do::Point(x, y) => point_at((x, y), false, handle, &mut cx)?,
                 Do::Pick(x, y) => point_at((x, y), true, handle, &mut cx)?,
                 Do::Rest => cx.advance_clock(Duration::from_secs(1)),
@@ -414,20 +411,20 @@ fn states() -> Vec<State> {
             "history-range",
             dark,
             LARGE,
-            vec![Past(Range::Minutes(15)), Pick(1135., 22.)],
+            vec![Past, Pick(1135., 22.)],
         ),
         (
             "history-point",
             dark,
             LARGE,
-            vec![Past(Range::Minutes(15)), Point(520., 170.)],
+            vec![Past, Point(520., 170.)],
         ),
         (
             "history-look",
             dark,
             LARGE,
             vec![
-                Past(Range::Minutes(15)),
+                Past,
                 Pick(220., 170.),
                 first(),
                 toggle(),
@@ -440,7 +437,7 @@ fn states() -> Vec<State> {
             light,
             LARGE,
             vec![
-                Past(Range::Minutes(15)),
+                Past,
                 Pick(220., 170.),
                 Point(1150., 220.),
             ],
@@ -450,7 +447,7 @@ fn states() -> Vec<State> {
             dark,
             LARGE,
             vec![
-                Past(Range::Auto),
+                Past,
                 Run(Command::Show(View::Network)),
                 Pick(500., 350.),
                 Point(900., 350.),
@@ -460,19 +457,19 @@ fn states() -> Vec<State> {
             "history-medium",
             dark,
             (1120., 900.),
-            vec![Past(Range::Minutes(15)), Point(680., 170.)],
+            vec![Past, Point(680., 170.)],
         ),
         (
             "history-narrow",
             light,
             (820., 820.),
-            vec![Past(Range::Minutes(5)), Pick(220., 170.)],
+            vec![Past, Pick(220., 170.)],
         ),
         (
             "history-smallest",
             dark,
             (640., 400.),
-            vec![Past(Range::Minutes(5)), Pick(220., 170.)],
+            vec![Past, Pick(220., 170.)],
         ),
         ("wide", dark, (2400., 1400.), vec![]),
         ("narrow", light, (820., 820.), vec![]),
@@ -674,10 +671,10 @@ fn sampled(samples: usize) -> Vec<Snapshot> {
     (0..samples).map(sample).collect()
 }
 
-/// A quarter of an hour made of samples taken over a few seconds, with a burst
+/// Three quarters of an hour made of samples taken over a few seconds, with a burst
 /// of work in it.
 fn example_past(taken: &[Snapshot], past: &mut Monitor, cx: &mut gpui::Context<Monitor>) {
-    const SECONDS: u64 = 15 * 60;
+    const SECONDS: u64 = 45 * 60;
     let start = SystemTime::now() - Duration::from_secs(SECONDS);
     for second in 0..SECONDS {
         let Some(sample) = taken.get(second as usize / 7 % taken.len()) else {

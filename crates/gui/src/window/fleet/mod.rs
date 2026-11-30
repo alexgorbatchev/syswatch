@@ -19,9 +19,8 @@ use syswatch_core::signal::Signal;
 
 use crate::command::Command;
 use crate::components::scrolled;
-use crate::layout::{processes_height, tiles_across, tiles_height, CARD_SAMPLES, GAP, ROW, TILE};
+use crate::layout::{processes_height, tiles_across, tiles_height, GAP, ROW, TILE};
 use crate::monitor::{Monitor, Standing};
-use crate::preferences::Preferences;
 use crate::window::details;
 use crate::window::processes::Press;
 use crate::window::section::{self, Glows};
@@ -51,7 +50,6 @@ pub(super) enum Asked {
 
 pub struct Fleet {
     members: Vec<Member>,
-    preferences: Entity<Preferences>,
     /// Whether it is on screen. Nothing is put together while it is not.
     active: bool,
     watching: Vec<Subscription>,
@@ -85,11 +83,9 @@ fn name(member: &Member, cx: &gpui::App) -> String {
 }
 
 impl Fleet {
-    pub fn new(preferences: Entity<Preferences>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
+    pub fn new() -> Self {
         Self {
             members: Vec::new(),
-            preferences,
             active: false,
             watching: Vec::new(),
             standings: Vec::new(),
@@ -305,12 +301,11 @@ impl Fleet {
 impl Render for Fleet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
-        let samples = self.preferences.read(cx).range().samples(CARD_SAMPLES);
         let this = cx.entity();
         let tiles: Vec<_> = self
             .members
             .iter()
-            .map(|member| tile::tile(member, name(member, cx), samples, &this, cx).h(TILE))
+            .map(|member| tile::tile(member, name(member, cx), &this, cx).h(TILE))
             .collect();
         let height = tiles_height(self.members.len(), width);
         let least = processes_height(width);

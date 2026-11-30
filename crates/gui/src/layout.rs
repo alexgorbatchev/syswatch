@@ -24,9 +24,9 @@ pub const ROOM_FOR_SIDEBAR: Pixels = px(1020.);
 pub const LINE: Pixels = px(18.);
 pub const ROW: Pixels = px(26.);
 
-/// Samples across an overview chart and a page's chart.
-pub const CARD_SAMPLES: usize = 60;
-pub const PAGE_SAMPLES: usize = 300;
+/// Points across the last minutes of an overview chart and of a page's chart.
+pub const CARD_DETAIL: usize = 100;
+pub const PAGE_DETAIL: usize = 300;
 
 const FOUR_CARDS: Pixels = px(1120.);
 const TWO_CARDS: Pixels = px(560.);

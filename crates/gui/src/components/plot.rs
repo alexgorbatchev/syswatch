@@ -25,6 +25,8 @@ pub struct Marks {
     pub pointed: Option<f32>,
     /// The moment shown.
     pub shown: Option<f32>,
+    /// Where the last minutes begin, after what is older.
+    pub recent: Option<f32>,
 }
 
 /// The place `x` is at.
@@ -93,6 +95,9 @@ pub fn plot(
                             color,
                         ));
                     };
+                    if let (Some(share), Some(color)) = (marks.recent, grid) {
+                        line(share, color);
+                    }
                     if let Some(share) = marks.shown {
                         line(share, strong);
                     }

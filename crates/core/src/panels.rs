@@ -9,12 +9,39 @@ use std::time::Duration;
 
 use crate::collect::{MemPressureLevel, PowerTick, PressureTick, Snapshot};
 use crate::format;
-use crate::history::{History, Lens};
+use crate::history::{History, Track};
+use crate::process_tree::RowKey;
 use crate::row_history::Use;
 use crate::series::{perceptual, Series};
 
 /// Near where processors start to throttle.
 const HOT: f32 = 85.0;
+
+/// A series with about `detail` points.
+fn fixed(
+    history: &History,
+    track: &Track,
+    detail: usize,
+    ceiling: f64,
+    shown: impl Fn(f64) -> f64,
+) -> Series {
+    let average = shown(history.average(track));
+    let points = history.placed(track, detail).into_iter();
+    Series::fixed(
+        points.map(|(place, value)| (place, shown(value))),
+        average,
+        ceiling,
+    )
+}
+
+fn rate(history: &History, track: &Track, detail: usize) -> Series {
+    Series::rate(history.placed(track, detail), history.average(track))
+}
+
+/// The time that graphs cover.
+fn span(history: &History) -> Option<Duration> {
+    history.axis().map(|axis| axis.covers())
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CpuPanel {
@@ -30,9 +57,7 @@ pub struct CpuPanel {
 }
 
 impl CpuPanel {
-    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
-        let lens = lens.into();
-        let columns = lens.samples;
+    pub fn new(snap: &Snapshot, history: &History, detail: usize) -> Self {
         let model = format::cpu_model(&snap.host.cpu_model);
         Self {
             subtitle: match snap.cpu.per_core.len() {
@@ -43,14 +68,10 @@ impl CpuPanel {
             uptime: format::uptime(snap.host.uptime_secs),
             usage: snap.cpu.usage_pct,
             load: [snap.cpu.load_1, snap.cpu.load_5, snap.cpu.load_15],
-            graph: Series::fixed(
-                history
-                    .samples(&history.cpu, lens)
-                    .map(|v| v.clamp(0.0, 100.0)),
-                columns,
-                100.0,
-            ),
-            span: history.span(lens),
+            graph: fixed(history, &history.cpu, detail, 100.0, |pct| {
+                pct.clamp(0.0, 100.0)
+            }),
+            span: span(history),
             vitals: Vitals::new(&snap.power, snap.pressure.as_ref()),
         }
     }
@@ -131,9 +152,7 @@ pub struct MemPanel {
 }
 
 impl MemPanel {
-    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
-        let lens = lens.into();
-        let columns = lens.samples;
+    pub fn new(snap: &Snapshot, history: &History, detail: usize) -> Self {
         let mem = &snap.mem;
         let total = mem.total_bytes;
         // Derived: macOS reports available memory as ~0 because spare pages
@@ -162,14 +181,16 @@ impl MemPanel {
                     MeterKind::Load,
                 ),
             ],
-            resident: Series::fixed(
-                history.samples(&history.memory, lens),
-                columns,
+            resident: fixed(
+                history,
+                &history.memory,
+                detail,
                 total.max(1) as f64,
+                |used| used,
             ),
             pressure: snap.pressure,
             level: mem.pressure_level,
-            span: history.span(lens),
+            span: span(history),
         }
     }
 }
@@ -184,12 +205,10 @@ pub struct NetPanel {
 }
 
 impl NetPanel {
-    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
-        let lens = lens.into();
-        let columns = lens.samples;
+    pub fn new(snap: &Snapshot, history: &History, detail: usize) -> Self {
         let up = || snap.net.iter().filter(|i| i.is_up);
-        let mut down_series = Series::rate(history.samples(&history.net_down, lens), columns);
-        let mut up_series = Series::rate(history.samples(&history.net_up, lens), columns);
+        let mut down_series = rate(history, &history.net_down, detail);
+        let mut up_series = rate(history, &history.net_up, detail);
         Series::share_ceiling(&mut down_series, &mut up_series);
         // The moment shown, which is not always the last of the graph.
         down_series.current = snap.net.iter().map(|i| i.rx_rate).sum();
@@ -206,7 +225,7 @@ impl NetPanel {
             interfaces_up: up().count(),
             down: down_series,
             up: up_series,
-            span: history.span(lens),
+            span: span(history),
         }
     }
 }
@@ -228,12 +247,10 @@ pub struct CoresPanel {
 }
 
 impl CoresPanel {
-    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
-        let lens = lens.into();
-        let columns = lens.samples;
+    pub fn new(snap: &Snapshot, history: &History, detail: usize) -> Self {
         Self {
             usage: snap.cpu.usage_pct,
-            span: history.span(lens),
+            span: span(history),
             cores: snap
                 .cpu
                 .per_core
@@ -242,16 +259,13 @@ impl CoresPanel {
                 .map(|(index, &usage)| Core {
                     index,
                     usage,
-                    graph: Series::fixed(
-                        history
-                            .cores
-                            .get(index)
-                            .map(|core| history.samples(core, lens))
-                            .unwrap_or_default()
-                            .map(|pct| perceptual(pct / 100.0)),
-                        columns,
-                        1.0,
-                    ),
+                    graph: history
+                        .cores
+                        .get(index)
+                        .map(|core| {
+                            fixed(history, core, detail, 1.0, |pct| perceptual(pct / 100.0))
+                        })
+                        .unwrap_or_default(),
                 })
                 .collect(),
         }
@@ -277,11 +291,9 @@ pub struct DiskPanel {
 }
 
 impl DiskPanel {
-    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
-        let lens = lens.into();
-        let columns = lens.samples;
-        let mut read = Series::rate(history.samples(&history.disk_read, lens), columns);
-        let mut write = Series::rate(history.samples(&history.disk_write, lens), columns);
+    pub fn new(snap: &Snapshot, history: &History, detail: usize) -> Self {
+        let mut read = rate(history, &history.disk_read, detail);
+        let mut write = rate(history, &history.disk_write, detail);
         Series::share_ceiling(&mut read, &mut write);
         read.current = snap.disk_io.read_rate;
         write.current = snap.disk_io.write_rate;
@@ -296,7 +308,7 @@ impl DiskPanel {
                 .map_or_else(|| "disk".into(), |d| d.device.clone()),
             read,
             write,
-            span: history.span(lens),
+            span: span(history),
             volumes: snap
                 .disks
                 .iter()
@@ -328,12 +340,11 @@ pub struct HostPanel {
 }
 
 impl HostPanel {
-    pub fn new(snap: &Snapshot, history: &History, lens: impl Into<Lens>) -> Self {
-        let lens = lens.into();
-        let cpu = CpuPanel::new(snap, history, lens);
-        let memory = MemPanel::new(snap, history, lens);
-        let net = NetPanel::new(snap, history, lens);
-        let volumes = DiskPanel::new(snap, history, lens).volumes;
+    pub fn new(snap: &Snapshot, history: &History, detail: usize) -> Self {
+        let cpu = CpuPanel::new(snap, history, detail);
+        let memory = MemPanel::new(snap, history, detail);
+        let net = NetPanel::new(snap, history, detail);
+        let volumes = DiskPanel::new(snap, history, detail).volumes;
         Self {
             usage: cpu.usage,
             cpu: cpu.graph,
@@ -349,7 +360,7 @@ impl HostPanel {
     }
 }
 
-/// A row's use of the machine over the last looks at its processes.
+/// A row's use of the machine over time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowUse {
     pub cpu: Series,
@@ -357,12 +368,16 @@ pub struct RowUse {
 }
 
 impl RowUse {
-    /// `used`, oldest first, where there are `most` looks at the processes and
-    /// `total` memory. Scaled so that what uses little can be told from nothing.
-    pub fn new(used: &[Use], most: usize, total: u64) -> Self {
+    /// Of a machine with `total` memory. Scaled so that what uses little can be told
+    /// from nothing.
+    pub fn new(history: &History, key: &RowKey, total: u64) -> Self {
+        let used = history.row(key);
+        let axis = history.axis();
+        let place = |t| axis.as_ref()?.place(t);
         let shares = |share: &dyn Fn(&Use) -> f64| {
-            let shares: Vec<f64> = used.iter().map(|used| perceptual(share(used))).collect();
-            Series::fixed(shares, most, 1.0)
+            let points = used.iter().filter_map(|(t, used)| Some((place(*t)?, used)));
+            let points = points.map(|(place, used)| (place, perceptual(share(used))));
+            Series::fixed(points, 0.0, 1.0)
         };
         Self {
             cpu: shares(&|used| f64::from(used.cpu) / 100.0),

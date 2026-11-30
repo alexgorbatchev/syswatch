@@ -31,7 +31,7 @@ labels do not fit.
 Colours follow the system's light or dark appearance. The toolbar is the window's
 title bar on macOS and on Linux where the app may draw its own; other Linux window
 managers add theirs above it. Windows under 1120 pixels wide leave out
-the uptime, and under 900 the range of the charts shows as an icon.
+the uptime.
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -169,7 +169,7 @@ host that needs a password, a passphrase or a new host key says why on its tile 
 waits for its Connect button; opening the host itself asks as well. Tiles fill rows
 of equal length, as many as the window's width needs.
 
-A tile has CPU, memory and network over the range of the charts, download above and
+A tile has CPU, memory and network over time, download above and
 upload below the line, and the fullest volume as a bar. Press it to show that computer.
 All Hosts shows the present, also of a computer that is being looked back at, and `p`
 pauses every one of them.
@@ -185,13 +185,16 @@ computer it is on; the confirmation says how many on each.
 
 ## Charts
 
-Cards and core charts show the last 60 samples and pages the last 300, with the
-newest at the right edge. The range in the toolbar, Auto unless chosen, shows the last
-5 minutes to 2 hours in all of them instead, as far as [history](#history) is kept. Lines curve through
-every sample and never past one, so a peak on the chart was measured. Ranges longer
-than 400 samples draw the highest sample of each of at most 400 steps. Peaks and averages cover exactly the visible samples. The
-time under a chart is the span its whole axis covers, from measured sample times,
-and is blank before two samples exist.
+Every chart shows the same stretch of the past, with the newest sample at the right
+edge. The last five minutes are told second by second and fill the chart until there is
+more. What is older moves together at its start, where each point is the average of five
+minutes, up to an hour and not quite half the chart. A line marks where the last five
+minutes begin. The first minute fills the chart from its right edge.
+
+Lines curve through every point and never past one. Where a chart has no room for every
+second, a point is the highest sample of those it stands for. Peaks are the highest point
+visible, and averages are of every sample visible. The time under a chart is what its
+whole axis covers, from measured sample times, and is blank before two samples exist.
 
 CPU and memory use fixed axes, so the space above the trace is headroom. Network
 and disk scale to their visible peak; the scale rises at once and falls slowly.
@@ -219,7 +222,7 @@ same. `[` also looks back from the present. The process list names the moment to
 Charts stay where they were when the moment was picked and mark it. Measuring and
 recording go on meanwhile, each computer on its own, and a host that was lost can still
 be looked back at. Processes of the past cannot be ended, as they may be others by now.
-The lines of rows show the minute up to the moment.
+The lines of rows show what led up to the moment, as charts do.
 
 The settings, in the computer menu and in the SysWatch menu on macOS, choose how close
 moments are and how long they are kept:
@@ -227,11 +230,12 @@ moments are and how long they are kept:
 | Setting | Choices | Default |
 | :--- | :--- | :--- |
 | Record every | 1, 2, 5, 10 or 30 seconds | 5 seconds |
-| Keep | 15 or 30 minutes, 1 or 2 hours | 2 hours |
+| Keep | 15 or 30 minutes or 1 hour | 1 hour |
 
-Pressing a chart shows the last moment by then. The settings also tell roughly how much
-memory that takes, from the computers measured: about 30 MB with 340 processes and the
-defaults, 50 MB with a moment every second. Charts themselves always have every sample.
+Pressing a chart shows the last moment by then; `[` and `]` reach the ones between
+points. The settings also tell roughly how much
+memory that takes, from the computers measured: about 20 MB with 800 processes and the
+defaults. Charts show an hour whatever is kept.
 
 The past is only ever in memory. It is never written to disk and ends with the app;
 samples taken while sampling is paused do not exist.
@@ -279,8 +283,8 @@ with one PID become that process.
 - **CPU** is a whole-machine percentage: one busy core of eight is 13%. It is
   amber from 30% and red from 70%.
 - **Memory** is resident memory summed over the row, gray below 1 GB (1024³ bytes).
-- The lines beside CPU and memory are the last minute of every row, open or not, on a
-  square-root scale of the machine. Idle rows and memory under 1 GB draw them in gray.
+- The lines beside CPU and memory are the past of every row, open or not, over the same
+  time as [charts](#charts) and on a square-root scale of the machine. Idle rows and memory under 1 GB draw them in gray.
   Windows too narrow for names and lines leave the lines out.
 
 Labels are light gray below 10% CPU, normal from 10% and red from 30%. Container IDs,
@@ -348,8 +352,8 @@ Details tell what the selected row is and uses. What is not known is left out, a
 is shown stays where it is as use changes.
 
 - **Every row**: its name, cut at its start where it does not fit; what sort of thing it
-  is, with an (i) that says what that means; its CPU and memory, with lines of the last
-  minute.
+  is, with an (i) that says what that means; its CPU and memory, with lines of their
+  past.
 - **Rows with rows in them**: the same tree as the list's, of that row alone. Point at a
   row in it for its lines, path and facts, and at the (i) for the row's own.
 - **A process**: its PID, parent, owning tool and user; its state, GPU, disk activity and
