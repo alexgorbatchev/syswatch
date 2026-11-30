@@ -1,10 +1,10 @@
 //! Ending processes, and sending them other signals, once that is confirmed.
 
 use ely_core::buttons::{Button, ButtonVariant};
-use ely_core::menus::{Menu, MenuItem};
 use ely_core::overlays::Dialog;
 use ely_core::primitives::IconName;
 use gpui::{prelude::*, AnyElement, App, Entity};
+use gpui_components::{Menu, MenuItem};
 use syswatch_core::signal::{Signal, Target};
 
 use super::MainWindow;
@@ -34,6 +34,8 @@ pub(super) struct Ending {
 pub(super) struct Words {
     /// On its item, and on its button unless the question names the signal.
     label: &'static str,
+    /// What it means, and what programs usually do on it.
+    meaning: &'static str,
     /// Before the processes, in a question.
     asking: &'static str,
     /// After them, saying what would happen.
@@ -44,27 +46,34 @@ pub(super) struct Words {
 
 /// What is said of `signal`, but for its name.
 pub(super) fn words(signal: Signal) -> Words {
-    let (label, asking, effect, sent) = match signal {
+    let (label, meaning, asking, effect, sent) = match signal {
         Signal::Terminate => (
             "Terminate",
+            "Asks a process to exit. Most programs clean up first, though unsaved work \
+             may be lost.",
             "Terminate",
             "will be asked to exit. Unsaved work may be lost.",
             "Asked {} to exit",
         ),
         Signal::Kill => (
             "Force Quit",
+            "Ends a process at once, without saving anything. No program can catch or \
+             ignore it.",
             "Force quit",
             "will end at once, without saving anything.",
             "Ended {}",
         ),
         Signal::Interrupt => (
             "Interrupt",
+            "Interrupts a process, as Ctrl-C does in a terminal. Most programs exit.",
             "Interrupt",
             "will be interrupted, as by Ctrl-C. Most programs exit.",
             "Sent SIGINT to {}",
         ),
         Signal::HangUp => (
             "Hang Up",
+            "Tells a process that its terminal closed. Many services reload their \
+             configuration, and most other programs exit.",
             "Send SIGHUP to",
             "will be told that the terminal closed. Many services reload their \
              configuration. Other programs exit.",
@@ -72,36 +81,48 @@ pub(super) fn words(signal: Signal) -> Words {
         ),
         Signal::Quit => (
             "Quit with Core Dump",
+            "Asks a process to quit, as Ctrl-\\ does in a terminal. Most programs end \
+             without saving anything, and may leave a core dump.",
             "Send SIGQUIT to",
             "will end without saving anything, and may leave a core dump.",
             "Sent SIGQUIT to {}",
         ),
         Signal::Abort => (
             "Abort",
+            "Ends a process as if it had crashed. Most programs save nothing, and may \
+             leave a core dump.",
             "Abort",
             "will end as if it had crashed, and may leave a core dump.",
             "Sent SIGABRT to {}",
         ),
         Signal::Pause => (
             "Pause",
+            "Halts a process until it is resumed, and it answers nothing meanwhile. No \
+             program can catch or ignore it.",
             "Pause",
             "will halt until resumed, and answer nothing meanwhile.",
             "Paused {}",
         ),
         Signal::Resume => (
             "Resume",
+            "Lets a paused process go on where it halted. Most programs that are not \
+             paused take no notice.",
             "Resume",
             "will go on after being paused.",
             "Resumed {}",
         ),
         Signal::User1 => (
             "User Signal 1",
+            "Does what a program has this signal for, such as opening its logs anew. \
+             A program that has nothing for it ends.",
             "Send SIGUSR1 to",
             "will do what the program has this signal for. One that has nothing for it ends.",
             "Sent SIGUSR1 to {}",
         ),
         Signal::User2 => (
             "User Signal 2",
+            "Does what a program has this second signal of its own for. A program that \
+             has nothing for it ends.",
             "Send SIGUSR2 to",
             "will do what the program has this signal for. One that has nothing for it ends.",
             "Sent SIGUSR2 to {}",
@@ -109,6 +130,7 @@ pub(super) fn words(signal: Signal) -> Words {
     };
     Words {
         label,
+        meaning,
         asking,
         effect,
         sent,
@@ -184,8 +206,11 @@ pub(super) fn item<'a>(
         }
         for &signal in *signals {
             let ask = ask.clone();
-            let label = format!("{} (SIG{})…", words(signal).label, signal.name());
-            let item = MenuItem::new(label).on_click(move |_, cx| ask(signal, cx));
+            let Words { label, meaning, .. } = words(signal);
+            let item = MenuItem::new(label)
+                .trailing(format!("SIG{}", signal.name()))
+                .tooltip(meaning)
+                .on_click(move |_, cx| ask(signal, cx));
             menu = menu.item(match icon(signal) {
                 Some(icon) => item.icon(icon),
                 None => item,
@@ -319,11 +344,13 @@ mod tests {
         for (at, &signal) in offered.iter().enumerate() {
             assert!(!offered[..at].contains(&signal));
             let one = words(signal);
+            let sentences = one.meaning.matches(". ").count() + 1;
+            assert!(sentences <= 2 && one.meaning.ends_with('.'), "{signal:?}");
             assert!(one.effect.starts_with("will ") && one.effect.ends_with('.'));
             for &other in &offered[..at] {
                 let other = words(other);
                 assert!(one.label != other.label && one.asking != other.asking);
-                assert_ne!(one.sent, other.sent);
+                assert!(one.sent != other.sent && one.meaning != other.meaning);
             }
             // Where only the name tells what is sent, it is the right one.
             for said in [one.asking, one.sent] {

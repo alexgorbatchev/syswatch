@@ -369,7 +369,7 @@ fn processes_of_several_hosts_are_ended_together(cx: &mut TestAppContext) {
     let (view, cx) = open_all(cx);
     cx.simulate_keystrokes("home shift-f10");
     cx.run_until_parked();
-    kill("4 Processes", "Force Quit (SIGKILL)…", cx);
+    kill("4 Processes", "Force Quit", cx);
     view.read_with(cx, |view, cx| {
         let Some(Dialog::End(ending)) = &view.dialog else {
             panic!("no question");

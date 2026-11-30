@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use ely_core::menus::{Menu, MenuItem};
 use ely_core::primitives::IconName;
 use gpui::{App, ClipboardItem, Entity};
+use gpui_components::{Menu, MenuItem};
 use syswatch_core::procs::Subject;
 use syswatch_core::signal::Signal;
 

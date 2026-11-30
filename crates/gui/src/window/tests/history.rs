@@ -153,13 +153,13 @@ fn processes_of_the_past_cannot_be_ended(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("[ home shift-f10");
     cx.run_until_parked();
     choose("Kill 2 Processes", cx);
-    assert!(item("Terminate (SIGTERM)…", cx).is_none());
+    assert!(item("Terminate", cx).is_none());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     monitor.update(cx, |monitor, cx| monitor.look_at_now(cx));
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    kill("2 Processes", "Terminate (SIGTERM)…", cx);
+    kill("2 Processes", "Terminate", cx);
     assert!(view.read_with(cx, |view, _| view.dialog.is_some()));
 }
 

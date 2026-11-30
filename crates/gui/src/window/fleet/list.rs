@@ -3,14 +3,13 @@
 use std::rc::Rc;
 
 use ely_core::layout::Scrollbar;
-use ely_core::menus::{ContextMenu, Menu, MenuItem};
 use ely_core::primitives::IconName;
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
 use gpui::{
     div, prelude::*, px, AnyElement, App, Axis, ClipboardItem, Context, FontWeight, Hsla, Pixels,
     Point, ScrollStrategy, Window,
 };
-use gpui_components::{Align, Column, ColumnTree, TreeRow};
+use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, MenuItem, TreeRow};
 use syswatch_core::fleet::{Key, Row, Subject, Table};
 use syswatch_core::signal::Signal;
 use syswatch_core::tone::Tone;

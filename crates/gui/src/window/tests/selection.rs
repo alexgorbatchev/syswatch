@@ -87,7 +87,7 @@ fn several_rows_are_ended_together(cx: &mut TestAppContext) {
     press_secondary(2, &view, cx);
     assert_eq!(chosen(&view, cx), [1, 2], "the menu is of them all");
     assert!(item("Expand", cx).is_none() && item("Copy", cx).is_none());
-    kill("4 Processes", "Terminate (SIGTERM)…", cx);
+    kill("4 Processes", "Terminate", cx);
     view.read_with(cx, |view, _| {
         let Some(Dialog::End(ending)) = &view.dialog else {
             panic!("no question");
@@ -122,7 +122,7 @@ fn every_chosen_process_is_signalled(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(snap));
     cx.simulate_keystrokes("home shift-end shift-f10");
     cx.run_until_parked();
-    kill("2 Processes", "Force Quit (SIGKILL)…", cx);
+    kill("2 Processes", "Force Quit", cx);
     type_keys("tab tab enter", cx);
     wait("ends", cx, |_| {
         sleepers

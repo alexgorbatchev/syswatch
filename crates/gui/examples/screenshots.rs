@@ -41,6 +41,8 @@ enum Do {
     Point(f32, f32),
     /// Press it there.
     Pick(f32, f32),
+    /// Rest until tooltips show.
+    Rest,
 }
 
 /// A name, an appearance, a window size and what to do first.
@@ -158,6 +160,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 Do::Point(x, y) => point_at((x, y), false, handle, &mut cx)?,
                 Do::Pick(x, y) => point_at((x, y), true, handle, &mut cx)?,
+                Do::Rest => cx.advance_clock(Duration::from_secs(1)),
                 Do::Measured(name, number) => {
                     let monitor: Entity<Monitor> = cx.update(|cx| {
                         window.update(cx, |view, _, cx| {
@@ -235,7 +238,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn states() -> Vec<State> {
-    use Do::{Ask, Host, Measured, Offer, Past, Pick, Point, Press, Run};
+    use Do::{Ask, Host, Measured, Offer, Past, Pick, Point, Press, Rest, Run};
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
     let toggle = || Run(Command::Move(Step::Toggle));
     let next = || Run(Command::Move(Step::Next(1)));
@@ -475,6 +478,42 @@ fn states() -> Vec<State> {
                 Run(Command::Menu),
                 Press("up right"),
             ],
+        ),
+        (
+            "row-menu-kill-light",
+            light,
+            LARGE,
+            vec![first(), toggle(), next(), Run(Command::Menu), Press("up right")],
+        ),
+        (
+            "row-menu-light",
+            light,
+            LARGE,
+            vec![first(), toggle(), next(), Run(Command::Menu)],
+        ),
+        (
+            "kill-tooltip",
+            dark,
+            LARGE,
+            vec![first(), toggle(), next(), Run(Command::Menu), Press("up right"), Rest],
+        ),
+        (
+            "kill-tooltip-light",
+            light,
+            LARGE,
+            vec![first(), toggle(), next(), Run(Command::Menu), Press("up right down down down"), Rest],
+        ),
+        (
+            "kill-tooltip-smallest",
+            dark,
+            (640., 400.),
+            vec![first(), Run(Command::Menu), Press("up right"), Rest],
+        ),
+        (
+            "all-hosts-tooltip",
+            light,
+            LARGE,
+            all_hosts(vec![extend(), Run(Command::Menu), Press("up right down"), Rest]),
         ),
         (
             "several-kill",

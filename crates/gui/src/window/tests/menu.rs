@@ -247,7 +247,7 @@ fn ending_a_process_asks_first(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(snap));
 
     press(0, &view, cx);
-    kill("zed", "Terminate (SIGTERM)…", cx);
+    kill("zed", "Terminate", cx);
     assert!(view.read_with(cx, |view, _| view.covered));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -256,7 +256,7 @@ fn ending_a_process_asks_first(cx: &mut TestAppContext) {
     assert!(sleeper.0.try_wait().unwrap().is_none(), "Escape ended it");
 
     press(0, &view, cx);
-    kill("zed", "Terminate (SIGTERM)…", cx);
+    kill("zed", "Terminate", cx);
     // Cancel, then the confirming button.
     type_keys("tab tab enter", cx);
     assert!(!view.read_with(cx, |view, _| view.covered));
@@ -280,8 +280,8 @@ fn a_process_is_paused_and_resumed(cx: &mut TestAppContext) {
         ps.output().unwrap().stdout.starts_with(b"T")
     };
     for (signal, halts, said) in [
-        ("Pause (SIGSTOP)…", true, "Paused 1 process"),
-        ("Resume (SIGCONT)…", false, "Resumed 1 process"),
+        ("Pause", true, "Paused 1 process"),
+        ("Resume", false, "Resumed 1 process"),
     ] {
         press(0, &view, cx);
         kill("zed", signal, cx);
@@ -298,16 +298,16 @@ fn every_signal_is_offered(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(2)));
     let heard = asked(&view, cx);
     for (label, signal) in [
-        ("Terminate (SIGTERM)…", Signal::Terminate),
-        ("Force Quit (SIGKILL)…", Signal::Kill),
-        ("Interrupt (SIGINT)…", Signal::Interrupt),
-        ("Hang Up (SIGHUP)…", Signal::HangUp),
-        ("Quit with Core Dump (SIGQUIT)…", Signal::Quit),
-        ("Abort (SIGABRT)…", Signal::Abort),
-        ("Pause (SIGSTOP)…", Signal::Pause),
-        ("Resume (SIGCONT)…", Signal::Resume),
-        ("User Signal 1 (SIGUSR1)…", Signal::User1),
-        ("User Signal 2 (SIGUSR2)…", Signal::User2),
+        ("Terminate", Signal::Terminate),
+        ("Force Quit", Signal::Kill),
+        ("Interrupt", Signal::Interrupt),
+        ("Hang Up", Signal::HangUp),
+        ("Quit with Core Dump", Signal::Quit),
+        ("Abort", Signal::Abort),
+        ("Pause", Signal::Pause),
+        ("Resume", Signal::Resume),
+        ("User Signal 1", Signal::User1),
+        ("User Signal 2", Signal::User2),
     ] {
         press(1, &view, cx);
         kill("2 Processes", label, cx);
@@ -320,6 +320,44 @@ fn every_signal_is_offered(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
+}
+
+#[gpui::test]
+fn signals_are_named_at_the_end_and_explained(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(2)));
+    press(1, &view, cx);
+    type_keys("up right", cx);
+    let mut ends = Vec::new();
+    for (label, name) in [
+        ("Terminate", "SIGTERM"),
+        ("Force Quit", "SIGKILL"),
+        ("Interrupt", "SIGINT"),
+        ("Hang Up", "SIGHUP"),
+        ("Quit with Core Dump", "SIGQUIT"),
+        ("Abort", "SIGABRT"),
+        ("Pause", "SIGSTOP"),
+        ("Resume", "SIGCONT"),
+        ("User Signal 1", "SIGUSR1"),
+        ("User Signal 2", "SIGUSR2"),
+    ] {
+        let row = item(label, cx).unwrap_or_else(|| panic!("no {label}"));
+        let name = cx.debug_bounds(format!("menu-trailing-{name}").leak());
+        let name = name.unwrap_or_else(|| panic!("no name of {label}"));
+        assert!(row.contains(&name.center()), "{label}");
+        ends.push(row.right() - name.right());
+
+        assert!(cx.debug_bounds("menu-tooltip").is_none(), "{label}");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        let tip = cx.debug_bounds("menu-tooltip");
+        let tip = tip.unwrap_or_else(|| panic!("{label} is not explained"));
+        assert!(tip.size.width > px(200.), "{label}: {tip:?}");
+        let menu = cx.debug_bounds("menu-panel-1").expect("the submenu");
+        assert!(!menu.intersects(&tip), "{label}");
+        type_keys("down", cx);
+    }
+    assert!(ends.iter().all(|end| *end == ends[0]), "{ends:?}");
+    assert!(ends[0] < px(10.), "{ends:?}");
 }
 
 pub(super) fn toasts(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -335,7 +373,7 @@ fn a_group_is_ended_whole(cx: &mut TestAppContext) {
     let heard = asked(&view, cx);
     press(1, &view, cx);
     assert!(item("Kill 2 Processes", cx).is_some());
-    kill("2 Processes", "Force Quit (SIGKILL)…", cx);
+    kill("2 Processes", "Force Quit", cx);
     let heard = heard.take();
     let [Asked::End { signal, subject }] = heard.as_slice() else {
         panic!("{heard:?}");

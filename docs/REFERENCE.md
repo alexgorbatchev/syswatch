@@ -73,16 +73,20 @@ rows for a menu of them all, which signals their processes.
 | Show Program in Files (Finder on macOS) | Shows the one program the row's processes run, while it is still on disk |
 | Kill | Sends a signal to every process in the row, or in all selected rows |
 
+Each signal has its name at the right edge, and a tooltip that says what it does and what
+programs usually do on it. It shows beside the menu once the pointer or the keyboard rests
+on the signal.
+
 | Signal | Does |
 | :--- | :--- |
-| Terminate (`SIGTERM`) | Asks the process to exit |
-| Force Quit (`SIGKILL`) | Ends it at once |
-| Interrupt (`SIGINT`) | Interrupts it, as Ctrl-C does |
-| Hang Up (`SIGHUP`) | Tells it that its terminal closed; many services reload their configuration |
-| Quit with Core Dump (`SIGQUIT`) | Ends it, and may leave a core dump |
-| Abort (`SIGABRT`) | Ends it as if it had crashed |
-| Pause (`SIGSTOP`) | Halts it until it is resumed |
-| Resume (`SIGCONT`) | Lets it go on |
+| Terminate (`SIGTERM`) | Asks the process to exit; most programs clean up first |
+| Force Quit (`SIGKILL`) | Ends it at once; no program can catch or ignore this |
+| Interrupt (`SIGINT`) | Interrupts it, as Ctrl-C does; most programs exit |
+| Hang Up (`SIGHUP`) | Tells it that its terminal closed; many services reload their configuration, and most other programs exit |
+| Quit with Core Dump (`SIGQUIT`) | Asks it to quit, as Ctrl-\ does; most programs end, and may leave a core dump |
+| Abort (`SIGABRT`) | Ends it as if it had crashed; it may leave a core dump |
+| Pause (`SIGSTOP`) | Halts it until it is resumed; no program can catch or ignore this |
+| Resume (`SIGCONT`) | Lets it go on where it halted |
 | User Signal 1, User Signal 2 (`SIGUSR1`, `SIGUSR2`) | Does what the program has them for, or ends it |
 
 Each asks first, says what it does, and names how many processes it goes to and where.

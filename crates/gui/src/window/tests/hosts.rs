@@ -290,7 +290,7 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(item("Copy", cx).is_some());
     assert!(item("Open Folder", cx).is_none());
-    kill("2 Processes", "Force Quit (SIGKILL)…", cx);
+    kill("2 Processes", "Force Quit", cx);
     type_keys("tab tab enter", cx);
     cx.simulate_keystrokes("p");
     wait("requests", cx, |_| {
@@ -315,7 +315,7 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
     choose("Kill 2 Processes", cx);
-    let signal = item("Force Quit (SIGKILL)…", cx);
+    let signal = item("Force Quit", cx);
     assert!(signal.is_none(), "it cannot be told anything");
     cx.simulate_keystrokes("escape");
     machines(cx);
