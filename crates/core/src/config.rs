@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::order::{HostSort, Sort};
+
 /// The directory of every configuration file: `syswatch` in
 /// `$XDG_CONFIG_HOME`, which is `~/.config` unless set, on every platform.
 pub fn directory() -> Option<PathBuf> {
@@ -77,13 +79,16 @@ impl Default for HistorySettings {
 }
 
 /// What people set.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub history: HistorySettings,
     /// How wide the details are beside a list, where that was changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details_width: Option<u32>,
+    /// What the rows of one machine are in the order of, and those of all.
+    pub sort: Sort,
+    pub all_hosts_sort: HostSort,
 }
 
 /// The file that keeps settings.
@@ -155,6 +160,11 @@ mod tests {
                 keep_secs: 900,
             },
             details_width: Some(480),
+            sort: Sort::Memory,
+            all_hosts_sort: HostSort {
+                by: Sort::Cpu,
+                host: Some("web".into()),
+            },
         };
         file.save(&settings).unwrap();
         assert_eq!(file.load().unwrap(), settings);

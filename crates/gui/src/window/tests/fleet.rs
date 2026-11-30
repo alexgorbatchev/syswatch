@@ -404,7 +404,12 @@ fn a_row_on_several_computers_opens_to_the_tree_of_each(cx: &mut TestAppContext)
             let key = &details.machines[1].row.key;
             let tiers = monitor.history.tiers();
             let forest = monitor.forests.get(snap);
-            let tree = syswatch_core::procs::inside_of(snap, &forest, tiers, key);
+            let tree = syswatch_core::procs::inside_of(
+                snap,
+                &forest,
+                syswatch_core::order::Order::of(tiers),
+                key,
+            );
             tree[0].key.clone()
         })
     )

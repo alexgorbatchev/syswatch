@@ -1,6 +1,8 @@
 use super::*;
 use crate::collect::{ProcTick, ProcessScope, ProjectIdentity};
 use crate::process_tree::Step;
+use crate::row_history::RowTotals;
+use std::sync::Arc;
 
 fn process(pid: u32, ppid: u32, name: &str, cpu: f32) -> ProcTick {
     ProcTick {
@@ -511,6 +513,97 @@ fn rows_are_found_whether_their_branches_are_open_or_not() {
 }
 
 #[test]
+fn rows_are_sorted_by_what_they_use() {
+    let snap = machine();
+    let forest = Forest::new(&snap);
+    let mut state = TreeState::default();
+    for row in ProcessTable::expanded(&snap).rows {
+        state.expanded.insert(row.key);
+    }
+    let outlines = |state: &mut TreeState| {
+        let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, state);
+        outline(&table.rows)
+    };
+    let usual = outlines(&mut state);
+    type Amount = fn(&ProcessRow) -> f64;
+    let cpu: Amount = |row| row.cpu.text.trim_end_matches('%').parse().unwrap();
+    let memory: Amount = |row| {
+        let (amount, unit) = row.memory.text.split_once(' ').unwrap();
+        let unit = ["B", "KB", "MB", "GB"].iter().position(|one| *one == unit);
+        amount.parse::<f64>().unwrap() * 1024f64.powi(unit.unwrap() as i32)
+    };
+    for (sort, amount) in [(Sort::Cpu, cpu), (Sort::Memory, memory)] {
+        state.sorting.sort = sort;
+        let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
+        assert!(table.rows.iter().all(|row| row.section.is_none()), "in one");
+        assert_eq!(table.rows.len(), usual.len());
+        // At every depth, under each row.
+        let mut last: Vec<f64> = Vec::new();
+        for row in &table.rows {
+            last.truncate(row.depth + 1);
+            let now = amount(row);
+            match last.get_mut(row.depth) {
+                Some(before) => {
+                    assert!(
+                        *before >= now,
+                        "{sort:?} {} {:?}",
+                        row.text(),
+                        outline(&table.rows)
+                    );
+                    *before = now;
+                }
+                None => last.push(now),
+            }
+        }
+        // What is found is sorted as well.
+        let query = Query::new("r").expect("words");
+        let found = ProcessTable::found(&snap, &forest, &Tiers::NOW, &query, &mut state);
+        let found: Vec<_> = found.rows.iter().map(amount).collect();
+        assert!(
+            found.len() > 4 && found.is_sorted_by(|a, b| a >= b),
+            "{found:?}"
+        );
+    }
+    state.sorting.sort = Sort::Tiers;
+    assert_eq!(outlines(&mut state), usual, "and back");
+}
+
+#[test]
+fn rows_that_tell_the_same_do_not_change_places() {
+    let process = |pid: u32, cpu_pct| ProcTick {
+        pid,
+        name: format!("tool{pid}"),
+        cwd: Some(format!("/srv{pid}")),
+        cpu_pct,
+        ..ProcTick::default()
+    };
+    let snap = |first, second| Snapshot {
+        cpu: crate::collect::CpuTick {
+            per_core: vec![0.; 1],
+            ..Default::default()
+        },
+        procs: vec![process(1, first), process(2, second)],
+        ..Snapshot::default()
+    };
+    let mut state = TreeState::default();
+    state.sorting.sort = Sort::Cpu;
+    let order = |snap: &Snapshot, state: &mut TreeState| {
+        let forest = Forest::new(snap);
+        let rows = ProcessTable::navigable(snap, &forest, &Tiers::NOW, state).rows;
+        let firsts = rows.iter().filter(|row| row.depth == 0);
+        firsts.map(|row| row.text()).collect::<Vec<_>>()
+    };
+    let same = order(&snap(1.2, 1.4), &mut state);
+    assert_eq!(order(&snap(1.4, 1.2), &mut state), same);
+    let other = order(&snap(1.2, 9.), &mut state);
+    assert_ne!(other, order(&snap(9., 1.2), &mut state));
+    // Nor do rows that are held.
+    let before = snap(1.2, 9.);
+    state.sorting.held = Some(Arc::new(RowTotals::of(&before, &Forest::new(&before))));
+    assert_eq!(order(&snap(9., 1.2), &mut state), other);
+}
+
+#[test]
 fn a_row_tells_the_branches_it_is_in() {
     let snap = machine();
     let forest = Forest::new(&snap);
@@ -537,12 +630,12 @@ fn a_group_tells_the_rows_in_it() {
     let forest = Forest::new(&snap);
     let table = ProcessTable::expanded(&snap);
     let key = RowKey::Group(table.rows[0].group.clone());
-    let rows = super::inside_of(&snap, &forest, &Tiers::NOW, &key);
+    let rows = super::inside_of(&snap, &forest, Order::NOW, &key);
     let tree = outline(&rows);
     assert_eq!(tree.len(), 6);
     assert_eq!(tree[0], "/work/repo");
     let process = RowKey::Process(10, None);
-    assert!(super::inside_of(&snap, &forest, &Tiers::NOW, &process).is_empty());
+    assert!(super::inside_of(&snap, &forest, Order::NOW, &process).is_empty());
 }
 
 #[test]

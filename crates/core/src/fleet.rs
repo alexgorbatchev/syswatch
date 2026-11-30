@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::collect::{ProcTick, Snapshot};
 use crate::finder::{self, Query, Text};
 use crate::format;
+use crate::order::{HostSort, Order, Sort};
 use crate::process_tree::choice::Choice;
 use crate::process_tree::rank::{is_repository, Rank, Section};
 use crate::process_tree::{
@@ -17,6 +18,7 @@ use crate::process_tree::{
     TreeGroup, TreeRow, TreeState,
 };
 use crate::procs::{self, Details, Items, Kind, Part, ProcessRow, Span, Used};
+use crate::row_history::RowTotals;
 use crate::signal::Target;
 use crate::tiers::{Tier, Tiers};
 use crate::tone::Tone;
@@ -32,6 +34,18 @@ pub struct Machine<'a> {
     pub forest: &'a Forest,
     /// How much each of its rows takes.
     pub tiers: &'a Tiers,
+    /// What they used when they were last allowed to move.
+    pub held: Option<&'a RowTotals>,
+}
+
+impl Machine<'_> {
+    fn order(&self, sort: Sort) -> Order<'_> {
+        Order {
+            tiers: self.tiers,
+            sort,
+            held: self.held,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -120,9 +134,17 @@ pub struct State {
     trees: HashMap<String, TreeState>,
     /// The rows shown before, to stay near one that is gone.
     previous: Vec<Key>,
+    pub sort: HostSort,
 }
 
 impl State {
+    pub fn sorted(sort: HostSort) -> Self {
+        Self {
+            sort,
+            ..Self::default()
+        }
+    }
+
     fn is_expanded(&self, key: &Key) -> bool {
         match key {
             Key::Work(group) => self.work.contains(group),
@@ -368,6 +390,19 @@ impl<'a> Work<'a> {
         }
     }
 
+    /// How much there is of what rows are sorted by.
+    fn amount(&self, machines: &[Machine<'_>], sort: &HostSort) -> Option<u64> {
+        let of = self.on.iter().map(|(at, group)| {
+            let machine = &machines[*at];
+            let order = machine.order(sort.by);
+            (
+                *at,
+                order.group(machine.snap, &group.key, &group.totals).amount,
+            )
+        });
+        amount(of, machines, sort)
+    }
+
     fn system(&self) -> bool {
         self.on.iter().all(|(_, group)| system_only(&group.members))
     }
@@ -392,6 +427,27 @@ fn memory(bytes: u64) -> Span {
     }
 }
 
+impl Drawn<'_> {
+    /// How much each machine has of what rows are sorted by.
+    fn amounts(&self, machines: &[Machine<'_>], sort: Sort) -> Vec<(usize, u64)> {
+        let of = |at: usize, key: &RowKey, totals: &Totals| {
+            let machine = &machines[at];
+            (
+                at,
+                machine.order(sort).row(machine.snap, key, totals).amount,
+            )
+        };
+        match &self.own {
+            Some((at, row)) => vec![of(*at, &row.key, &row.totals)],
+            None => self
+                .parts
+                .iter()
+                .map(|(at, group)| of(*at, &RowKey::Group(group.key.clone()), &group.totals))
+                .collect(),
+        }
+    }
+}
+
 impl Table {
     /// The rows `state` shows, which is updated to match what is drawn, or those that
     /// `query` finds, the best first.
@@ -399,11 +455,13 @@ impl Table {
         let trees: Vec<_> = machines
             .iter()
             .map(|machine| {
-                Tree::new(machine.snap, machine.forest, GroupMode::Project).ranked(machine.tiers)
+                let order = machine.order(state.sort.by);
+                Tree::new(machine.snap, machine.forest, GroupMode::Project).ordered(order)
             })
             .collect();
         let groups: Vec<_> = trees.iter().map(|tree| tree.groups(None)).collect();
-        let works = combine(&groups, machines);
+        let sort = state.sort.clone();
+        let works = combine(&groups, machines, &sort);
         let mut rows = Vec::new();
         let mut before = None;
         for work in &works {
@@ -441,6 +499,7 @@ impl Table {
                     // Without a CPU share there is nothing to rank by yet.
                     section: work
                         .busiest()
+                        .filter(|_| sort.by == Sort::Tiers)
                         .and_then(|_| Section::between(before.replace(rank), rank)),
                     marks: Vec::new(),
                 },
@@ -463,7 +522,7 @@ impl Table {
         }
         let of = query.map(|_| rows.len());
         if let Some(query) = query {
-            rows = found(query, rows);
+            rows = found(query, rows, machines, &sort);
         }
         let selected = state.reconcile(&rows);
         let chosen: Vec<usize> = (0..rows.len())
@@ -490,12 +549,36 @@ impl Table {
     }
 }
 
+/// How much there is of a row of what it is sorted by, given what each machine has of
+/// it. Nothing where the machine that tells has none of it.
+fn amount(
+    of: impl Iterator<Item = (usize, u64)>,
+    machines: &[Machine<'_>],
+    sort: &HostSort,
+) -> Option<u64> {
+    match (sort.by, &sort.host) {
+        (Sort::Tiers, _) => None,
+        (Sort::Memory, _) => of.map(|(_, amount)| amount).reduce(|a, b| a + b),
+        (Sort::Cpu, Some(host)) if machines.iter().any(|machine| machine.id == host) => {
+            let mut of = of.filter(|(at, _)| machines[*at].id == host);
+            of.next().map(|(_, amount)| amount)
+        }
+        // Also where that machine is not measured.
+        (Sort::Cpu, _) => of.map(|(_, amount)| amount).max(),
+    }
+}
+
 fn tier(machine: &Machine<'_>, group: &TreeGroup<'_>) -> Tier {
     machine.tiers.group(machine.snap, &group.key, &group.totals)
 }
 
 /// The rows that are found, one after the other.
-fn found<'a>(query: &Query, rows: Vec<Drawn<'a>>) -> Vec<Drawn<'a>> {
+fn found<'a>(
+    query: &Query,
+    rows: Vec<Drawn<'a>>,
+    machines: &[Machine<'_>],
+    sort: &HostSort,
+) -> Vec<Drawn<'a>> {
     let names = rows
         .iter()
         .map(|drawn| (drawn.row.depth, drawn.name.as_str()));
@@ -514,19 +597,31 @@ fn found<'a>(query: &Query, rows: Vec<Drawn<'a>>) -> Vec<Drawn<'a>> {
         })
         .collect();
     let mut rows: Vec<_> = rows.into_iter().map(Some).collect();
-    let hits = query.find(&texts).into_iter();
-    hits.filter_map(|hit| {
-        let mut drawn = rows[hit.at].take()?;
-        let row = &mut drawn.row;
-        (row.label, row.marks, row.depth) = (hit.label, hit.marks, 0);
-        (row.expandable, row.expanded, row.section) = (false, false, None);
-        Some(drawn)
-    })
-    .collect()
+    let mut hits = query.find(&texts);
+    // What rows are sorted by tells more than how well they match.
+    hits.sort_by_cached_key(|hit| {
+        let of = rows[hit.at]
+            .iter()
+            .flat_map(|drawn| drawn.amounts(machines, sort.by));
+        Reverse(amount(of, machines, sort))
+    });
+    hits.into_iter()
+        .filter_map(|hit| {
+            let mut drawn = rows[hit.at].take()?;
+            let row = &mut drawn.row;
+            (row.label, row.marks, row.depth) = (hit.label, hit.marks, 0);
+            (row.expandable, row.expanded, row.section) = (false, false, None);
+            Some(drawn)
+        })
+        .collect()
 }
 
 /// The groups of every machine, the same ones together, in the order of rows.
-fn combine<'a>(groups: &'a [Vec<TreeGroup<'a>>], machines: &[Machine<'_>]) -> Vec<Work<'a>> {
+fn combine<'a>(
+    groups: &'a [Vec<TreeGroup<'a>>],
+    machines: &[Machine<'_>],
+    sort: &HostSort,
+) -> Vec<Work<'a>> {
     let mut works: BTreeMap<GroupKey, Work<'a>> = BTreeMap::new();
     for (at, group) in groups
         .iter()
@@ -550,15 +645,22 @@ fn combine<'a>(groups: &'a [Vec<TreeGroup<'a>>], machines: &[Machine<'_>]) -> Ve
     }
     let mut works: Vec<_> = works.into_values().collect();
     works.sort_by(|a, b| {
-        a.rank()
-            .compare(b.rank())
+        let amount = |work: &Work<'_>| Reverse(work.amount(machines, sort));
+        amount(a)
+            .cmp(&amount(b))
+            .then_with(|| a.rank().compare(b.rank()))
             .then_with(|| name_order(&a.label, &b.label))
             .then_with(|| a.key.cmp(&b.key))
     });
     for work in &mut works {
         // In the order of the machines, the busiest first.
-        work.on
-            .sort_by_key(|(at, group)| Reverse(tier(&machines[*at], group)));
+        work.on.sort_by_key(|(at, group)| {
+            let machine = &machines[*at];
+            let weight = machine
+                .order(sort.by)
+                .group(machine.snap, &group.key, &group.totals);
+            Reverse((weight.amount, weight.tier))
+        });
     }
     works
 }

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gpui::{px, Context, Pixels, Task};
 use syswatch_core::config::{HistorySettings, Settings, SettingsFile};
+use syswatch_core::order::{HostSort, Sort};
 use syswatch_core::process_tree::display_path;
 
 use crate::layout::SIDEBAR;
@@ -91,6 +92,28 @@ impl Preferences {
                 cx.notify();
             });
         }));
+        cx.notify();
+    }
+
+    /// What the rows of one machine are in the order of.
+    pub fn sort(&self) -> Sort {
+        self.settings.sort
+    }
+
+    pub fn set_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
+        self.settings.sort = sort;
+        self.save();
+        cx.notify();
+    }
+
+    /// What the rows of all machines are in the order of.
+    pub fn all_hosts_sort(&self) -> &HostSort {
+        &self.settings.all_hosts_sort
+    }
+
+    pub fn set_all_hosts_sort(&mut self, sort: HostSort, cx: &mut Context<Self>) {
+        self.settings.all_hosts_sort = sort;
+        self.save();
         cx.notify();
     }
 

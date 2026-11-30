@@ -13,6 +13,7 @@ mod details;
 mod ending;
 mod finder;
 mod fleet;
+mod head;
 mod host_bar;
 mod host_form;
 mod host_list;
@@ -149,7 +150,7 @@ impl MainWindow {
         .detach();
         let fleet = {
             let preferences = preferences.clone();
-            cx.new(|_| Fleet::new(preferences))
+            cx.new(|cx| Fleet::new(preferences, cx))
         };
         cx.subscribe(&fleet, |this, _, asked: &fleet::Asked, cx| match asked {
             fleet::Asked::Show(id) if id.is_empty() => this.show_this_computer(cx),

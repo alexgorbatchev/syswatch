@@ -395,6 +395,15 @@ several rows work as they do in the tree.
 `PgUp` and `PgDn` by a screenful. `Enter` shows the row in the tree, with what it is in
 open. `Esc` shows all rows again, and what was selected before.
 
+### Sorting
+
+Press **CPU** or **Memory** over a list to have the rows that use the most first, at every
+depth and without sections. In All Hosts press a host's name for what it uses. Another
+press, or one on **Name**, brings the default order back. Rows move as what they use
+changes, except while the pointer is over the list, and rows that tell the same share of
+the CPU keep the default order among them. What is [found](#finding) is sorted too. The
+order is kept in the settings, one for the lists of single hosts and one for All Hosts.
+
 ### Details
 
 Drag the edge between a list and the details beside it to change how wide they are. All

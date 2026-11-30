@@ -12,20 +12,23 @@ use gpui::{
     UniformListScrollHandle, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, Sections as Headers, TreeRow};
+use syswatch_core::collect::Snapshot;
 use syswatch_core::finder::{fitted, marked};
 use syswatch_core::format;
+use syswatch_core::order::Sort;
 use syswatch_core::panels::RowUse;
-use syswatch_core::process_tree::{RowKey, Step, TreeState};
+use syswatch_core::process_tree::{ForestCache, RowKey, Step, TreeState};
 use syswatch_core::procs::{
     self, branches_below, main_tone, Kind, ProcessRow, ProcessTable, Span, Subject,
 };
-use syswatch_core::row_history::look;
+use syswatch_core::row_history::{look, RowTotals};
 use syswatch_core::series::Series;
 use syswatch_core::tiers::Tiers;
 use syswatch_core::tone::Tone;
 
 use super::details;
 use super::finder::{self, Finder};
+use super::head::{self, Head};
 use super::row_menu::{self, Allowed, Asked};
 use super::section::{self, Glows, Sections};
 use crate::command::{Command, View};
@@ -76,9 +79,34 @@ pub struct Processes {
     /// The pointer is over the list.
     over: bool,
     /// What rows rank by while they are not to move.
-    held: Option<Arc<Tiers>>,
+    held: Option<Held>,
     finder: Option<Finder<RowKey>>,
     preferences: Entity<Preferences>,
+}
+
+/// What rows are in the order of while they are not to move.
+#[derive(Clone)]
+pub(super) struct Held {
+    pub tiers: Arc<Tiers>,
+    /// What rows used, where they are sorted by that.
+    pub used: Option<Arc<RowTotals>>,
+}
+
+impl Held {
+    /// What they are in the order of now.
+    pub fn new(
+        tiers: &Arc<Tiers>,
+        snap: Option<&Snapshot>,
+        forests: &ForestCache,
+        sort: Sort,
+    ) -> Self {
+        let snap = snap.filter(|_| sort != Sort::Tiers);
+        let used = snap.map(|snap| RowTotals::of(snap, &forests.get(snap)));
+        Self {
+            tiers: tiers.clone(),
+            used: used.map(Arc::new),
+        }
+    }
 }
 
 /// A row's menu: what it was opened on, even when rows move meanwhile.
@@ -110,9 +138,13 @@ impl Processes {
             cx.notify();
         })
         .detach();
+        cx.observe(&preferences, |this, _, cx| this.sort(cx))
+            .detach();
+        let mut tree = TreeState::default();
+        tree.sorting.sort = preferences.read(cx).sort();
         let mut this = Self {
             monitor,
-            tree: TreeState::default(),
+            tree,
             table: Rc::default(),
             stale: true,
             look: None,
@@ -157,7 +189,8 @@ impl Processes {
             let forest = monitor.forests.get(snap);
             // What is past does not move.
             let held = self.held.as_ref().filter(|_| monitor.look().is_none());
-            let tiers = held.unwrap_or(monitor.tiers());
+            self.tree.sorting.held = held.and_then(|held| held.used.clone());
+            let tiers = held.map_or(monitor.tiers(), |held| &held.tiers);
             let query = self
                 .finder
                 .as_ref()
@@ -178,8 +211,51 @@ impl Processes {
     fn hold(&mut self, window: &Window, cx: &App) {
         let hold = holds(self.over, window, cx);
         if hold != self.held.is_some() {
-            self.held = hold.then(|| self.monitor.read(cx).tiers().clone());
+            let monitor = self.monitor.read(cx);
+            let sort = self.tree.sorting.sort;
+            let now = || {
+                Held::new(
+                    monitor.tiers(),
+                    monitor.latest().map(|snap| &**snap),
+                    &monitor.forests,
+                    sort,
+                )
+            };
+            self.held = hold.then(now);
             (self.stale, self.changed) = (true, true);
+        }
+    }
+
+    /// Have rows in the order people want them in.
+    fn sort(&mut self, cx: &mut Context<Self>) {
+        let sort = self.preferences.read(cx).sort();
+        if self.tree.sorting.sort == sort {
+            return;
+        }
+        self.tree.sorting.sort = sort;
+        // They move once.
+        self.held = None;
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.rebuild(cx);
+    }
+
+    /// A title that sorts rows.
+    fn head(&self, by: Sort, title: &'static str, cx: &App) -> Head {
+        let preferences = self.preferences.clone();
+        let sorted = preferences.read(cx).sort() == by;
+        // The order there is without a press, also once there was one.
+        let to = if sorted { Sort::Tiers } else { by };
+        Head {
+            id: title.into(),
+            title: title.into(),
+            sorted: sorted && by != Sort::Tiers,
+            tip: match by {
+                Sort::Tiers => "Default order".into(),
+                _ => head::told(title, sorted),
+            },
+            press: Rc::new(move |cx| {
+                preferences.update(cx, |preferences, cx| preferences.set_sort(to, cx));
+            }),
         }
     }
 
@@ -418,7 +494,20 @@ impl Processes {
         let bar = section::bar(&headers);
         let colors = cx.theme().colors.clone();
         let quiet = colors.fg_subtle;
-        let columns = columns(width, &colors);
+        let [name, cpu, memory] = [
+            self.head(Sort::Tiers, "Name", cx),
+            self.head(Sort::Cpu, "CPU", cx),
+            self.head(Sort::Memory, "Memory", cx),
+        ];
+        let mut columns = columns(width, &colors);
+        for (cell, _, column) in &mut columns {
+            let head = match cell {
+                Cell::Cpu => cpu.clone(),
+                Cell::Memory => memory.clone(),
+                _ => continue,
+            };
+            *column = column.clone().head(move |_, cx| head.draw(cx));
+        }
         let room = {
             let size = cx.theme().text_size(TextSize::Sm);
             let size = size.to_pixels(window.rem_size());
@@ -437,9 +526,17 @@ impl Processes {
         let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
         let chosen = self.table.chosen.clone();
         ColumnTree::new("processes", rows)
-            .title("Name", move |title| {
+            .title("", {
+                let name = name.draw(cx);
                 // Over the labels, past the chevrons.
-                title.pl_2().text_size(small).text_color(quiet)
+                move |title| {
+                    title
+                        .flex()
+                        .pl_2()
+                        .text_size(small)
+                        .text_color(quiet)
+                        .child(name)
+                }
             })
             .columns(
                 columns

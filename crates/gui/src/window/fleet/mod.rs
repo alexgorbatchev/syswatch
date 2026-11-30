@@ -5,7 +5,6 @@ mod tile;
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -14,10 +13,10 @@ use gpui::{
 };
 use gpui_components::Sections as Headers;
 use syswatch_core::fleet::{Key, Machine, State, Subject, Table};
+use syswatch_core::order::Order;
 use syswatch_core::process_tree::{ForestCache, Step};
 use syswatch_core::procs;
 use syswatch_core::signal::Signal;
-use syswatch_core::tiers::Tiers;
 
 use crate::command::Command;
 use crate::components::scrolled;
@@ -26,7 +25,7 @@ use crate::monitor::{Monitor, Standing};
 use crate::preferences::Preferences;
 use crate::window::details;
 use crate::window::finder::Finder;
-use crate::window::processes::{holds, Press};
+use crate::window::processes::{holds, Held, Press};
 use crate::window::section::{self, Glows};
 use crate::TICK_MS;
 
@@ -75,7 +74,7 @@ pub struct Fleet {
     /// The pointer is over the list.
     over: bool,
     /// What the rows of each machine rank by while they are not to move.
-    held: Option<HashMap<String, Arc<Tiers>>>,
+    held: Option<HashMap<String, Held>>,
     finder: Option<Finder<Key>>,
     preferences: Entity<Preferences>,
 }
@@ -93,7 +92,10 @@ fn name(member: &Member, cx: &gpui::App) -> String {
 }
 
 impl Fleet {
-    pub fn new(preferences: Entity<Preferences>) -> Self {
+    pub fn new(preferences: Entity<Preferences>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&preferences, |this, _, cx| this.sort(cx))
+            .detach();
+        let state = State::sorted(preferences.read(cx).all_hosts_sort().clone());
         Self {
             members: Vec::new(),
             active: false,
@@ -102,7 +104,7 @@ impl Fleet {
             rebuilt: None,
             due: None,
             forests: HashMap::new(),
-            state: State::default(),
+            state,
             table: Rc::default(),
             columns: Vec::new(),
             page: ScrollHandle::new(),
@@ -187,19 +189,21 @@ impl Fleet {
                     .get(&snap);
                 columns.push((name(member, cx), member.id.clone()));
                 let held = self.held.as_ref().and_then(|held| held.get(&member.id));
-                let tiers = held.unwrap_or(monitor.history.tiers()).clone();
-                snaps.push((snap, forest, tiers));
+                let tiers = held.map_or(monitor.history.tiers(), |held| &held.tiers);
+                let used = held.and_then(|held| held.used.clone());
+                snaps.push((snap, forest, tiers.clone(), used));
             }
         }
         let machines: Vec<_> = columns
             .iter()
             .zip(&snaps)
-            .map(|((name, id), (snap, forest, tiers))| Machine {
+            .map(|((name, id), (snap, forest, tiers, used))| Machine {
                 id,
                 name,
                 snap,
                 forest,
                 tiers,
+                held: used.as_deref(),
             })
             .collect();
         let done = then(&machines, self);
@@ -276,15 +280,31 @@ impl Fleet {
         cx.notify();
     }
 
+    /// Have rows in the order people want them in.
+    fn sort(&mut self, cx: &mut Context<Self>) {
+        let sort = self.preferences.read(cx).all_hosts_sort();
+        if &self.state.sort == sort {
+            return;
+        }
+        self.state.sort = sort.clone();
+        // They move once.
+        self.held = None;
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.rebuild(cx);
+    }
+
     /// Keep rows in their order while they are pointed at or have a menu.
     fn hold(&mut self, window: &Window, cx: &mut Context<Self>) {
         let hold = holds(self.over, window, cx);
         if hold != self.held.is_some() {
-            let tiers = |member: &Member| {
-                let tiers = member.monitor.read(cx).history.tiers().clone();
-                (member.id.clone(), tiers)
+            let now = |member: &Member| {
+                let monitor = member.monitor.read(cx);
+                let snap = monitor.latest().map(|snap| &**snap);
+                let (tiers, sort) = (monitor.history.tiers(), self.state.sort.by);
+                let held = Held::new(tiers, snap, &monitor.forests, sort);
+                (member.id.clone(), held)
             };
-            self.held = hold.then(|| self.members.iter().map(tiers).collect());
+            self.held = hold.then(|| self.members.iter().map(now).collect());
             self.rebuild(cx);
         }
     }
@@ -330,7 +350,7 @@ impl Fleet {
             Some(found.1.clone())
         };
         let (about, inside) = (find.clone(), find.clone());
-        let held = self.held.clone();
+        let (held, sort) = (self.held.clone(), self.state.sort.by);
         let this = cx.entity();
         details::Source {
             recent: Rc::new(move |id, key, cx| Some(find(id?)?.read(cx).recent_now(key))),
@@ -346,9 +366,14 @@ impl Fleet {
                 };
                 let monitor = monitor.read(cx);
                 let held = held.as_ref().and_then(|held| held.get(id));
-                let tiers = held.unwrap_or(monitor.history.tiers());
+                let tiers = held.map_or(monitor.history.tiers(), |held| &held.tiers);
+                let order = Order {
+                    tiers,
+                    sort,
+                    held: held.and_then(|held| held.used.as_deref()),
+                };
                 match monitor.latest() {
-                    Some(snap) => procs::inside_of(snap, &monitor.forests.get(snap), tiers, key),
+                    Some(snap) => procs::inside_of(snap, &monitor.forests.get(snap), order, key),
                     None => Vec::new(),
                 }
             }),

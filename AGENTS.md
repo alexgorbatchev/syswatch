@@ -87,6 +87,9 @@ over SSH, with their own commands or with a copy of the CLI.
   including local repositories and repositories hosted outside GitHub.
   Sort remaining rows by name, with `~` paths before other names.
   Preserve selection and expansion as rows move.
+- Sort rows by the CPU or memory they tell when a column's title is pressed, at every depth
+  and without these groups, and back by the default order with another press or **Name**.
+  Keep it in the settings. `crates/core/src/order.rs` holds every order.
 - Mark where these groups begin with a header, its small title over the names after a
   bit of line, fainter within a tier, with space around it. Hold the header of the group
   scrolled to over the rows. Light up all rows of the group under the

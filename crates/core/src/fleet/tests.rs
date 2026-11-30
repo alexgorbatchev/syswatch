@@ -77,6 +77,7 @@ fn table(snaps: &[Snapshot], state: &mut State) -> Table {
             snap,
             forest,
             tiers: &Tiers::NOW,
+            held: None,
         })
         .collect();
     Table::new(&machines, None, state)
@@ -226,6 +227,7 @@ fn the_highest_tier_of_any_machine_ranks() {
             snap: &snaps[at],
             forest: &forests[at],
             tiers,
+            held: None,
         })
         .collect();
     let table = Table::new(&machines, None, &mut State::default());
@@ -247,6 +249,7 @@ fn rows_of_every_machine_are_found_and_shown_where_they_are() {
             snap: &snaps[at],
             forest: &forests[at],
             tiers: &Tiers::NOW,
+            held: None,
         })
         .collect();
     let mut state = State::default();
@@ -302,6 +305,82 @@ fn rows_of_every_machine_are_found_and_shown_where_they_are() {
     assert!(open.rows.iter().all(|row| row.depth == 0));
     state.clear();
     assert_eq!(Table::new(&machines, None, &mut state).selected, Some(0));
+}
+
+#[test]
+fn rows_of_every_machine_are_sorted_by_what_they_use() {
+    let mut snaps = both();
+    let last = snaps[1].procs.last_mut().unwrap();
+    last.mem_rss = 8 << 30;
+    let most = last.name.clone();
+    let engine = |process: &ProcTick| process.project.is_some();
+    let here = snaps[0].procs.iter_mut().find(|process| engine(process));
+    here.unwrap().mem_rss = 1 << 30;
+    let forests: Vec<_> = snaps.iter().map(Forest::new).collect();
+    let machines: Vec<_> = [("", "box"), ("mac", "build-mac")]
+        .into_iter()
+        .enumerate()
+        .map(|(at, (id, name))| Machine {
+            id,
+            name,
+            snap: &snaps[at],
+            forest: &forests[at],
+            tiers: &Tiers::NOW,
+            held: None,
+        })
+        .collect();
+    let sorted = |by, host: Option<&str>, query: Option<&str>| {
+        let mut state = State::sorted(HostSort {
+            by,
+            host: host.map(str::to_owned),
+        });
+        let query = query.map(|query| Query::new(query).expect("words"));
+        Table::new(&machines, query.as_ref(), &mut state)
+    };
+    let cpu = |row: &Row, at: usize| {
+        row.cpu[at]
+            .as_ref()
+            .map(|share| share.cpu.unwrap().round() as i64)
+    };
+    let busiest = |row: &Row| row.busiest().and_then(|(at, _)| cpu(row, at));
+    for query in [None, Some("n")] {
+        let usual = sorted(Sort::Tiers, None, query);
+        for (at, machine) in machines.iter().enumerate() {
+            let table = sorted(Sort::Cpu, Some(machine.id), query);
+            let shares: Vec<_> = table.rows.iter().map(|row| cpu(row, at)).collect();
+            assert!(shares.is_sorted_by(|a, b| a >= b), "{shares:?}");
+            assert_eq!(table.rows.len(), usual.rows.len());
+            assert!(table.rows.iter().all(|row| row.section.is_none()));
+        }
+        for host in [None, Some("gone")] {
+            let table = sorted(Sort::Cpu, host, query);
+            let shares: Vec<_> = table.rows.iter().map(busiest).collect();
+            assert!(shares.is_sorted_by(|a, b| a >= b), "{shares:?}");
+        }
+        let table = sorted(Sort::Memory, None, query);
+        assert!(table.rows[0].text().contains(&most), "{:?}", rows(&table));
+        assert_ne!(rows(&table), rows(&usual));
+    }
+    // In what is open as well.
+    let mut state = State::default();
+    state.sort.by = Sort::Memory;
+    let work = Table::new(&machines, None, &mut state).rows;
+    let both = work
+        .iter()
+        .find(|row| row.cpu.iter().all(Option::is_some))
+        .unwrap();
+    state.set_expanded(&both.key, true);
+    let memory = |state: &mut State| {
+        let table = Table::new(&machines, None, state);
+        let hosts = table.rows.into_iter().filter(|row| row.depth == 1);
+        hosts.map(|row| row.text()).collect::<Vec<_>>()
+    };
+    let by_memory = memory(&mut state);
+    state.sort.by = Sort::Cpu;
+    let mut by_cpu = memory(&mut state);
+    assert!(by_memory[0].starts_with("box"), "{by_memory:?}");
+    by_cpu.reverse();
+    assert_eq!(by_cpu, by_memory);
 }
 
 #[test]

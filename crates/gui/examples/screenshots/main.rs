@@ -357,6 +357,32 @@ fn states() -> Vec<State> {
             vec![Pick(1138., 558.)],
         ),
         (
+            "sort-cpu",
+            dark,
+            LARGE,
+            vec![Width(360.), Pick(638., 404.), Point(2., 2.)],
+        ),
+        (
+            "sort-memory",
+            light,
+            LARGE,
+            vec![
+                Width(360.),
+                Run(Command::Show(View::Processes)),
+                Pick(845., 112.),
+                first(),
+                toggle(),
+                Point(845., 112.),
+                Rest,
+            ],
+        ),
+        (
+            "all-hosts-sort",
+            dark,
+            LARGE,
+            all_hosts(vec![Width(360.), Pick(489., 680.), Point(2., 2.)]),
+        ),
+        (
             "details-wide",
             dark,
             LARGE,

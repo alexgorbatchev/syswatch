@@ -1,10 +1,12 @@
 //! The process table every frontend draws, as display-ready rows.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use crate::collect::{ProcTick, Snapshot};
 use crate::finder::{self, Query, Text};
 use crate::format;
+use crate::order::{Order, Sort};
 use crate::process_tree::rank::Rank;
 use crate::process_tree::{
     self, system_only, Forest, GroupKey, GroupMode, RowKey, Totals, Tree, TreeGroup, TreeRow,
@@ -339,7 +341,8 @@ impl ProcessTable {
         tiers: &Tiers,
         state: &mut TreeState,
     ) -> Self {
-        let tree = Tree::new(snap, forest, GroupMode::Project).ranked(tiers);
+        let sorting = state.sorting.clone();
+        let tree = Tree::new(snap, forest, GroupMode::Project).ordered(sorting.order(tiers));
         let groups = tree.groups(None);
         let rows = tree.rows(&groups, state);
         let shown = present(&tree, &rows, |key| state.expanded.contains(key));
@@ -356,7 +359,8 @@ impl ProcessTable {
         query: &Query,
         state: &mut TreeState,
     ) -> Self {
-        let tree = Tree::new(snap, forest, GroupMode::Project).ranked(tiers);
+        let sorting = state.sorting.clone();
+        let tree = Tree::new(snap, forest, GroupMode::Project).ordered(sorting.order(tiers));
         let groups = tree.groups(None);
         let all = tree.expanded_rows(&groups);
         let within = finder::within(all.iter().map(|row| (row.depth, row.label.as_str())));
@@ -370,7 +374,12 @@ impl ProcessTable {
                 command: row.process.map(|process| process.cmd.clone()),
             })
             .collect();
-        let hits = query.find(&texts);
+        let mut hits = query.find(&texts);
+        // What rows are sorted by tells more than how well they match.
+        hits.sort_by_key(|hit| {
+            let row = &all[hit.at];
+            Reverse(tree.order().row(snap, &row.key, &row.totals).amount)
+        });
         let outer = outer(&all);
         let outer: Vec<_> = hits.iter().map(|hit| outer[hit.at]).collect();
         let rows: Vec<_> = hits
@@ -534,11 +543,16 @@ pub(crate) fn inside(
 }
 
 /// The rows in a group, all branches open, the outermost at no depth.
-pub fn inside_of(snap: &Snapshot, forest: &Forest, tiers: &Tiers, key: &RowKey) -> Vec<ProcessRow> {
+pub fn inside_of(
+    snap: &Snapshot,
+    forest: &Forest,
+    order: Order<'_>,
+    key: &RowKey,
+) -> Vec<ProcessRow> {
     let RowKey::Group(group) = key else {
         return Vec::new();
     };
-    let tree = Tree::new(snap, forest, GroupMode::Project).ranked(tiers);
+    let tree = Tree::new(snap, forest, GroupMode::Project).ordered(order);
     inside(&tree, tree.group(group).as_ref(), key)
 }
 
@@ -681,8 +695,9 @@ fn present(
 
 /// The section a row starts, after the top-level row `before`.
 fn section(tree: &Tree<'_, '_>, row: &TreeRow<'_>, before: &mut Option<Rank>) -> Option<Section> {
-    // Without a CPU share there is nothing to rank by yet.
-    if row.depth > 0 || row.totals.cpu_pct.is_none() {
+    // Without a CPU share there is nothing to rank by yet, nor where rows are sorted.
+    let ranked = tree.order().sort == Sort::Tiers;
+    if row.depth > 0 || row.totals.cpu_pct.is_none() || !ranked {
         return None;
     }
     let rank = tree.rank(&row.group, &row.members, &row.totals);

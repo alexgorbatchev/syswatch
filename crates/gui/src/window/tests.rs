@@ -17,6 +17,7 @@ mod hosts;
 mod menu;
 mod sections;
 mod selection;
+mod sort;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 

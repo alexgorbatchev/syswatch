@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, MenuItem, TreeRow};
 use syswatch_core::fleet::{Key, Row, Share, Subject, Table};
+use syswatch_core::order::{HostSort, Sort};
 use syswatch_core::panels::RowUse;
 use syswatch_core::series::Series;
 use syswatch_core::signal::Signal;
@@ -24,6 +25,7 @@ use crate::monitor::Monitor;
 use crate::theme::{selected_tone, tone, Hue};
 use crate::window::ending;
 use crate::window::finder;
+use crate::window::head::{self, Head};
 use crate::window::processes::{characters, key_menu_place, row_label, row_line, Press, ADVANCE};
 use crate::window::section::{self, Glows, Sections};
 
@@ -232,6 +234,44 @@ fn columns(
 }
 
 impl Fleet {
+    /// A title that sorts rows.
+    fn head(&self, by: HostSort, title: &str, cx: &App) -> Head {
+        let preferences = self.preferences.clone();
+        let now = preferences.read(cx).all_hosts_sort();
+        // Every host's, where they are sorted by the one each row uses most of.
+        let any = match (&now.host, &by.host) {
+            (Some(now), Some(_)) => !self.columns.iter().any(|(_, id)| id == now),
+            (now, by) => now.is_none() || by.is_none(),
+        };
+        let sorted = now.by == by.by && (any || now.host == by.host);
+        let tip = match (by.by, sorted) {
+            (Sort::Tiers, _) => "Default order".into(),
+            (Sort::Cpu, false) if by.host.is_some() => {
+                head::told(&format!("CPU of {title}"), false)
+            }
+            _ => head::told(title, sorted),
+        };
+        // The order there is without a press, also once there was one.
+        let to = if sorted {
+            HostSort::default()
+        } else {
+            by.clone()
+        };
+        Head {
+            id: match &by.host {
+                Some(host) => format!("host-{host}").into(),
+                None => title.to_owned().into(),
+            },
+            title: title.to_owned().into(),
+            sorted: sorted && by.by != Sort::Tiers,
+            tip,
+            press: Rc::new(move |cx| {
+                let to = to.clone();
+                preferences.update(cx, |preferences, cx| preferences.set_all_hosts_sort(to, cx));
+            }),
+        }
+    }
+
     pub(super) fn open_menu_by_key(&mut self, cx: &mut Context<Self>) {
         let Some(selected) = self.table.selected else {
             return;
@@ -320,7 +360,30 @@ impl Fleet {
         let names: Vec<_> = self.columns.iter().map(|(name, _)| name.clone()).collect();
         let pixels = |size: TextSize| theme.text_size(size).to_pixels(window.rem_size());
         let own = own_columns(&names, pixels(TextSize::Xs), width);
-        let columns = columns(&names, own, pixels(TextSize::Sm), &colors);
+        let mut columns = columns(&names, own, pixels(TextSize::Sm), &colors);
+        let name = self.head(HostSort::default(), "Name", cx);
+        for (cell, _, column) in &mut columns {
+            let cpu = |host: Option<&String>| HostSort {
+                by: Sort::Cpu,
+                host: host.cloned(),
+            };
+            let head = match cell {
+                Cell::Cpu(at) => {
+                    let (name, id) = &self.columns[*at];
+                    self.head(cpu(Some(id)), name, cx)
+                }
+                Cell::Busiest => self.head(cpu(None), "Busiest CPU", cx),
+                Cell::Memory => {
+                    let memory = HostSort {
+                        by: Sort::Memory,
+                        host: None,
+                    };
+                    self.head(memory, "Memory", cx)
+                }
+                _ => continue,
+            };
+            *column = column.clone().head(move |_, cx| head.draw(cx));
+        }
         let widths = columns.iter().map(|(_, width, _)| *width);
         let room = characters(width, widths, pixels(TextSize::Sm));
         let (cells, titles): (Vec<_>, Vec<_>) = columns
@@ -346,8 +409,16 @@ impl Fleet {
         let quiet = colors.fg_subtle;
         let chosen = self.table.chosen.clone();
         let tree = ColumnTree::new("fleet", rows)
-            .title("Name", move |title| {
-                title.pl_2().text_size(small).text_color(quiet)
+            .title("", {
+                let name = name.draw(cx);
+                move |title| {
+                    title
+                        .flex()
+                        .pl_2()
+                        .text_size(small)
+                        .text_color(quiet)
+                        .child(name)
+                }
             })
             .columns(titles.into_iter().map(|column| column.text_size(small)))
             .label(move |row, _, cx| labels.label(row, cx))
