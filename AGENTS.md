@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-10-15 09:56
+last_modified: 2026-11-29 16:45
 status: current
 ---
 
@@ -23,6 +23,7 @@ over SSH, with their own commands or with a copy of the CLI.
   `just gui test [name]`. Affected crates: `just test-affected [base]`.
 - Full validation: `just check`, which includes the profiling gate, `just profile`.
   Coverage gate: `just coverage`.
+- Find where idle CPU goes, on Linux: read `scripts/profile/AGENTS.md` first.
 - Render the app's states to PNG without a display:
   `just gui screenshots [directory] [samples]`.
 - Build into `bin/`: `just build`. Package the app into `dist/`:
@@ -39,6 +40,7 @@ over SSH, with their own commands or with a copy of the CLI.
   the views, `theme.rs` every colour, `layout.rs` shared sizes, `command.rs` every
   key and menu.
 - `crates/profile`: what the app costs while idle, and the budgets it is held to.
+- `scripts/profile`: tools that measure the running app and tell where its time goes.
 - `crates/cli`: the `syswatch` command, on `cli-command-kit`.
 - `skills/syswatch/SKILL.md`: the CLI's agent skill.
 
@@ -117,8 +119,14 @@ over SSH, with their own commands or with a copy of the CLI.
   measurement that changes often its place in `recording::Used` or `Rare`, and keep
   the estimate near what is really taken.
 - Keep every configuration file in `config::directory()`, the same on each platform.
-- Keep process refreshes on their own sysinfo `System`. Sharing the aggregate
-  CPU instance divides process time by the wrong interval.
+- Read Linux processes through `crates/core/src/collect/proc_reader.rs`: each
+  file once a scan, through a descriptor kept open while they last, and a kernel
+  thread no further than its `stat`. Parse `/proc` text in `collect/procfs.rs`,
+  which the shell collector shares. Elsewhere keep process refreshes on their own
+  sysinfo `System`: sharing the aggregate CPU instance divides process time by
+  the wrong interval.
+- Group a sample's processes once: take the `Forest` from the monitor's
+  `ForestCache` for its history and its views alike.
 - Use Ely (`ely-core`, the component library of t3code-rust) for standard
   components. Put reusable components Ely lacks in `gpui-components`, such as
   the `ColumnTree` that draws the process hierarchy, not in this repository.
@@ -126,8 +134,9 @@ over SSH, with their own commands or with a copy of the CLI.
   colours from Ely's palettes.
 - Keep what the app does while nobody touches it within the budgets in
   `crates/profile/src/work.rs`, and add work it repeats on its own there. When a
-  budget is passed, find what it is spent on before anything else; raise one only
-  for something people see, and say so. Read a Linux process without its threads.
+  budget is passed, find what it is spent on with the tools in `scripts/profile`
+  before anything else; raise one only for something people see, and say so. Read
+  a Linux process without its threads.
 - Pin `gpui-pre` and `gpui-pre-platform` to the exact version Ely requires.
 - Never require anything on a host. `remote/shell/` measures it with commands any
   POSIX system has, and its tests compare the result with the local collector's;

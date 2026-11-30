@@ -1,0 +1,18 @@
+[package]
+name = "syswatch-probes"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+description = "What reading this machine costs, part by part"
+publish = false
+
+# Apart from the app's workspace: these measure, and one compares a library
+# the app does not use.
+[workspace]
+
+[dependencies]
+syswatch-core = { path = "../../../crates/core" }
+sysinfo = { version = "0.39", default-features = false, features = ["system", "disk", "network"] }
+netwatch-sdk = "0.1"
+procfs = { version = "0.18", default-features = false }
+libc = "0.2"
