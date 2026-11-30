@@ -286,6 +286,12 @@ fn states() -> Vec<State> {
         ("network", light, LARGE, show(View::Network)),
         ("disk", dark, LARGE, show(View::Disk)),
         (
+            "details-tooltip",
+            dark,
+            LARGE,
+            vec![Point(1135., 625.), Rest],
+        ),
+        (
             "section",
             dark,
             LARGE,
