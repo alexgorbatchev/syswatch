@@ -45,13 +45,12 @@ const BESIDE_NAME: Pixels = px(77.);
 /// How wide the font's characters are, as a share of its size.
 pub(super) const ADVANCE: f32 = 0.6;
 /// Narrower lists leave out the lines.
-const ROOM_FOR_LINES: Pixels = px(860.);
+const ROOM_FOR_LINES: Pixels = px(776.);
 
 /// What a column after the tree shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cell {
     Count,
-    Pid,
     Cpu,
     CpuLine,
     Memory,
@@ -632,6 +631,20 @@ pub(super) fn key_menu_place(
     bounds.origin + point(ICON + ICON_GAP, y)
 }
 
+impl Cell {
+    /// What is written there.
+    fn text(self, row: &ProcessRow) -> Option<(String, Tone)> {
+        Some(match self {
+            Self::Count => (row.count.to_string(), Tone::Muted),
+            // Only load worth noticing is coloured.
+            Self::Cpu if row.cpu.tone == Tone::Good => (row.cpu.text.clone(), row.tone()),
+            Self::Cpu => (row.cpu.text.clone(), row.cpu.tone),
+            Self::Memory => (row.memory.text.clone(), row.memory.tone),
+            Self::CpuLine | Self::MemoryLine | Self::End => return None,
+        })
+    }
+}
+
 /// Draws the tree's labels and cells.
 struct Painter {
     table: Rc<ProcessTable>,
@@ -659,19 +672,11 @@ impl Painter {
 
     fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
-        let (content, on) = match self.cells[column] {
-            Cell::Count if row.count == 1 => return div().into_any_element(),
-            Cell::Count => (row.count.to_string(), Tone::Muted),
-            Cell::Pid => (
-                row.pid.map_or_else(String::new, |pid| pid.to_string()),
-                Tone::Muted,
-            ),
-            // Only load worth noticing is coloured.
-            Cell::Cpu if row.cpu.tone == Tone::Good => (row.cpu.text.clone(), row.tone()),
-            Cell::Cpu => (row.cpu.text.clone(), row.cpu.tone),
-            Cell::Memory => (row.memory.text.clone(), row.memory.tone),
-            cell @ (Cell::CpuLine | Cell::MemoryLine) => return self.line(at, cell, cx),
-            Cell::End => return div().into_any_element(),
+        let cell = self.cells[column];
+        let (content, on) = match cell.text(row) {
+            Some(text) => text,
+            None if cell == Cell::End => return div().into_any_element(),
+            None => return self.line(at, cell, cx),
         };
         div()
             .whitespace_nowrap()
@@ -741,7 +746,6 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
     let lines = width >= ROOM_FOR_LINES;
     let mut columns = vec![
         readout(Cell::Count, "Processes", 84.),
-        readout(Cell::Pid, "PID", 84.),
         readout(Cell::Cpu, "CPU", 64.),
     ];
     columns.extend(lines.then(|| line(Cell::CpuLine)));
@@ -813,5 +817,32 @@ impl Render for Processes {
         let source = self.source(cx);
         let (details, state) = (&self.table.details, &self.details);
         details::with(panel, details, state, source, room, &self.preferences, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use syswatch_core::collect::{ProcTick, Snapshot};
+
+    use super::*;
+
+    #[test]
+    fn rows_tell_how_many_processes_they_are() {
+        let process = |pid| ProcTick {
+            pid,
+            name: format!("tool{pid}"),
+            cwd: Some(format!("/work/{pid}")),
+            ..ProcTick::default()
+        };
+        let snap = Snapshot {
+            procs: vec![process(1), process(2)],
+            ..Snapshot::default()
+        };
+        let rows = ProcessTable::expanded(&snap).rows;
+        let count = |row: &ProcessRow| Cell::Count.text(row).map(|(text, _)| text);
+        let alone = rows.iter().find(|row| row.pid.is_some()).unwrap();
+        assert_eq!(count(alone).as_deref(), Some("1"));
+        let all = rows.iter().find(|row| row.count == 2).unwrap();
+        assert_eq!(count(all).as_deref(), Some("2"));
     }
 }

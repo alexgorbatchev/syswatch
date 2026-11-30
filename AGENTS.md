@@ -120,8 +120,9 @@ over SSH, with their own commands or with a copy of the CLI.
 - Signal processes from the Kill submenu of a row's menu, for one row or several, on
   every host a row is on, always after a confirmation that names how many and where
   and says what the signal does.
-- Keep process count and PID in separate columns, with count before PID. Leave
-  a count of one blank, reserve space for full PIDs, and show PIDs only on leaves.
+- Show every row's process count, also of one. The app has no column of PIDs: they are in
+  the details, and beside a row the finder found by its PID. The command shows them on
+  leaves, in a column after the count.
 - Use the same repository icon, Nerd Font `e725`, for every repository.
 
 ## Implementation and verification

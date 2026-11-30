@@ -86,13 +86,7 @@ fn human(
     for (row, guide) in table.rows.iter().zip(guides(&depths)) {
         text.add_row([
             name(row, &guide, &paint),
-            paint.tone(
-                &match row.count {
-                    1 => String::new(),
-                    count => count.to_string(),
-                },
-                Tone::Muted,
-            ),
+            paint.tone(&row.count.to_string(), Tone::Muted),
             paint.tone(
                 &row.pid.map_or_else(String::new, |pid| pid.to_string()),
                 Tone::Muted,

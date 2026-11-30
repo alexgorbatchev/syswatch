@@ -86,7 +86,7 @@ APPLICATION / PROJECT  PROCS  PID  CPU       MEM
  owner/repo               3       37%    1.5 GB
 └─  ~/work/repo           3       37%    1.5 GB
    └─  zed                3       37%    1.5 GB
-      ├─  zed                  10  20%  512.0 MB
+      ├─  zed             1    10  20%  512.0 MB
       └─  rust-analyzer   2       17%    1.0 GB
 ```
 

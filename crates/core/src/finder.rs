@@ -139,20 +139,27 @@ impl Query {
             let marks = marks.iter().map(|(of, mark)| begins[*of] + mark);
             return Some((by, score, joined(within, &text.label), marks.collect()));
         }
-        // It is told in its own column.
+        let beside = |label: &mut Vec<Span>, text: String, marks: Vec<usize>| {
+            let before: usize = label.iter().map(|span| span.text.chars().count()).sum();
+            label.push(quiet(format!("{APART}{text}")));
+            let marks = marks.into_iter().map(|at| at + before + APART.len());
+            marks.collect::<Vec<_>>()
+        };
         let pid = text.pid.map(|pid| pid.to_string());
-        if let Some((score, _)) = pid.and_then(|pid| self.score(&self.written, &pid)) {
-            return Some((By::Name, score, joined(within, &text.label), Vec::new()));
+        if let Some((pid, (score, marks))) =
+            pid.and_then(|pid| self.score(&self.written, &pid).map(|found| (pid, found)))
+        {
+            let mut label = joined(within, &text.label);
+            let marks = beside(&mut label, pid, marks);
+            return Some((By::Name, score, label, marks));
         }
         let command = text.command.as_deref().filter(|text| !text.is_empty())?;
         let (score, marks) = self.score(&self.written, command)?;
         // Its start would push the name out of sight.
         let mut label = text.label.clone();
-        let before: usize = label.iter().map(|span| span.text.chars().count()).sum();
         let (command, marks) = excerpt(command, &marks);
-        label.push(quiet(format!("{APART}{command}")));
-        let marks = marks.into_iter().map(|at| at + before + APART.len());
-        Some((By::Command, score, label, marks.collect()))
+        let marks = beside(&mut label, command, marks);
+        Some((By::Command, score, label, marks))
     }
 
     /// Where every word matches best in the rows a row is in and in itself, the last
@@ -518,7 +525,7 @@ mod tests {
             pid: Some(4242),
             ..row(&["acme/web"], "vite")
         }];
-        assert_eq!(found("4242", &rows), ["acme/web › vite"]);
+        assert_eq!(found("4242", &rows), ["acme/web › vite  [4242]"]);
         assert!(found("4343", &rows).is_empty());
     }
 

@@ -281,7 +281,8 @@ with one PID become that process.
 
 ### Columns
 
-- **Processes** counts processes, blank for one. **PID** appears on single processes.
+- **Processes** counts processes. The command also has the **PID** of single ones, which
+  the app tells in their details.
 - **CPU** is a whole-machine percentage: one busy core of eight is 13%. It is
   amber from 30% and red from 70%.
 - **Memory** is resident memory summed over the row, gray below 1 GB (1024³ bytes).
@@ -386,7 +387,7 @@ Every word has to match, in any order, in the row's name or in one that it is in
 
 The best come first: rows whose own names match, then those that are in what matches,
 then those whose command has every word as it is written. A process is found by its PID
-too. Each row tells what it is in, with what matched in colour. Where there is no room
+too, which is then beside its name. Each row tells what it is in, with what matched in colour. Where there is no room
 for all of that, what did not match is left out first. Details, the menu, and choosing
 several rows work as they do in the tree.
 

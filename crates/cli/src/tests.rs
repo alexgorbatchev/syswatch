@@ -89,7 +89,7 @@ fn people_get_the_dense_columns_with_branch_lines() {
             && lines[6]
                 .split_whitespace()
                 .collect::<Vec<_>>()
-                .ends_with(&["10", "40%", "2.0", "GB"]),
+                .ends_with(&["1", "10", "40%", "2.0", "GB"]),
         "{text}"
     );
     assert!(lines[7].ends_with("512.0 MB"), "{text}");

@@ -164,7 +164,6 @@ impl Painter {
                 let series = RowUse::memory_together(&parts);
                 self.line(at, series, row.memory.tone, Hue::Memory)
             }
-            Cell::Count if row.count == 1 => nothing(),
             Cell::Count => text(row.count.to_string(), Tone::Muted),
             Cell::Memory => text(row.memory.text.clone(), row.memory.tone),
             Cell::Last => nothing(),
