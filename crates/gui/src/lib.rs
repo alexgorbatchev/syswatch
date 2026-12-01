@@ -66,6 +66,7 @@ pub fn init(cx: &mut App) -> anyhow::Result<()> {
         .context("load the bundled font")?;
     init_ely(cx)?;
     command::bind_finding(cx);
+    command::bind_navigation(cx);
     theme::init(cx);
     Ok(())
 }

@@ -66,6 +66,24 @@ fn rows_are_found_at_every_depth_as_they_are_typed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_keys_are_text_while_finding(cx: &mut TestAppContext) {
+    let mut snap = machine(8);
+    snap.procs[0].name = "hjklggG".into();
+    let (view, _, cx) = open(cx, Some(snap));
+    cx.simulate_keystrokes("end g /");
+    assert!(open_field(cx));
+    cx.simulate_input("hjklggG");
+    assert_eq!(names(&view, cx).len(), 1);
+    assert!(names(&view, cx)[0].ends_with("hjklggG"));
+    cx.simulate_keystrokes("escape end g");
+    assert_eq!(
+        selected(&view, cx),
+        "owner/repo07",
+        "the finder broke the sequence"
+    );
+}
+
+#[gpui::test]
 fn the_row_that_was_found_is_shown_where_it_is(cx: &mut TestAppContext) {
     let (view, cx) = open_list(cx);
     cx.simulate_keystrokes("down down");

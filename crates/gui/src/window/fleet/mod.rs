@@ -360,8 +360,7 @@ impl Fleet {
                 self.rebuild(cx);
                 return self.reveal();
             }
-            Command::PageUp => Step::Previous(page),
-            Command::PageDown => Step::Next(page),
+            Command::Page(size) => size.step(page),
             Command::Expand if !expanded => Step::Toggle,
             Command::Collapse if expanded => Step::Toggle,
             Command::Menu => return self.open_menu_by_key(cx),

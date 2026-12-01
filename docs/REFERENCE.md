@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 10:51
+last_modified: 2026-12-01 10:58
 status: current
 ---
 
@@ -50,9 +50,10 @@ the uptime.
 | `↑` `↓` or `k` `j` | Select a process row |
 | `Shift` with `↑` `↓` `Home` `End` | Select every row on the way |
 | `PgUp` `PgDn` | Select a screenful away |
-| `Home` `End` | Select the first or last row |
+| `Ctrl`+`U` or `Ctrl`+`D` | Select half a screenful up or down |
+| `Home` / `gg`, `End` / `G` | Select the first or last row |
 | `Enter` or `Space` | Expand or collapse the row |
-| `→` `←` | Expand, collapse the row |
+| `→` / `l`, `←` / `h` | Expand or collapse the row |
 | `Shift` with `F10`, or the menu key | Open the row's menu |
 | `Ctrl`/`Cmd` with `N` | Add a host |
 | `Ctrl`/`Cmd` with `,` | Show the settings |

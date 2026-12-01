@@ -377,8 +377,7 @@ impl Processes {
                 self.rebuild(cx);
                 return self.reveal();
             }
-            Command::PageUp => Step::Previous(page),
-            Command::PageDown => Step::Next(page),
+            Command::Page(size) => size.step(page),
             Command::Expand if self.selected().is_some_and(|row| row.expanded) => return,
             Command::Collapse if !self.selected().is_some_and(|row| row.expanded) => return,
             Command::Expand | Command::Collapse => Step::Toggle,

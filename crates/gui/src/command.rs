@@ -29,6 +29,13 @@ pub struct Show(pub View);
 #[action(namespace = syswatch, no_json)]
 pub struct Finding(pub Command);
 
+/// Navigate with a shortcut scoped to the process list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Action)]
+#[action(namespace = syswatch, no_json)]
+pub struct Navigate(pub Command);
+
+pub const PROCESS_LIST_KEYS: &str = "ProcessList";
+
 /// What fills the window under the toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum View {
@@ -113,9 +120,8 @@ pub enum Command {
     Move(Step),
     /// Move with every row on the way chosen.
     Extend(Step),
-    /// Move by a screenful.
-    PageUp,
-    PageDown,
+    /// Move by a full or half screenful.
+    Page(Page),
     Expand,
     Collapse,
     /// Open the selected row's menu.
@@ -132,30 +138,57 @@ pub enum Command {
     Settings,
 }
 
-/// Shortcuts shown to people: the keystrokes and what they do.
-pub const SHORTCUTS: &[(&[&str], &str)] = &[
-    (
-        &["1", "2", "3", "4", "5", "6"],
-        "Show a view of one computer",
-    ),
-    (&["0"], "Show all hosts"),
-    (&["escape"], "Back to now, then to the overview"),
-    (&["[", "]"], "Look at an earlier or later moment"),
-    (&["p"], "Pause or resume"),
-    (&["up", "down"], "Select a process"),
-    (&["shift-up"], "Select several"),
-    (&["pageup", "pagedown"], "Select a screenful away"),
-    (&["home", "end"], "Select the first or last"),
-    (&["enter"], "Expand or collapse"),
-    (&["right"], "Expand"),
-    (&["left"], "Collapse"),
-    (&["shift-f10"], "Open the row's menu"),
-    (&["/", "secondary-f"], "Find processes"),
-    (&["secondary-n"], "Add a host"),
-    (&["secondary-,"], "Settings"),
-    (&["?"], "Show these shortcuts"),
-    (&["secondary-w"], "Close the window"),
-    (&["secondary-q"], "Quit"),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Up,
+    Down,
+    HalfUp,
+    HalfDown,
+}
+
+impl Page {
+    pub fn step(self, visible: usize) -> Step {
+        let half = (visible / 2).max(1);
+        match self {
+            Self::Up => Step::Previous(visible),
+            Self::Down => Step::Next(visible),
+            Self::HalfUp => Step::Previous(half),
+            Self::HalfDown => Step::Next(half),
+        }
+    }
+}
+
+type Shortcut = (&'static [&'static str], &'static str);
+
+/// Shortcuts grouped by host and timeline, process list, and application.
+pub const SHORTCUTS: &[&[Shortcut]] = &[
+    &[
+        (&["1", "2", "3", "4", "5", "6"], "Show host view"),
+        (&["0"], "Show all hosts"),
+        (&["escape"], "Back to now, then to the overview"),
+        (&["[", "]"], "Look at an earlier or later moment"),
+        (&["p"], "Pause or resume"),
+    ],
+    &[
+        (&["up", "down", "k", "j"], "Select a process"),
+        (&["shift-up"], "Select several"),
+        (&["pageup", "pagedown"], "Select a screenful away"),
+        (&["ctrl-u", "ctrl-d"], "Select half a screen away"),
+        (&["home", "g g"], "Select the first row"),
+        (&["end", "shift-g"], "Select the last row"),
+        (&["enter"], "Expand or collapse"),
+        (&["right", "l"], "Expand"),
+        (&["left", "h"], "Collapse"),
+        (&["shift-f10"], "Open the row's menu"),
+        (&["/", "secondary-f"], "Find processes"),
+    ],
+    &[
+        (&["secondary-n"], "Add a host"),
+        (&["secondary-,"], "Settings"),
+        (&["?"], "Show these shortcuts"),
+        (&["secondary-w"], "Close the window"),
+        (&["secondary-q"], "Quit"),
+    ],
 ];
 
 /// The command a plain keystroke asks for. Shortcuts with a modifier are
@@ -185,8 +218,8 @@ pub fn command(keystroke: &Keystroke) -> Option<Command> {
         "end" if modifiers.shift => Command::Extend(Step::Last),
         "up" | "k" => Command::Move(Step::Previous(1)),
         "down" | "j" => Command::Move(Step::Next(1)),
-        "pageup" => Command::PageUp,
-        "pagedown" => Command::PageDown,
+        "pageup" => Command::Page(Page::Up),
+        "pagedown" => Command::Page(Page::Down),
         "home" => Command::Move(Step::First),
         "end" => Command::Move(Step::Last),
         "enter" | "space" => Command::Move(Step::Toggle),
@@ -233,13 +266,28 @@ pub fn bind_finding(cx: &mut App) {
         finding("ctrl-k", previous),
         finding("shift-down", Command::Extend(Step::Next(1))),
         finding("shift-up", Command::Extend(Step::Previous(1))),
-        finding("pagedown", Command::PageDown),
-        finding("pageup", Command::PageUp),
+        finding("pagedown", Command::Page(Page::Down)),
+        finding("pageup", Command::Page(Page::Up)),
         finding("enter", Command::Reveal),
         finding("escape", Command::Unfind),
         finding("shift-f10", Command::Menu),
         finding("menu", Command::Menu),
     ]);
+}
+
+/// Bind list shortcuts, including the two-keystroke jump to the top.
+pub fn bind_navigation(cx: &mut App) {
+    cx.bind_keys(
+        [
+            ("h", Command::Collapse),
+            ("l", Command::Expand),
+            ("g g", Command::Move(Step::First)),
+            ("shift-g", Command::Move(Step::Last)),
+            ("ctrl-u", Command::Page(Page::HalfUp)),
+            ("ctrl-d", Command::Page(Page::HalfDown)),
+        ]
+        .map(|(keys, command)| KeyBinding::new(keys, Navigate(command), Some(PROCESS_LIST_KEYS))),
+    );
 }
 
 /// Bind the shortcuts menus show.
@@ -310,8 +358,8 @@ mod tests {
             ("?", Command::Shortcuts),
             ("up", Command::Move(Step::Previous(1))),
             ("j", Command::Move(Step::Next(1))),
-            ("pageup", Command::PageUp),
-            ("pagedown", Command::PageDown),
+            ("pageup", Command::Page(Page::Up)),
+            ("pagedown", Command::Page(Page::Down)),
             ("shift-up", Command::Extend(Step::Previous(1))),
             ("shift-down", Command::Extend(Step::Next(1))),
             ("shift-home", Command::Extend(Step::First)),

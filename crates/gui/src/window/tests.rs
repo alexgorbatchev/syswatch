@@ -196,6 +196,44 @@ fn keys_move_and_expand_the_selection(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_keys_navigate_the_process_tree(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(60)));
+    for key in ["1", "6"] {
+        cx.simulate_keystrokes(key);
+        cx.simulate_keystrokes("home j l");
+        assert_eq!(selected(&view, cx), "owner/repo01");
+        assert_eq!(row_count(&view, cx), 61);
+        cx.simulate_keystrokes("h k");
+        assert_eq!(row_count(&view, cx), 60);
+        assert_eq!(selected(&view, cx), "owner/repo00");
+
+        cx.simulate_keystrokes("G g");
+        assert_eq!(selected(&view, cx), "owner/repo59", "a single g waits");
+        cx.simulate_keystrokes("k g");
+        assert_eq!(selected(&view, cx), "owner/repo58", "k breaks the sequence");
+        cx.simulate_keystrokes("g");
+        assert_eq!(
+            selected(&view, cx),
+            "owner/repo00",
+            "g twice jumps to the top"
+        );
+
+        let at = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                view.processes().read(cx).table().selected.unwrap()
+            })
+        };
+        cx.simulate_keystrokes("pagedown");
+        let page = at(cx);
+        cx.simulate_keystrokes("home ctrl-d");
+        assert!(page > 1);
+        assert_eq!(at(cx), page / 2);
+        cx.simulate_keystrokes("ctrl-u");
+        assert_eq!(at(cx), 0);
+    }
+}
+
+#[gpui::test]
 fn selection_follows_its_row_between_samples(cx: &mut TestAppContext) {
     let (view, monitor, cx) = open(cx, Some(machine(5)));
     cx.simulate_keystrokes("down down");

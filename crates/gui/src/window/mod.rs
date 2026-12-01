@@ -44,8 +44,8 @@ use syswatch_core::remote::{Host, Status};
 use syswatch_core::signal::Signal;
 
 use crate::command::{
-    command, AddHost, CloseWindow, Command, Finding, ManageHosts, Minimize, Show, ShowSettings,
-    ShowShortcuts, TogglePause, View,
+    command, AddHost, CloseWindow, Command, Finding, ManageHosts, Minimize, Navigate, Show,
+    ShowSettings, ShowShortcuts, TogglePause, View, PROCESS_LIST_KEYS,
 };
 use crate::components::scrolled;
 use crate::hosts::Hosts;
@@ -382,8 +382,7 @@ impl MainWindow {
             }
             Command::Move(_)
             | Command::Extend(_)
-            | Command::PageUp
-            | Command::PageDown
+            | Command::Page(_)
             | Command::Expand
             | Command::Collapse
             | Command::Menu
@@ -393,8 +392,7 @@ impl MainWindow {
             }
             Command::Move(_)
             | Command::Extend(_)
-            | Command::PageUp
-            | Command::PageDown
+            | Command::Page(_)
             | Command::Expand
             | Command::Collapse
             | Command::Menu => self
@@ -422,6 +420,11 @@ impl MainWindow {
     /// Whether the view has a list.
     fn has_list(&self) -> bool {
         matches!(self.view, View::Overview | View::Processes | View::AllHosts)
+    }
+
+    /// Whether shortcuts are for the process tree.
+    fn has_list_keys(&self, window: &Window) -> bool {
+        self.has_list() && self.focus.is_focused(window) && !self.covered
     }
 
     /// Whether the list shown is of rows that were looked for.
@@ -973,6 +976,14 @@ impl Render for MainWindow {
             div()
                 .id("main")
                 .track_focus(&self.focus)
+                .when(self.has_list_keys(window), |main| {
+                    main.key_context(PROCESS_LIST_KEYS)
+                })
+                .on_action(cx.listener(|this, &Navigate(command), window, cx| {
+                    if this.has_list_keys(window) {
+                        this.run(command, window, cx);
+                    }
+                }))
                 .on_key_down(cx.listener(Self::on_key))
                 .on_action(cx.listener(|this, &Show(view), _, cx| this.show(view, cx)))
                 .on_action(cx.listener(|this, &Finding(command), window, cx| {

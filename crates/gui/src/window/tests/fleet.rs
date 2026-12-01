@@ -192,6 +192,21 @@ fn keys_move_through_the_work_and_open_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_keys_navigate_all_hosts(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    let collapsed = rows(&view, cx).len();
+    cx.simulate_keystrokes("l");
+    assert!(rows(&view, cx).len() > collapsed);
+    cx.simulate_keystrokes("h");
+    assert_eq!(rows(&view, cx).len(), collapsed);
+    let last = collapsed - 1;
+    for (keys, row) in [("G", last), ("g g", 0), ("ctrl-d", last), ("ctrl-u", 0)] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(table(&view, cx).selected, Some(row), "{keys}");
+    }
+}
+
+#[gpui::test]
 fn rows_are_pressed_and_have_a_menu(cx: &mut TestAppContext) {
     let (view, cx) = open_all(cx);
     cx.simulate_keystrokes("right");
