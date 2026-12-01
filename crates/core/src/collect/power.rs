@@ -1,13 +1,10 @@
 //! Battery / thermal / fan collection.
 //!
-//! macOS (no sudo): `ioreg -rn AppleSmartBattery` for charge / cycles / health
-//! / temperature / system power draw (V × A from the battery). `pmset -g batt`
-//! tells us "drawing from AC" vs "Battery". `pmset -g therm` reports a CPU
-//! Speed Limit when thermal throttling kicks in. Fans + per-component power
-//! need `powermetrics` (sudo) — surfaced as a hint.
+//! macOS (no sudo): `ioreg -rn AppleSmartBattery` for battery readings,
+//! `pmset` for power source and throttling, IOReport for power and SMC for fans.
 //!
-//! Linux: `/sys/class/power_supply/BAT*/*` + `/sys/class/thermal/thermal_zone*/temp`
-//! + `/sys/class/hwmon/hwmon*/fan*_input`. All readable without sudo.
+//! Linux: battery readings from power_supply, temperatures from thermal zones
+//! and hwmon, and fans from hwmon.
 
 use std::time::{Duration, Instant};
 
@@ -139,25 +136,7 @@ fn sample_inner() -> PowerTick {
         tick.source = PowerSource::Battery;
     }
 
-    // Thermal zones.
-    if let Ok(entries) = fs::read_dir("/sys/class/thermal") {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if !name_str.starts_with("thermal_zone") {
-                continue;
-            }
-            let path = entry.path();
-            let zone_type = read_trim(&path.join("type")).unwrap_or_else(|| name_str.to_string());
-            let temp_milli = read_trim(&path.join("temp"))
-                .and_then(|s| s.parse::<i32>().ok())
-                .unwrap_or(0);
-            tick.thermal_zones.push(ThermalZone {
-                name: zone_type,
-                temp_c: temp_milli as f32 / 1000.0,
-            });
-        }
-    }
+    tick.thermal_zones = collect_thermal_zones(Path::new("/sys/class/thermal"));
 
     // hwmon temperatures. AMD Ryzen (`k10temp`, labels Tctl/Tdie) and many
     // laptop sensors expose CPU/package temps *only* via hwmon, never as a
@@ -342,6 +321,30 @@ fn read_trim(p: &std::path::Path) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn collect_thermal_zones(root: &std::path::Path) -> Vec<ThermalZone> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with("thermal_zone") {
+                return None;
+            }
+            let path = entry.path();
+            let temp_milli =
+                read_trim(&path.join("temp")).and_then(|text| text.parse::<i32>().ok())?;
+            Some(ThermalZone {
+                name: read_trim(&path.join("type")).unwrap_or_else(|| name.into_owned()),
+                temp_c: temp_milli as f32 / 1000.0,
+            })
+        })
+        .collect()
+}
+
 /// Collect every `tempN_input` exposed by the hwmon chips under
 /// `hwmon_root` (normally `/sys/class/hwmon`), as `ThermalZone`s.
 ///
@@ -415,6 +418,28 @@ mod tests {
 
     fn write(path: &std::path::Path, contents: &str) {
         std::fs::write(path, contents).unwrap();
+    }
+
+    #[test]
+    fn thermal_zones_keep_measured_zero_and_skip_missing_or_invalid_values() {
+        let root = tempfile::tempdir().unwrap();
+        for zone in [
+            "thermal_zone0",
+            "thermal_zone1",
+            "thermal_zone2",
+            "cooling_device0",
+        ] {
+            std::fs::create_dir(root.path().join(zone)).unwrap();
+        }
+        write(&root.path().join("thermal_zone0/type"), "measured");
+        write(&root.path().join("thermal_zone0/temp"), "0\n");
+        write(&root.path().join("thermal_zone2/temp"), "invalid\n");
+        write(&root.path().join("cooling_device0/temp"), "30000\n");
+        let measured = collect_thermal_zones(root.path());
+        assert_eq!(measured.len(), 1);
+        assert_eq!(measured[0].name, "measured");
+        assert_eq!(measured[0].temp_c, 0.0);
+        assert!(collect_thermal_zones(&root.path().join("missing")).is_empty());
     }
 
     /// Build a fake hwmon chip dir: `<root>/<dir>/name` + temp inputs/labels.

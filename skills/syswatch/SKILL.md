@@ -4,7 +4,7 @@ description: Use when finding which projects, tools, containers or processes are
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-28 13:40
-  last_modified: 2026-11-30
+  last_modified: 2026-12-01 11:17
   status: current
 ---
 
@@ -57,6 +57,8 @@ Human output shows the same rows as aligned columns with Nerd Font icons and gra
 ## syswatch serve
 
 The far end of the desktop app's SSH connection where the app installed it, or it is on the `PATH`; the app starts it, and hosts without it are measured with their own commands. It writes one JSON object per line to stdout, starting with `{"hello":{"version":"..."}}` and followed by a `sample` per interval, reads one request per line from stdin, and exits when stdin ends. It opens no port.
+
+On Linux, `sample.power.thermal_zones` omits zones with unreadable or invalid temperature values.
 
 Requests are `{"pause":true}`, `{"pause":false}` and `{"signal":{"signal":"terminate","targets":[{"pid":1234,"start":{"secs_since_epoch":1764000000,"nanos_since_epoch":0},"name":"zed"}]}}`, where `signal` is `terminate` (SIGTERM), `kill` (SIGKILL), `interrupt` (SIGINT), `hang_up` (SIGHUP), `quit` (SIGQUIT), `abort` (SIGABRT), `pause` (SIGSTOP), `resume` (SIGCONT), `user1` (SIGUSR1) or `user2` (SIGUSR2). It signals only processes whose start time still matches, with the permissions of the user running it, and answers `{"signalled":{...}}` with each refusal and why. Terminate refuses a live target without a recorded start time.
 

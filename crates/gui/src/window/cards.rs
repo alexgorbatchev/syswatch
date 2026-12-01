@@ -1,7 +1,7 @@
 //! The overview's cards.
 
-use ely_core::theme::ActiveTheme as _;
-use gpui::{div, prelude::*, px, App, Div, Hsla, Pixels};
+use ely_core::{primitives::Tooltip, theme::ActiveTheme as _};
+use gpui::{div, prelude::*, px, AnyElement, App, Div, Hsla, Pixels};
 use syswatch_core::format;
 use syswatch_core::panels::{
     CoresPanel, CpuPanel, DiskPanel, MemPanel, NetPanel, Throttle, Volume,
@@ -56,6 +56,33 @@ fn entry(label: &'static str, value: String, cx: &App) -> Div {
     pair(label, value, color, cx).justify_between()
 }
 
+/// Both parts of an unavailable reading share its tooltip.
+fn cpu_vital(
+    id: &'static str,
+    label: &'static str,
+    reading: Option<(String, Hsla)>,
+    why_missing: &'static str,
+    cx: &App,
+) -> AnyElement {
+    let missing = reading.is_none();
+    let (value, color) = reading.unwrap_or_else(|| ("N/A".into(), cx.theme().colors.fg_subtle));
+    let metric = pair(label, value, color, cx).debug_selector(move || id.into());
+    if missing {
+        metric
+            .id(id)
+            .tooltip(Tooltip::rich(move |_, cx| {
+                div()
+                    .debug_selector(move || format!("{id}-missing"))
+                    .font_family(cx.theme().font_family.clone())
+                    .child(why_missing)
+                    .into_any_element()
+            }))
+            .into_any_element()
+    } else {
+        metric.into_any_element()
+    }
+}
+
 pub(super) fn cpu(
     data: &CpuPanel,
     cores: &CoresPanel,
@@ -77,25 +104,28 @@ pub(super) fn cpu(
         } else {
             Tone::Primary
         };
-        pair("Temp", degrees(temperature.celsius), tone(on, colors), cx)
+        (degrees(temperature.celsius), tone(on, colors))
     });
-    let power = vitals.power_w.map(|watts| {
-        pair("Power", format!("{watts:.0} W"), colors.fg, cx)
-            .debug_selector(|| "overview-cpu-power".into())
-    });
+    let power = vitals
+        .power_w
+        .map(|watts| (format!("{watts:.0} W"), colors.fg));
+    let pressure = vitals
+        .cpu_pressure
+        .map(|pct| (percent(pct), tone(Tone::pressure(pct), colors)));
     let throttle = vitals.throttle.and_then(|throttle| match throttle {
         Throttle::None => None,
-        Throttle::Capped(limit) => {
-            Some(pair("Throttled to", format!("{limit}%"), colors.danger, cx))
-        }
+        Throttle::Capped(limit) => Some(
+            pair("Throttled to", format!("{limit}%"), colors.danger, cx)
+                .debug_selector(|| "overview-cpu-throttle".into()),
+        ),
     });
     card(View::Cpu, hue, on_show)
         .note(data.subtitle.clone())
         .child(head(
             div()
                 .flex()
+                .flex_col()
                 .items_start()
-                .gap_2()
                 .child(
                     headline(
                         format!("{:.1}%", data.usage),
@@ -103,11 +133,11 @@ pub(super) fn cpu(
                         colors.fg,
                         cx,
                     )
-                    .flex_1()
-                    .min_w_0()
+                    .debug_selector(|| "overview-cpu-usage".into())
+                    .max_w_full()
                     .overflow_hidden(),
                 )
-                .children(power),
+                .children(throttle),
         ))
         .child(framed(
             vec![Trace::up(data.graph.clone(), hue)],
@@ -124,26 +154,46 @@ pub(super) fn cpu(
         ))
         .child(
             foot()
+                .gap_1()
                 .child(
                     div()
+                        .debug_selector(|| "overview-cpu-cores".into())
                         .flex()
-                        .flex_none()
+                        .flex_1()
                         .items_end()
                         .gap_2()
-                        .h(px(36.))
+                        .max_h(px(36.))
                         .child(quiet("Cores", cx))
                         .child(div().flex_1().h_full().child(bars(readings, colors.sunken))),
                 )
-                .child(line().children(throttle).children(temperature).children(
-                    vitals.cpu_pressure.map(|pct| {
-                        pair(
-                            "Pressure",
-                            percent(pct),
-                            tone(Tone::pressure(pct), colors),
+                .child(
+                    line()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_0()
+                        .gap_x_2()
+                        .child(cpu_vital(
+                            "overview-cpu-power",
+                            "Power",
+                            power,
+                            "No system wattage was reported. SysWatch reads macOS power counters or Linux battery data.",
                             cx,
-                        )
-                    }),
-                )),
+                        ))
+                        .child(cpu_vital(
+                            "overview-cpu-temp",
+                            "Temp",
+                            temperature,
+                            "Temperature requires a readable Linux thermal sensor.",
+                            cx,
+                        ))
+                        .child(cpu_vital(
+                            "overview-cpu-pressure",
+                            "Pressure",
+                            pressure,
+                            "CPU pressure requires Linux PSI (Pressure Stall Information).",
+                            cx,
+                        )),
+                ),
         )
 }
 

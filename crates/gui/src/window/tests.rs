@@ -584,35 +584,87 @@ fn sparse_machines_and_small_windows_still_draw(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn overview_cpu_power_stays_above_the_chart_when_present(cx: &mut TestAppContext) {
+fn overview_cpu_vitals_fit_below_cores_in_order(cx: &mut TestAppContext) {
     let mut snapshot = machine(1);
     snapshot.host.cpu_model = "AMD Ryzen Threadripper PRO 7995WX".into();
-    let (_, monitor, cx) = open(cx, Some(snapshot.clone()));
-    for width in [1400., 1120., 560., 420.] {
+    snapshot.cpu.load_1 = 123.45;
+    snapshot.power.system_power_w = Some(123.0);
+    snapshot.power.thermal_zones[0].temp_c = 100.0;
+    snapshot.pressure.as_mut().unwrap().cpu_some = 100.0;
+    let (_, _, cx) = open(cx, Some(snapshot));
+    for (width, wraps) in [
+        (1400., false),
+        (1170., true),
+        (1120., true),
+        (640., false),
+        (560., true),
+        (420., false),
+    ] {
         cx.simulate_resize(size(px(width), px(940.)));
         cx.run_until_parked();
-        let card = cx.debug_bounds("panel-CPU").unwrap();
-        let power = cx.debug_bounds("overview-cpu-power").unwrap();
         let chart = cx.debug_bounds("cpu-chart").unwrap();
+        let power = cx.debug_bounds("overview-cpu-power").expect("power");
+        assert!(power.top() > chart.bottom(), "power is below the chart");
+        let cores = cx.debug_bounds("overview-cpu-cores").expect("cores");
+        let temp = cx.debug_bounds("overview-cpu-temp").expect("temperature");
+        let pressure = cx.debug_bounds("overview-cpu-pressure").expect("pressure");
+        assert!(cores.bottom() <= power.top(), "vitals are below the cores");
+        assert!(power.right() < temp.left());
+        assert_eq!(power.top(), temp.top());
+        if wraps {
+            assert!(pressure.top() >= temp.bottom(), "vitals wrap at {width}px");
+            assert_eq!(pressure.left(), power.left());
+        } else {
+            assert!(temp.right() < pressure.left());
+            assert_eq!(power.top(), pressure.top());
+        }
+        assert!(cores.size.height >= px(24.), "core bars fit at {width}px");
         assert!(
-            power.bottom() < chart.top(),
-            "power is above the chart at {width}px"
+            pressure.right() <= chart.right(),
+            "vitals fit at {width}px: {power:?} {temp:?} {pressure:?} {chart:?}"
         );
-        assert_eq!(
-            power.right(),
-            chart.right(),
-            "power lines up with the right edge"
-        );
-        assert!(
-            power.left() > card.center().x,
-            "power stays clear of CPU usage"
-        );
+        let throttle = cx.debug_bounds("overview-cpu-throttle").expect("throttle");
+        let usage = cx.debug_bounds("overview-cpu-usage").expect("CPU usage");
+        assert!(throttle.top() >= usage.bottom(), "warning clears the load");
+        assert!(throttle.bottom() < chart.top(), "warning clears the chart");
+    }
+}
+
+#[gpui::test]
+fn overview_cpu_vitals_explain_missing_readings_on_both_parts(cx: &mut TestAppContext) {
+    let measured = machine(1);
+    let mut snapshot = measured.clone();
+    snapshot.power.system_power_w = None;
+    snapshot.power.thermal_zones.clear();
+    snapshot.pressure = None;
+    let (_, monitor, cx) = open(cx, Some(snapshot));
+    let metrics = [
+        ("overview-cpu-power", "overview-cpu-power-missing"),
+        ("overview-cpu-temp", "overview-cpu-temp-missing"),
+        ("overview-cpu-pressure", "overview-cpu-pressure-missing"),
+    ];
+    for (metric, reason) in metrics {
+        let reading = cx.debug_bounds(metric).expect(metric);
+        for x in [reading.left() + px(3.), reading.right() - px(3.)] {
+            cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::none());
+            cx.simulate_mouse_move(point(x, reading.center().y), None, Modifiers::none());
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds(reason).is_some(), "hover shows {reason}");
+        }
     }
 
-    snapshot.power.system_power_w = None;
-    monitor.update(cx, |monitor, cx| monitor.push(snapshot, cx));
+    monitor.update(cx, |monitor, cx| monitor.push(measured, cx));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("overview-cpu-power").is_none());
+    for (metric, reason) in metrics {
+        let reading = cx.debug_bounds(metric).expect(metric);
+        cx.simulate_mouse_move(reading.center(), None, Modifiers::none());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(reason).is_none(), "{metric} has a reading");
+    }
 }
 
 #[gpui::test]
