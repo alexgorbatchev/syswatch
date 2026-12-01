@@ -363,8 +363,19 @@ impl MainWindow {
                 self.run(Command::Reveal, window, cx);
             }
             Command::Find | Command::Reveal | Command::Unfind => self.find(command, window, cx),
-            Command::Back if self.view == View::AllHosts => self.show(View::Overview, cx),
-            Command::Back if self.monitor().read(cx).look().is_some() => self.look_at_now(cx),
+            Command::Back
+                if self.view != View::AllHosts && self.monitor().read(cx).look().is_some() =>
+            {
+                self.look_at_now(cx);
+            }
+            Command::Back
+                if matches!(self.view, View::Overview | View::Processes | View::AllHosts)
+                    && self.preferences.read(cx).details_visible() =>
+            {
+                self.preferences.update(cx, |preferences, cx| {
+                    preferences.set_details_visible(false, cx);
+                });
+            }
             Command::Back => self.show(View::Overview, cx),
             // Every machine is shown as it is now.
             Command::Earlier | Command::Later if self.view == View::AllHosts => {}

@@ -311,6 +311,17 @@ fn states() -> Vec<State> {
     let extend = || Run(Command::Extend(Step::Next(1)));
     let show = |view| vec![Run(Command::Show(view))];
     let expand = || vec![first(), toggle(), next(), toggle(), next(), toggle()];
+    let process_layout = |more: Vec<Do>| {
+        let mut steps = vec![
+            Run(Command::Show(View::Processes)),
+            first(),
+            toggle(),
+            next(),
+            toggle(),
+        ];
+        steps.extend(more);
+        steps
+    };
     let activity = |burst, wait: Duration| {
         let mut steps = vec![
             Run(Command::Show(View::Processes)),
@@ -475,17 +486,18 @@ fn states() -> Vec<State> {
             LARGE,
             vec![Run(Command::Show(View::Processes)), first(), Point(300., 560.)],
         ),
+        ("processes-light", light, LARGE, process_layout(vec![])),
         (
-            "processes-light",
+            "processes-details-hidden",
             light,
             LARGE,
-            vec![
-                Run(Command::Show(View::Processes)),
-                first(),
-                toggle(),
-                next(),
-                toggle(),
-            ],
+            process_layout(vec![Press("escape")]),
+        ),
+        (
+            "processes-column-tooltip",
+            light,
+            LARGE,
+            process_layout(vec![Point(636., 113.), Rest, Rest]),
         ),
         ("activity-one", light, LARGE, activity(false, Duration::ZERO)),
         ("activity-light", light, LARGE, activity(true, Duration::ZERO)),

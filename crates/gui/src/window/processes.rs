@@ -145,8 +145,11 @@ impl Processes {
             cx.notify();
         })
         .detach();
-        cx.observe(&preferences, |this, _, cx| this.sort(cx))
-            .detach();
+        cx.observe(&preferences, |this, _, cx| {
+            this.sort(cx);
+            cx.notify();
+        })
+        .detach();
         let mut tree = TreeState::default();
         tree.sorting.sort = preferences.read(cx).sort();
         let mut this = Self {
@@ -502,7 +505,7 @@ impl Processes {
     }
 
     /// Where the details learn more.
-    fn source(&self, cx: &mut Context<Self>) -> details::Source {
+    fn source(&self, cx: &Context<Self>) -> details::Source {
         let (recent, about) = (self.monitor.clone(), self.monitor.clone());
         let this = cx.entity();
         details::Source {
@@ -579,13 +582,13 @@ impl Processes {
         ];
         let mut columns = columns(width, &colors);
         for (cell, _, column) in &mut columns {
-            let head = match cell {
-                Cell::Age => age.clone(),
-                Cell::Cpu => cpu.clone(),
-                Cell::Memory => memory.clone(),
+            let (head, measurement) = match cell {
+                Cell::Age => (age.clone(), head::AGE),
+                Cell::Cpu => (cpu.clone(), head::CPU),
+                Cell::Memory => (memory.clone(), head::MEMORY),
                 _ => continue,
             };
-            *column = column.clone().head(move |_, cx| head.draw(cx));
+            *column = column.clone().head(move |_, cx| head.draw(measurement, cx));
         }
         let room = {
             let size = cx.theme().text_size(TextSize::Sm);
@@ -596,7 +599,10 @@ impl Processes {
             room,
             table: self.table.clone(),
             monitor: self.monitor.clone(),
-            cells: columns.iter().map(|(cell, ..)| *cell).collect(),
+            cells: columns
+                .iter()
+                .map(|(cell, width, _)| (*cell, *width))
+                .collect(),
             colors: colors.clone(),
             activity,
         });
@@ -607,7 +613,7 @@ impl Processes {
         let chosen = self.table.chosen.clone();
         ColumnTree::new("processes", rows)
             .title("", {
-                let name = name.draw(cx);
+                let name = name.draw(head::NAME, cx);
                 // Over the labels, past the chevrons.
                 move |title| {
                     title
@@ -829,7 +835,7 @@ struct Painter {
     /// The characters there is room for in a name.
     room: usize,
     monitor: Entity<Monitor>,
-    cells: Vec<Cell>,
+    cells: Vec<(Cell, Pixels)>,
     colors: Palette,
     activity: Option<Tint>,
 }
@@ -866,17 +872,20 @@ impl Painter {
 
     fn cell(&self, at: usize, column: usize, window: &Window, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
-        let cell = self.cells[column];
-        let (content, on) = match cell.text(row) {
-            Some(text) => text,
-            None if matches!(cell, Cell::Age | Cell::End) => return div().into_any_element(),
+        let (cell, width) = self.cells[column];
+        let body = match cell.text(row) {
+            Some((content, on)) => div()
+                .whitespace_nowrap()
+                .text_color(self.color(at, on))
+                .child(content),
+            None if matches!(cell, Cell::Age | Cell::End) => div(),
             None => return self.line(at, cell, window, cx),
         };
-        div()
-            .whitespace_nowrap()
-            .text_color(self.color(at, on))
-            .child(content)
-            .into_any_element()
+        if matches!(cell, Cell::Age | Cell::Cpu | Cell::Memory) {
+            head::divided(body, width, self.colors.border).into_any_element()
+        } else {
+            body.into_any_element()
+        }
     }
 
     /// What a row used over time.
@@ -936,15 +945,23 @@ fn tree_row(row: &ProcessRow) -> TreeRow {
 /// The columns after the tree, and what they show.
 fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
     let readout = |cell, title: &'static str, width: f32| {
-        let column = Column::new(title, px(width))
+        let divided = matches!(cell, Cell::Age | Cell::Cpu | Cell::Memory);
+        let width = px(width) + if divided { head::RULE } else { px(0.) };
+        let column = Column::new(title, width)
             .align(Align::End)
             .text_color(colors.fg_subtle);
-        (cell, px(width), column)
+        let column = if divided {
+            head::divided(column, width, colors.border)
+        } else {
+            column
+        };
+        (cell, width, column)
     };
     let line = |cell| (cell, px(116.), Column::new("", px(116.)));
+    let (cell, count, heading) = readout(Cell::Count, head::COUNT, 84.);
     let lines = width >= ROOM_FOR_LINES;
     let mut columns = vec![
-        readout(Cell::Count, "Processes", 84.),
+        (cell, count, heading.head(|_, cx| head::count(cx))),
         readout(Cell::Age, "Age", AGE),
         readout(Cell::Cpu, "CPU", 64.),
     ];
@@ -959,11 +976,13 @@ impl Render for Processes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hold(window, cx);
         self.refresh(cx);
-        let query = details::sessions::Query::of(&self.table.details, self.monitor.read(cx));
-        self.details
-            .sessions
-            .refresh(query, |this| &mut this.details.sessions, cx);
         let room = details::Room::of(window, &self.preferences, cx);
+        if room.visible {
+            let query = details::sessions::Query::of(&self.table.details, self.monitor.read(cx));
+            self.details
+                .sessions
+                .refresh(query, |this| &mut this.details.sessions, cx);
+        }
         let tree = self.tree(room.list(), window, cx);
         let request = self.menu.as_mut().and_then(RowMenu::request);
         let tree = ContextMenu::new("row-menu", self.menu(cx))
@@ -994,7 +1013,7 @@ impl Render for Processes {
                     self.table.groups, self.table.pids
                 ),
             })
-            .trailing(finder::field(self.finder.as_ref(), cx))
+            .trailing(room.toolbar(finder::field(self.finder.as_ref(), cx), &self.preferences))
             .child(
                 div()
                     .relative()
@@ -1018,9 +1037,16 @@ impl Render for Processes {
             Some(at) => panel.aside(format!("at {}", format::clock(at))),
             None => panel,
         };
-        let source = self.source(cx);
         let (details, state) = (&self.table.details, &self.details);
-        details::with(panel, details, state, source, room, &self.preferences, cx)
+        details::with(
+            panel,
+            details,
+            state,
+            || self.source(cx),
+            room,
+            &self.preferences,
+            cx,
+        )
     }
 }
 

@@ -94,8 +94,11 @@ fn name(member: &Member, cx: &gpui::App) -> String {
 
 impl Fleet {
     pub fn new(preferences: Entity<Preferences>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&preferences, |this, _, cx| this.sort(cx))
-            .detach();
+        cx.observe(&preferences, |this, _, cx| {
+            this.sort(cx);
+            cx.notify();
+        })
+        .detach();
         let state = State::sorted(preferences.read(cx).all_hosts_sort().clone());
         Self {
             members: Vec::new(),
@@ -376,7 +379,7 @@ impl Fleet {
     }
 
     /// Where the details learn more.
-    fn source(&self, cx: &mut Context<Self>) -> details::Source {
+    fn source(&self, cx: &Context<Self>) -> details::Source {
         let machines: Vec<_> = self
             .members
             .iter()
@@ -545,19 +548,28 @@ impl Render for Fleet {
         let height = tiles_height(self.members.len(), width);
         let least = processes_height(width);
         let room = details::Room::of(window, &self.preferences, cx);
-        let list = self.list(room.list(), window, cx);
-        let details = &self.table.details;
-        let query = self
-            .members
-            .iter()
-            .find(|member| details.machine.as_ref() == Some(&member.id))
-            .and_then(|member| details::sessions::Query::of(details, member.monitor.read(cx)));
-        self.details
-            .sessions
-            .refresh(query, |this| &mut this.details.sessions, cx);
-        let source = self.source(cx);
+        let list = self.list(room, window, cx);
+        if room.visible {
+            let details = &self.table.details;
+            let query = self
+                .members
+                .iter()
+                .find(|member| details.machine.as_ref() == Some(&member.id))
+                .and_then(|member| details::sessions::Query::of(details, member.monitor.read(cx)));
+            self.details
+                .sessions
+                .refresh(query, |this| &mut this.details.sessions, cx);
+        }
         let (details, state) = (&self.table.details, &self.details);
-        let list = details::with(list, details, state, source, room, &self.preferences, cx);
+        let list = details::with(
+            list,
+            details,
+            state,
+            || self.source(cx),
+            room,
+            &self.preferences,
+            cx,
+        );
         let content = div()
             .flex()
             .flex_col()

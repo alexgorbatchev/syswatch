@@ -165,7 +165,10 @@ pub const SHORTCUTS: &[&[Shortcut]] = &[
     &[
         (&["1", "2", "3", "4", "5", "6"], "Show host view"),
         (&["0"], "Show all hosts"),
-        (&["escape"], "Back to now, then to the overview"),
+        (
+            &["escape"],
+            "Back to now, hide process details, or go to Overview",
+        ),
         (&["[", "]"], "Look at an earlier or later moment"),
         (&["p"], "Pause or resume"),
     ],

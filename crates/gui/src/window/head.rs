@@ -1,12 +1,27 @@
-//! Titles of columns that rows are sorted by.
+//! Titles and dividers of process columns.
 
 use std::rc::Rc;
 
 use ely_core::primitives::{Icon, IconName, Tooltip};
 use ely_core::theme::{ActiveTheme as _, IconSize};
-use gpui::{div, prelude::*, AnyElement, App, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, App, Hsla, Pixels, Role, SharedString};
 
 type Press = Rc<dyn Fn(&mut App)>;
+
+pub(super) const COUNT: &str = "# procs";
+pub(super) const NAME: &str =
+    "The name of this process or group, such as an app, folder, repository, or container.";
+pub(super) const PROCS: &str =
+    "Number of processes in this row, including processes in collapsed branches.";
+pub(super) const AGE: &str =
+    "Time since the oldest process in this row started. Blank if its age is unknown.";
+pub(super) const CPU: &str = "Percentage of this computer’s total CPU capacity used by the row. The line shows recent usage.";
+pub(super) const BUSIEST: &str =
+    "The computer where this row uses the highest share of CPU capacity, and that percentage.";
+pub(super) const MEMORY: &str =
+    "Combined resident memory of the processes in this row. The line shows recent usage.";
+pub(super) const RULE: Pixels = px(7.);
+const RULE_INSET: Pixels = px(5.);
 
 /// A title that sorts rows when it is pressed, and tells whether they are sorted by it.
 #[derive(Clone)]
@@ -21,11 +36,11 @@ pub(super) struct Head {
 }
 
 impl Head {
-    pub fn draw(&self, cx: &App) -> AnyElement {
+    pub fn draw(&self, measurement: &'static str, cx: &App) -> AnyElement {
         let colors = &cx.theme().colors;
         let (id, press) = (self.id.clone(), self.press.clone());
         let lit = colors.fg;
-        div()
+        let title = div()
             .id(id.clone())
             .debug_selector(move || format!("head-{id}"))
             .flex()
@@ -41,9 +56,51 @@ impl Head {
             })
             .child(self.title.clone())
             .tooltip(Tooltip::text(self.tip.clone()))
-            .on_click(move |_, _, cx| press(cx))
-            .into_any_element()
+            .on_click(move |_, _, cx| press(cx));
+        with_info(self.id.clone(), title, measurement, cx)
     }
+}
+
+fn with_info(
+    id: SharedString,
+    title: impl IntoElement,
+    measurement: &'static str,
+    cx: &App,
+) -> AnyElement {
+    let color = cx.theme().colors.fg_subtle;
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .whitespace_nowrap()
+        .child(title)
+        .child(
+            div()
+                .id(SharedString::from(format!("measurement-{id}")))
+                .debug_selector(move || format!("head-info-{id}"))
+                .flex()
+                .flex_none()
+                .items_center()
+                .role(Role::Image)
+                .aria_label(measurement)
+                .child(Icon::new(IconName::Info).size(IconSize::Xs).color(color))
+                .tooltip(Tooltip::text(measurement)),
+        )
+        .into_any_element()
+}
+
+pub(super) fn count(cx: &App) -> AnyElement {
+    with_info(COUNT.into(), div().child(COUNT), PROCS, cx)
+}
+
+pub(super) fn divided<T: Styled>(cell: T, width: Pixels, color: Hsla) -> T {
+    cell.flex()
+        .items_center()
+        .justify_end()
+        .w(width - RULE_INSET)
+        .h_full()
+        .border_l_1()
+        .border_color(color)
 }
 
 /// What a press on a title does, as its tooltip tells it.

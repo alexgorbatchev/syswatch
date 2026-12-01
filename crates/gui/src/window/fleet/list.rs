@@ -6,8 +6,8 @@ use ely_core::layout::Scrollbar;
 use ely_core::primitives::IconName;
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Axis, Context, Entity, FontWeight, Hsla, Pixels, Point,
-    ScrollStrategy, Window,
+    div, prelude::*, px, AnyElement, App, Axis, Context, Div, Entity, FontWeight, Hsla, Pixels,
+    Point, ScrollStrategy, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, MenuItem, TreeRow};
 use syswatch_core::fleet::{Key, Row, Share, Subject, Table};
@@ -25,7 +25,6 @@ use crate::components::Panel;
 use crate::layout::{GAP, PANEL_PADDING, ROW};
 use crate::monitor::Monitor;
 use crate::theme::{selected_tone, tone, Hue};
-use crate::window::ending;
 use crate::window::finder;
 use crate::window::head::{self, Head};
 use crate::window::process_activity::{self, Tint};
@@ -34,21 +33,22 @@ use crate::window::processes::{
 };
 use crate::window::row_menu;
 use crate::window::section::{self, Glows, Sections};
+use crate::window::{details, ending};
 
-const COUNT: Pixels = px(84.);
+const COUNT: Pixels = px(64.);
 const AGE: Pixels = px(processes::AGE);
-const MEMORY: Pixels = px(100.);
+const MEMORY: Pixels = px(96.);
 /// The least a machine's column takes.
-const MACHINE: Pixels = px(72.);
-/// Between a column's name and the one before it.
-const BETWEEN: Pixels = px(20.);
+const MACHINE: Pixels = px(64.);
+/// Room beside the hostname for the info icon and sort arrow.
+const BETWEEN: Pixels = px(32.);
 const LAST: Pixels = px(12.);
 /// A line's column.
 const LINE: Pixels = px(88.);
 /// Clear of the scrollbar.
 const END: Pixels = px(14.);
 /// The least that names get where each machine has a column.
-const NAMES: Pixels = px(268.);
+const NAMES: Pixels = px(242.);
 /// A row's menu: what it was opened on, even when rows move meanwhile.
 pub(super) struct RowMenu {
     pub subject: Subject,
@@ -76,7 +76,9 @@ fn taken(characters: usize, size: Pixels) -> Pixels {
 fn own_columns(names: &[String], size: Pixels, width: Pixels) -> Option<(Vec<Pixels>, bool)> {
     let wide = |name: &String| taken(name.chars().count(), size).max(MACHINE);
     let columns: Vec<_> = names.iter().map(wide).collect();
-    let room = width - (GAP + PANEL_PADDING) * 2. - COUNT - AGE - MEMORY - LAST - END - NAMES;
+    let rules = head::RULE * (names.len() + 2) as f32;
+    let room =
+        width - (GAP + PANEL_PADDING) * 2. - COUNT - AGE - MEMORY - LAST - END - NAMES - rules;
     let all = columns.iter().fold(px(0.), |all, width| all + *width);
     let lines = all + LINE * (names.len() + 1) as f32 <= room;
     (all <= room).then_some((columns, lines))
@@ -97,6 +99,15 @@ enum Cell {
     Last,
 }
 
+impl Cell {
+    fn divided(self) -> bool {
+        matches!(
+            self,
+            Self::Age | Self::Cpu(_) | Self::Busiest | Self::Memory
+        )
+    }
+}
+
 /// Draws the list's labels and cells.
 struct Painter {
     table: Rc<Table>,
@@ -105,7 +116,7 @@ struct Painter {
     /// The machines and their names.
     machines: Vec<Entity<Monitor>>,
     names: Vec<String>,
-    columns: Vec<Cell>,
+    columns: Vec<(Cell, Pixels)>,
     colors: Palette,
     activity: Option<Tint>,
 }
@@ -151,14 +162,23 @@ impl Painter {
 
     fn cell(&self, at: usize, column: usize, window: &Window, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
-        let text = |content: String, on: Tone| {
-            div()
-                .whitespace_nowrap()
-                .text_color(self.color(at, on))
-                .child(content)
-                .into_any_element()
+        let (cell, width) = self.columns[column];
+        let draw = |body: Div| {
+            if cell.divided() {
+                head::divided(body, width, self.colors.border).into_any_element()
+            } else {
+                body.into_any_element()
+            }
         };
-        let nothing = || div().into_any_element();
+        let text = |content: String, on: Tone| {
+            draw(
+                div()
+                    .whitespace_nowrap()
+                    .text_color(self.color(at, on))
+                    .child(content),
+            )
+        };
+        let nothing = || draw(div());
         // Only load worth noticing is coloured.
         let load = |share: &Share| match share.tone {
             Tone::Good => Tone::label(share.cpu),
@@ -172,7 +192,7 @@ impl Painter {
             };
             self.line(at, series, on, hue, emphasis)
         };
-        match self.columns[column] {
+        match cell {
             Cell::Cpu(machine) => match &row.cpu[machine] {
                 Some(share) => text(share.text.clone(), load(share)),
                 None => nothing(),
@@ -242,40 +262,55 @@ fn columns(
     size: Pixels,
     colors: &Palette,
 ) -> Vec<(Cell, Pixels, Column)> {
-    let readout = |title: String, width: Pixels| {
-        Column::new(title, width)
+    let readout = |cell: Cell, title: String, width: Pixels| {
+        let width = width + if cell.divided() { head::RULE } else { px(0.) };
+        let column = Column::new(title, width)
             .align(Align::End)
-            .text_color(colors.fg_subtle)
+            .text_color(colors.fg_subtle);
+        let column = if cell.divided() {
+            head::divided(column, width, colors.border)
+        } else {
+            column
+        };
+        (cell, width, column)
     };
-    let cpu = |title: String, width| {
-        readout(title, width)
-            .text_color(colors.fg)
-            .font_weight(FontWeight::BOLD)
+    let cpu = |cell, title, width| {
+        let (cell, width, column) = readout(cell, title, width);
+        (
+            cell,
+            width,
+            column.text_color(colors.fg).font_weight(FontWeight::BOLD),
+        )
     };
     let line = |cell| (cell, LINE, Column::new("", LINE));
     let mut lined = false;
-    let mut columns = Vec::new();
+    let (count, width, title) = readout(Cell::Count, head::COUNT.into(), COUNT);
+    let mut columns = vec![
+        (count, width, title.head(|_, cx| head::count(cx))),
+        readout(Cell::Age, "Age".into(), AGE),
+    ];
     match own {
         Some((widths, lines)) => {
             lined = lines;
             for (at, (name, width)) in names.iter().zip(widths).enumerate() {
-                columns.push((Cell::Cpu(at), width, cpu(name.clone(), width)));
+                columns.push(cpu(Cell::Cpu(at), name.clone(), width));
                 columns.extend(lines.then(|| line(Cell::CpuLine(at))));
             }
         }
         None => {
             // The longest name and its CPU.
             let longest = names.iter().map(|name| name.chars().count()).max();
-            let width = taken(longest.unwrap_or_default() + 6, size);
-            columns.push((Cell::Busiest, width, cpu("Busiest CPU".into(), width)));
+            let width = taken(
+                (longest.unwrap_or_default() + 6).max("Busiest CPU".len()),
+                size,
+            );
+            columns.push(cpu(Cell::Busiest, "Busiest CPU".into(), width));
         }
     }
-    columns.push((Cell::Count, COUNT, readout("Processes".into(), COUNT)));
-    columns.push((Cell::Age, AGE, readout("Age".into(), AGE)));
-    columns.push((Cell::Memory, MEMORY, readout("Memory".into(), MEMORY)));
+    columns.push(readout(Cell::Memory, "Memory".into(), MEMORY));
     columns.extend(lined.then(|| line(Cell::MemoryLine)));
     // Memory does not touch the scrollbar.
-    columns.push((Cell::Last, LAST, readout("".into(), LAST)));
+    columns.push(readout(Cell::Last, "".into(), LAST));
     columns
 }
 
@@ -400,7 +435,13 @@ impl Fleet {
         Sections::new(of(), &self.glows, now)
     }
 
-    pub(super) fn list(&mut self, width: Pixels, window: &Window, cx: &mut Context<Self>) -> Panel {
+    pub(super) fn list(
+        &mut self,
+        room: details::Room,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Panel {
+        let width = room.list();
         let sections = Rc::new(self.sections(window, cx));
         let (lines, tints) = (sections.clone(), sections.clone());
         let (hovered, hover) = (self.table.clone(), cx.entity());
@@ -421,23 +462,23 @@ impl Fleet {
                 by: Sort::Cpu,
                 host: Some(host.to_owned()),
             };
-            let head = match cell {
+            let (head, measurement) = match cell {
                 Cell::Cpu(at) => {
                     let (name, id) = &self.columns[*at];
-                    self.head(cpu(id), name, cx)
+                    (self.head(cpu(id), name, cx), head::CPU)
                 }
-                Cell::Busiest => self.head(all(Sort::Cpu), "Busiest CPU", cx),
-                Cell::Age => self.head(all(Sort::Age), "Age", cx),
-                Cell::Memory => self.head(all(Sort::Memory), "Memory", cx),
+                Cell::Busiest => (self.head(all(Sort::Cpu), "Busiest CPU", cx), head::BUSIEST),
+                Cell::Age => (self.head(all(Sort::Age), "Age", cx), head::AGE),
+                Cell::Memory => (self.head(all(Sort::Memory), "Memory", cx), head::MEMORY),
                 _ => continue,
             };
-            *column = column.clone().head(move |_, cx| head.draw(cx));
+            *column = column.clone().head(move |_, cx| head.draw(measurement, cx));
         }
         let widths = columns.iter().map(|(_, width, _)| *width);
-        let room = characters(width, widths, pixels(TextSize::Sm));
+        let name_room = characters(width, widths, pixels(TextSize::Sm));
         let (cells, titles): (Vec<_>, Vec<_>) = columns
             .into_iter()
-            .map(|(cell, _, column)| (cell, column))
+            .map(|(cell, width, column)| ((cell, width), column))
             .unzip();
         // A machine that is gone is left out with its column.
         let machines = self.columns.iter().filter_map(|(_, id)| {
@@ -450,7 +491,7 @@ impl Fleet {
             .any(|monitor| monitor.read(cx).activity().is_some())
             .then(|| Tint::new(cx));
         let painter = Rc::new(Painter {
-            room,
+            room: name_room,
             table: self.table.clone(),
             machines,
             names,
@@ -465,7 +506,7 @@ impl Fleet {
         let chosen = self.table.chosen.clone();
         let tree = ColumnTree::new("fleet", rows)
             .title("", {
-                let name = name.draw(cx);
+                let name = name.draw(head::NAME, cx);
                 move |title| {
                     title
                         .flex()
@@ -546,7 +587,7 @@ impl Fleet {
                     self.table.work, self.table.pids
                 ),
             })
-            .trailing(finder::field(self.finder.as_ref(), cx))
+            .trailing(room.toolbar(finder::field(self.finder.as_ref(), cx), &self.preferences))
             .child(
                 div()
                     .relative()

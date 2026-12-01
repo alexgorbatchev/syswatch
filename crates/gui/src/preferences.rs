@@ -14,6 +14,7 @@ const REST: Duration = Duration::from_millis(500);
 
 pub struct Preferences {
     settings: Settings,
+    details_hidden: bool,
     file: Option<SettingsFile>,
     /// Why the file could not be read. It is not written over.
     unreadable: Option<String>,
@@ -41,6 +42,7 @@ impl Preferences {
                 .zip(file.as_ref())
                 .map(|(error, file)| format!("Cannot read {}: {error}", file.path().display())),
             settings,
+            details_hidden: false,
             unsaved: None,
             saving: None,
             file,
@@ -68,6 +70,15 @@ impl Preferences {
     pub fn set_history(&mut self, history: HistorySettings, cx: &mut Context<Self>) {
         self.settings.history = history;
         self.save();
+        cx.notify();
+    }
+
+    pub fn details_visible(&self) -> bool {
+        !self.details_hidden
+    }
+
+    pub fn set_details_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.details_hidden = !visible;
         cx.notify();
     }
 

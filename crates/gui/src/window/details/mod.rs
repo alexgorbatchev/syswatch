@@ -24,7 +24,7 @@ use syswatch_core::process_tree::RowKey;
 use syswatch_core::procs::{Details, ProcessRow};
 
 use crate::components::{glyph, quiet, Panel};
-use crate::layout::{self, DETAILS_BELOW, GAP, PANEL_PADDING, ROW};
+use crate::layout::{self, DETAILS_BELOW, GAP, LINE, PANEL_PADDING, ROW};
 use crate::preferences::Preferences;
 use facts::{all_known, command_of_tree, known};
 use tiles::{meters, tiles, HIGH, LOW};
@@ -52,19 +52,28 @@ pub(super) fn beside(width: Pixels) -> bool {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Room {
     window: Pixels,
+    pub visible: bool,
     /// The details, where they are beside the list.
     sidebar: Option<Pixels>,
 }
 
 impl Room {
     pub fn of(window: &Window, preferences: &Entity<Preferences>, cx: &App) -> Self {
-        let wanted = preferences.read(cx).details_width();
-        Self::new(window.viewport_size().width, wanted)
+        let preferences = preferences.read(cx);
+        Self::new(
+            window.viewport_size().width,
+            preferences.details_width(),
+            preferences.details_visible(),
+        )
     }
 
-    fn new(window: Pixels, wanted: Pixels) -> Self {
-        let sidebar = beside(window).then(|| layout::sidebar(wanted, window));
-        Self { window, sidebar }
+    fn new(window: Pixels, wanted: Pixels, visible: bool) -> Self {
+        let sidebar = (visible && beside(window)).then(|| layout::sidebar(wanted, window));
+        Self {
+            window,
+            visible,
+            sidebar,
+        }
     }
 
     /// The width of the list, with what is around it.
@@ -73,6 +82,40 @@ impl Room {
             Some(sidebar) => self.window - sidebar - GAP,
             None => self.window,
         }
+    }
+
+    pub fn toolbar(self, finder: Div, preferences: &Entity<Preferences>) -> Div {
+        let icon = if beside(self.window) {
+            IconName::PanelRight
+        } else {
+            IconName::PanelBottom
+        };
+        let label = if self.visible {
+            "Hide process details"
+        } else {
+            "Show process details"
+        };
+        let preferences = preferences.clone();
+        div()
+            .flex()
+            .items_center()
+            .h(LINE)
+            .gap_1()
+            .child(finder)
+            .child(
+                div()
+                    .debug_selector(|| "process-details-toggle".into())
+                    .child(
+                        IconButton::new("process-details-toggle", icon)
+                            .size(ControlSize::Sm)
+                            .tooltip(label)
+                            .on_click(move |_, _, cx| {
+                                preferences.update(cx, |preferences, cx| {
+                                    preferences.set_details_visible(!self.visible, cx);
+                                });
+                            }),
+                    ),
+            )
     }
 
     fn summary(self) -> Pixels {
@@ -227,11 +270,15 @@ pub(super) fn with(
     list: Panel,
     details: &Details,
     state: &State,
-    source: Source,
+    source: impl FnOnce() -> Source,
     room: Room,
     preferences: &Entity<Preferences>,
     cx: &App,
 ) -> Div {
+    if !room.visible {
+        return div().size_full().child(list.size_full());
+    }
+    let source = source();
     let contents = match details.machines.is_empty() && details.tree.is_empty() {
         true => all_known(details, state, cx),
         false => {
@@ -397,7 +444,7 @@ mod tests {
 
     #[test]
     fn what_is_inside_gets_more_of_a_narrow_window() {
-        let [narrow, wide] = [px(1.), px(0.)].map(|less| Room::new(NARROW - less, px(360.)));
+        let [narrow, wide] = [px(1.), px(0.)].map(|less| Room::new(NARROW - less, px(360.), true));
         assert!(narrow.summary() < wide.summary());
         assert!(narrow.name() > wide.name());
     }
@@ -423,10 +470,14 @@ mod tests {
 
     #[test]
     fn a_wider_panel_has_more_room_for_names_than_the_list() {
-        let room = |wanted| Room::new(px(1400.), px(wanted));
+        let room = |wanted| Room::new(px(1400.), px(wanted), true);
         let (narrow, wide) = (room(360.), room(460.));
         assert_eq!(narrow.list() - wide.list(), px(100.));
         assert_eq!(wide.name() - narrow.name(), px(100.));
-        assert_eq!(Room::new(px(900.), px(460.)).list(), px(900.), "under it");
+        assert_eq!(
+            Room::new(px(900.), px(460.), true).list(),
+            px(900.),
+            "under it"
+        );
     }
 }

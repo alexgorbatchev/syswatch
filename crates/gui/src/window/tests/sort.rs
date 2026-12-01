@@ -56,6 +56,44 @@ const BY_CPU: [&str; 3] = ["owner/repo02", "owner/repo01", "owner/repo00"];
 const BY_MEMORY: [&str; 3] = ["owner/repo00", "owner/repo01", "owner/repo02"];
 
 #[gpui::test]
+fn every_process_column_has_information_that_leaves_sorting_alone(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(uneven()));
+    let usual = names(&view, cx);
+    for id in [
+        "head-info-Name",
+        "head-info-# procs",
+        "head-info-Age",
+        "head-info-CPU",
+        "head-info-Memory",
+    ] {
+        let info = cx.debug_bounds(id).expect(id);
+        cx.simulate_click(info.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(names(&view, cx), usual);
+    }
+    press("head-CPU", cx);
+    assert_eq!(names(&view, cx), BY_CPU);
+}
+
+#[gpui::test]
+fn all_hosts_explain_their_cpu_columns_at_both_widths(cx: &mut TestAppContext) {
+    let (_, cx) = fleet::open_all(cx);
+    let column = |id, cx: &mut VisualTestContext| cx.debug_bounds(id).expect(id);
+    let name = column("head-info-Name", cx);
+    let count = column("head-info-# procs", cx);
+    let age = column("head-info-Age", cx);
+    let host = column("head-info-host-web", cx);
+    assert!(name.right() < count.left());
+    assert!(count.right() < age.left());
+    assert!(age.right() < host.left());
+    assert!(host.right() < column("head-info-Memory", cx).left());
+    cx.simulate_resize(size(px(620.), px(900.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("head-info-host-web").is_none());
+    assert!(column("head-info-Busiest CPU", cx).right() < column("head-info-Memory", cx).left());
+}
+
+#[gpui::test]
 fn titles_sort_rows_and_bring_back_the_default_order(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let file = SettingsFile::new(home.path().join("settings.json"));

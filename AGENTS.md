@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-11-30 23:32
+last_modified: 2026-12-01 10:43
 status: current
 ---
 
@@ -117,10 +117,10 @@ over SSH, with their own commands or with a copy of the CLI.
 - Find rows as fzf finds lines (`crates/core/src/finder.rs`): flat, best first, names
   before places before commands, each with what it is in. Opening the finder moves nothing,
   `Enter` shows the row in the tree and `Esc` goes back to what was selected.
-- Keep details of the selected rows always open beside the list, or under it in
-  narrow windows, with the first row selected at first. Their width is dragged, one for
-  all lists, and kept in the settings. Never cut a host's name in
-  a column header.
+- Open details of the selected rows beside the list by default, or under it in
+  narrow windows, with the first row initially selected. Escape hides the details and
+  their edge, giving the space back to the list. The list toolbar toggles the details.
+  Their width is dragged, shared by all lists, and kept in the settings.
 - Signal processes from the Kill submenu, which is first in a row's menu, for one row or several, on
   every host a row is on. Send Terminate immediately. For other signals, confirm how
   many processes are targeted, where they are, and what the signal does.
@@ -132,9 +132,11 @@ over SSH, with their own commands or with a copy of the CLI.
   is selected. Match the PID and start time and keep discovery out of idle sampling.
 - Show the age of every row, that of its oldest process, in the list and in the details'
   tree, and take its width from names, never from a host's column.
-- Show every row's process count, also of one. The app has no column of PIDs: they are in
-  the details, and beside a row the finder found by its PID. The command shows them on
-  leaves, in a column after the count.
+- Show every row's process count, also of one. In the app, put **# procs** beside
+  **Name** without a divider. Divide the remaining measurements with vertical lines and
+  give each heading an (i) tooltip explaining what the column shows. Never cut a host's
+  name in a column header. The app shows PIDs in details and when the finder matches a
+  PID. The command shows PIDs on leaves, in a column after the count.
 - Use the same repository icon, Nerd Font `e725`, for every repository.
 
 ## Implementation and verification

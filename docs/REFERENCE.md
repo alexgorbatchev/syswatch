@@ -304,8 +304,9 @@ kind build on each other. The background fades over five seconds.
 
 ### Columns
 
-- **Processes** counts processes. The command also has the **PID** of single ones, which
-  the app tells in their details.
+- **# procs** in the app and **Processes** in the command count the processes in each
+  row, including collapsed branches. The command also has the **PID** of single ones,
+  which the app tells in their details.
 - **Age**, in the app, is how long the oldest process of the row has run, in its largest
   unit: `47s`, `5m`, `3h`, `2d`. It is blank where the system does not tell.
 - **CPU** is a whole-machine percentage: one busy core of eight is 13%. It is
@@ -314,6 +315,9 @@ kind build on each other. The background fades over five seconds.
 - The lines beside CPU and memory are the past of every row, open or not, over the same
   time as [charts](#charts) and on a square-root scale of the machine. Idle rows and memory under 1 GB draw them in gray.
   Windows too narrow for names and lines leave the lines out.
+
+Point at the (i) beside any app column heading for its explanation. Thin vertical
+lines separate the measurements, with **Name** and **# procs** sharing one section.
 
 Labels are light gray below 10% CPU, normal from 10% and red from 30%. Container IDs,
 `(deleted)` and `[system]` stay gray. `(deleted)` means the running executable
@@ -432,9 +436,14 @@ order is kept in the settings, one for the lists of single hosts and one for All
 
 ### Details
 
-Drag the edge between a list and the details beside it to change how wide they are. All
-lists keep that width, also the next time the app runs. Details tell what the selected row is and uses. What is not known is left out, and what
-is shown stays where it is as use changes.
+Details start open beside the list, or below it in a narrow window. Press `Esc` to hide
+them and give the space back to the list. The process list toolbar has a button to
+show or hide them on any view with a process list. Escape closes the finder or returns
+to the live sample first when either applies.
+
+Drag the edge between a list and the details beside it to change how wide they are.
+All lists keep that width, also the next time the app runs. Details tell what the
+selected row is and uses. What is shown stays where it is as use changes.
 
 - **Every row**: its name, cut at its start where it does not fit; what sort of thing it
   is, with an (i) that says what that means; its CPU and memory, with lines of their

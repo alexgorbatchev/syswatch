@@ -80,6 +80,8 @@ fn every_host_has_a_tile_and_shares_the_list(cx: &mut TestAppContext) {
     assert_eq!(table(&view, cx).rows[0].cpu.len(), 1);
     assert!(cx.debug_bounds("tile-connect-web").is_some());
     cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&view, cx), View::AllHosts, "details close first");
+    cx.simulate_keystrokes("escape");
     assert_eq!(shown(&view, cx), View::Overview);
 }
 

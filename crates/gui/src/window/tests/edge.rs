@@ -32,6 +32,47 @@ fn keep_in(file: &SettingsFile, view: &Entity<MainWindow>, cx: &mut VisualTestCo
 }
 
 #[gpui::test]
+fn escape_hides_process_details_and_returns_the_space(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(4)));
+    let list = |cx: &mut VisualTestContext| cx.debug_bounds("panel-Processes").unwrap();
+    let press = |key, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+    };
+    let show = |cx: &mut VisualTestContext| {
+        let button = cx.debug_bounds("process-details-toggle").unwrap().center();
+        cx.simulate_click(button, Modifiers::none());
+        cx.run_until_parked();
+    };
+    let before = list(cx);
+    press("/", cx);
+    press("escape", cx);
+    assert_eq!(list(cx), before, "the finder closes first");
+    press("escape", cx);
+    assert!(!view.read_with(cx, |view, cx| view.preferences.read(cx).details_visible()));
+    assert!(cx.debug_bounds("panel-Details").is_none());
+    assert!(cx.debug_bounds("details-edge").is_none());
+    assert!(list(cx).size.width > before.size.width);
+    press("0", cx);
+    assert!(cx.debug_bounds("panel-Details").is_none());
+    show(cx);
+    assert_eq!(details(cx).size.width, px(360.));
+    let current = view.read_with(cx, |view, _| view.view);
+    press("escape", cx);
+    assert_eq!(view.read_with(cx, |view, _| view.view), current);
+    assert!(cx.debug_bounds("panel-Details").is_none());
+    press("6", cx);
+    cx.simulate_resize(size(px(850.), px(940.)));
+    cx.run_until_parked();
+    let hidden = list(cx);
+    show(cx);
+    assert!(cx.debug_bounds("panel-Details").is_some());
+    assert!(list(cx).size.height < hidden.size.height);
+    press("escape", cx);
+    assert_eq!(list(cx), hidden);
+}
+
+#[gpui::test]
 fn the_edge_of_the_details_is_dragged(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let file = SettingsFile::new(home.path().join("settings.json"));
