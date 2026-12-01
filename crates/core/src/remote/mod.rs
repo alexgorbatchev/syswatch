@@ -9,20 +9,29 @@
 //! - [`Host`] is a machine to reach, and [`HostFile`] keeps the saved ones,
 //! - [`aliases`] lists those an SSH configuration names,
 //! - [`Connection`] reaches one and reports what becomes of it,
-//! - [`askpass`] carries the questions `ssh` asks to whoever can answer.
+//! - [`askpass`] carries the questions `ssh` asks to whoever can answer,
+//! - [`Route`] tells another device the way to a host, and [`authorize`] lets it
+//!   sign in there,
+//! - [`Carrier`] is a connection by other means than `ssh`.
 
 pub mod askpass;
+mod authorize;
+mod carrier;
 mod config;
 pub(crate) mod connection;
 mod helper;
 mod host;
 mod protocol;
+mod route;
 mod serve;
 mod shell;
 
+pub use authorize::{authorize, Authorized, SignIn};
+pub use carrier::{Carrier, Questions, Way};
 pub use config::{aliases, Alias};
-pub use connection::{Connection, Event, Measure, Ssh, Status};
+pub use connection::{Connection, Event, Measure, Measuring, Ssh, Status, BOOTSTRAP};
 pub use helper::{Helpers, Platform};
 pub use host::{Custom, Destination, Field, Host, HostFile};
 pub use protocol::{Reply, Request, PROTOCOL};
+pub use route::{Hop, Route};
 pub use serve::serve;

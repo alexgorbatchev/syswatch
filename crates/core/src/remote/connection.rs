@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 
 use super::askpass::{Listener, Prompt, SOCKET};
+use super::carrier::{Carrier, Questions, Way};
 use super::helper::{checksum, Helpers, Platform};
 use super::host::Host;
 use super::protocol::{line, Reply, Request, PROTOCOL};
@@ -40,6 +41,14 @@ pub struct Ssh {
     /// The program that asks for passwords through [`super::askpass::run`].
     /// Without one, `ssh` asks nothing and fails instead.
     pub askpass: Option<PathBuf>,
+    pub helpers: Helpers,
+    pub tick_ms: u64,
+}
+
+/// How machines that are reached are measured.
+#[derive(Debug, Clone)]
+pub struct Measuring {
+    /// The copies that can be installed there.
     pub helpers: Helpers,
     pub tick_ms: u64,
 }
@@ -88,7 +97,7 @@ pub struct Connection {
     events: Receiver<Event>,
     /// Closed to end the far end's input.
     controls: mpsc::Sender<Control>,
-    child: Option<Arc<Mutex<Child>>>,
+    way: Option<Arc<dyn Way>>,
     _listener: Option<Listener>,
 }
 
@@ -100,54 +109,70 @@ enum Control {
 impl Connection {
     /// Start connecting. A failure to even start is the first event.
     pub fn open(ssh: &Ssh, host: &Host) -> Self {
+        let mut listening = None;
+        let measuring = Measuring {
+            helpers: ssh.helpers.clone(),
+            tick_ms: ssh.tick_ms,
+        };
+        let mut this = Self::through(measuring, |questions| {
+            let started = listen(ssh, questions).and_then(|listener| {
+                let child = spawn(ssh, host, listener.as_ref())?;
+                listening = listener;
+                Ok(Carrier::process(child))
+            });
+            let program = ssh.program.display();
+            started.map_err(|error| {
+                io::Error::new(error.kind(), format!("cannot run {program}: {error}"))
+            })
+        });
+        this._listener = listening;
+        this
+    }
+
+    /// Connect by what `carry` makes run [`BOOTSTRAP`] on the other machine, or
+    /// end with why it does not.
+    pub fn through(
+        measuring: Measuring,
+        carry: impl FnOnce(&Questions) -> io::Result<Carrier>,
+    ) -> Self {
         // The newest snapshot replaces one nobody has read yet.
         let (snapshot_tx, snapshots) = async_channel::bounded(1);
         let (event_tx, events) = async_channel::unbounded();
         let (controls, asked) = mpsc::channel();
         let _ = event_tx.try_send(Event::Status(Status::Connecting));
-        let started = listen(ssh, &event_tx)
-            .and_then(|listener| Ok((spawn(ssh, host, listener.as_ref())?, listener)));
-        let (child, listener) = match started {
-            Ok((mut child, listener)) => {
-                let pipes = (
-                    child.stdin.take().expect("stdin is piped"),
-                    child.stdout.take().expect("stdout is piped"),
-                    child.stderr.take().expect("stderr is piped"),
-                );
-                let child = Arc::new(Mutex::new(child));
-                let (stdin, stdout, stderr) = pipes;
-                let problems = Problems::of(stderr);
+        let way = match carry(&Questions(event_tx.clone())) {
+            Ok(carrier) => {
+                let way: Arc<dyn Way> = Arc::from(carrier.way);
+                let problems = Problems::of(carrier.problems);
                 let reporter = Reporter {
                     snapshots: snapshot_tx,
                     events: event_tx,
                 };
                 let far = Far {
-                    ssh: ssh.clone(),
+                    measuring,
                     token: token(),
-                    stdin,
-                    stdout: BufReader::new(stdout),
+                    stdin: carrier.input,
+                    stdout: BufReader::new(carrier.output),
                 };
-                let running = Arc::clone(&child);
-                // Ends with the process, which the handle ends.
+                let running = Arc::clone(&way);
+                // Ends with the way there, which the handle ends.
                 std::thread::spawn(move || {
                     let outcome = drive(far, &reporter, asked);
-                    finish(&reporter, outcome, &running, problems);
+                    finish(&reporter, outcome, &*running, problems);
                 });
-                (Some(child), listener)
+                Some(way)
             }
             Err(error) => {
-                let program = ssh.program.display();
-                let message = format!("cannot run {program}: {error}");
-                let _ = event_tx.try_send(Event::Status(Status::Ended(message)));
-                (None, None)
+                let _ = event_tx.try_send(Event::Status(Status::Ended(error.to_string())));
+                None
             }
         };
         Self {
             snapshots,
             events,
             controls,
-            child,
-            _listener: listener,
+            way,
+            _listener: None,
         }
     }
 
@@ -173,17 +198,17 @@ impl Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        if let Some(child) = &self.child {
-            let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
+        if let Some(way) = &self.way {
+            way.end();
         }
     }
 }
 
-fn listen(ssh: &Ssh, events: &Sender<Event>) -> io::Result<Option<Listener>> {
+fn listen(ssh: &Ssh, questions: &Questions) -> io::Result<Option<Listener>> {
     if ssh.askpass.is_none() {
         return Ok(None);
     }
-    let events = events.clone();
+    let Questions(events) = questions.clone();
     Listener::new(move |prompt| {
         let _ = events.try_send(Event::Prompt(prompt));
     })
@@ -237,7 +262,8 @@ pub(crate) fn authenticated_command(
     Ok(command)
 }
 
-fn spawn(ssh: &Ssh, host: &Host, listener: Option<&Listener>) -> io::Result<Child> {
+/// Have [`BOOTSTRAP`] run on a host.
+pub(super) fn spawn(ssh: &Ssh, host: &Host, listener: Option<&Listener>) -> io::Result<Child> {
     authenticated_command(ssh, host, listener)?
         .arg(BOOTSTRAP)
         .stdin(Stdio::piped())
@@ -249,7 +275,7 @@ fn spawn(ssh: &Ssh, host: &Host, listener: Option<&Listener>) -> io::Result<Chil
 /// What the far end's login shell passes on to `sh`, which reads the script it
 /// is to run: its size on a line, then its bytes. It is one word in single
 /// quotes, on one line, so that any shell passes it on unread.
-const BOOTSTRAP: &str = r#"exec sh -c 'read -r n && s=$(head -c "$n") && eval "$s"'"#;
+pub const BOOTSTRAP: &str = r#"exec sh -c 'read -r n && s=$(head -c "$n") && eval "$s"'"#;
 
 /// Something no process of the other machine can know.
 pub(crate) fn token() -> String {
@@ -308,10 +334,10 @@ impl Reporter {
 
 /// The far end and what is said to and by it.
 struct Far {
-    ssh: Ssh,
+    measuring: Measuring,
     token: String,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    stdin: Box<dyn Write + Send>,
+    stdout: BufReader<Box<dyn Read + Send>>,
 }
 
 /// What a line of the far end is.
@@ -358,7 +384,7 @@ impl Far {
     fn greet(&mut self) -> io::Result<Greeting> {
         let script = format!(
             "token={}\nprotocol={PROTOCOL}\ninterval={}\n{SCRIPT}",
-            self.token, self.ssh.tick_ms
+            self.token, self.measuring.tick_ms
         );
         self.write(&format!("{}\n{script}", script.len()))?;
         // A login shell's own output comes first.
@@ -443,7 +469,7 @@ fn drive(mut far: Far, reporter: &Reporter, controls: mpsc::Receiver<Control>) -
     };
     let uname = format!("{} {}", greeting.system, greeting.arch);
     let copy = Platform::from_uname(&uname)
-        .and_then(|platform| far.ssh.helpers.find(platform))
+        .and_then(|platform| far.measuring.helpers.find(platform))
         .and_then(|path| std::fs::read(path).ok());
     let started = match (&greeting.installed, &copy) {
         // Both ends are the same program, whatever either is called.
@@ -471,7 +497,7 @@ fn drive(mut far: Far, reporter: &Reporter, controls: mpsc::Receiver<Control>) -
         installable: copy.is_some(),
     });
     reporter.status(live.clone());
-    let tick = Duration::from_millis(far.ssh.tick_ms);
+    let tick = Duration::from_millis(far.measuring.tick_ms);
     let mut paused = false;
     loop {
         if !paused {
@@ -592,40 +618,24 @@ fn ended(error: &io::Error, was_live: bool) -> Outcome {
 }
 
 /// Say why it is over.
-fn finish(reporter: &Reporter, outcome: Outcome, child: &Mutex<Child>, problems: Problems) {
-    // Its output is over or of no use; `ssh` may still have to be told.
+fn finish(reporter: &Reporter, outcome: Outcome, way: &dyn Way, problems: Problems) {
+    // Its output is over or of no use; the way there may still have to be told.
     if !matches!(outcome, Outcome::Closed { .. }) {
-        let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
+        way.end();
     }
-    let exit = reap(child);
+    let exit = way.wait();
     let said = problems.said();
     let reason = match outcome {
         Outcome::Dropped => return,
         Outcome::Unusable(why) => why,
         Outcome::Closed { .. } if !said.is_empty() => said,
         Outcome::Closed { was_live: true } => "The connection was lost".into(),
-        Outcome::Closed { was_live: false } => match exit.and_then(|exit| exit.code()) {
+        Outcome::Closed { was_live: false } => match exit {
             Some(code) => format!("SSH ended with status {code}"),
             None => "SSH ended".into(),
         },
     };
     reporter.status(Status::Ended(reason));
-}
-
-/// Wait for the process without holding it, so the handle can always end it.
-fn reap(child: &Mutex<Child>) -> Option<ExitStatus> {
-    loop {
-        match child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .try_wait()
-        {
-            Ok(Some(status)) => return Some(status),
-            Ok(None) => {}
-            Err(_) => return None,
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// The last of what `ssh` says.
@@ -636,7 +646,7 @@ struct Problems {
 
 impl Problems {
     /// Reads until the output ends, from a thread of its own.
-    fn of(stderr: ChildStderr) -> Self {
+    fn of(stderr: Box<dyn Read + Send>) -> Self {
         let lines = Arc::default();
         let kept = Arc::clone(&lines);
         let reader = std::thread::spawn(move || tail(stderr, &kept));
@@ -653,7 +663,7 @@ impl Problems {
     }
 }
 
-fn tail(stderr: ChildStderr, lines: &Mutex<VecDeque<String>>) {
+fn tail(stderr: Box<dyn Read + Send>, lines: &Mutex<VecDeque<String>>) {
     let mut stderr = BufReader::new(stderr);
     let mut bytes = Vec::new();
     loop {
@@ -678,7 +688,7 @@ fn tail(stderr: ChildStderr, lines: &Mutex<VecDeque<String>>) {
 }
 
 /// Text from elsewhere, fit to show.
-fn shortened(text: &str) -> String {
+pub(super) fn shortened(text: &str) -> String {
     let mut text = scrubbed(text.trim().to_owned());
     if let Some((end, _)) = text.char_indices().nth(MESSAGE_CHARS) {
         text.truncate(end);

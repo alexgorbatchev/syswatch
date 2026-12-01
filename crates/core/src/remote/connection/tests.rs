@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::*;
+use crate::remote::askpass::Question;
 use crate::remote::{Custom, Destination};
 use crate::signal::Target;
 
@@ -87,6 +88,55 @@ fn fake_ssh_does_not_recreate_a_removed_fixture() {
         .unwrap();
     assert!(!remote.0.path().exists());
     assert_eq!(status.code(), Some(255));
+}
+
+/// What is read is what was written to it.
+struct Loop(Arc<Mutex<bool>>);
+
+impl Way for Loop {
+    fn end(&self) {
+        *self.0.lock().unwrap() = true;
+    }
+
+    fn wait(&self) -> Option<i32> {
+        Some(3)
+    }
+}
+
+#[test]
+fn other_ways_carry_a_connection() {
+    let ended = Arc::default();
+    let measuring = Measuring {
+        helpers: Helpers::default(),
+        tick_ms: 500,
+    };
+    let way = Loop(Arc::clone(&ended));
+    let connection = Connection::through(measuring.clone(), |questions| {
+        let answer = questions.ask(Question::secret("Word?\u{1b}\nNow"));
+        std::thread::spawn(move || assert_eq!(answer.recv_blocking().unwrap(), "sesame"));
+        Ok(Carrier {
+            input: Box::new(io::sink()),
+            output: Box::new(io::empty()),
+            problems: Box::new(io::empty()),
+            way: Box::new(way),
+        })
+    });
+    assert_eq!(status(&connection), Status::Connecting);
+    let Event::Prompt(prompt) = event(&connection) else {
+        panic!("no question");
+    };
+    assert!(!prompt.question.confirm && !prompt.question.text.contains('\u{1b}'));
+    assert_eq!(prompt.question.text.lines().count(), 2);
+    prompt.answer("sesame");
+    let ended_with = Status::Ended("SSH ended with status 3".into());
+    assert_eq!(status(&connection), ended_with);
+    drop(connection);
+    assert!(*ended.lock().unwrap());
+
+    let failing = Connection::through(measuring, |_| Err(io::Error::other("no way there")));
+    assert_eq!(status(&failing), Status::Connecting);
+    assert_eq!(status(&failing), Status::Ended("no way there".into()));
+    assert!(Question::confirm("Trust it?").confirm);
 }
 
 fn within<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
@@ -407,7 +457,7 @@ fn questions_become_events() {
         askpass: Some("askpass".into()),
         ..Remote::new().ssh()
     };
-    let listener = listen(&ssh, &tx).unwrap().unwrap();
+    let listener = listen(&ssh, &Questions(tx)).unwrap().unwrap();
     let socket = listener.socket();
     let asked = std::thread::spawn(move || super::super::askpass::ask(&socket, "Password:", None));
     let Ok(Event::Prompt(prompt)) = rx.recv_blocking() else {

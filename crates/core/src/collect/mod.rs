@@ -1,4 +1,6 @@
 pub(crate) mod collector;
+// Nothing is sampled on Android, which shows other machines.
+#[cfg_attr(target_os = "android", allow(dead_code, unused_imports))]
 mod command;
 pub(crate) mod containers;
 #[cfg(target_os = "macos")]
@@ -8,6 +10,7 @@ mod gpu;
 mod macos_sampler;
 mod model;
 mod power;
+#[cfg_attr(target_os = "android", allow(dead_code, unused_imports))]
 mod proc_bandwidth;
 mod proc_gpu;
 mod proc_memory;
@@ -18,6 +21,7 @@ pub(crate) mod procfs;
 pub(crate) mod projects;
 mod ring;
 mod sanitize;
+#[cfg_attr(target_os = "android", allow(dead_code, unused_imports))]
 mod services;
 #[cfg(target_os = "linux")]
 mod sock_diag;

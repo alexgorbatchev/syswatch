@@ -24,7 +24,7 @@ fn directory_in(config: Option<std::ffi::OsString>, home: Option<PathBuf>) -> Op
 }
 
 /// Replace `path` as a whole, readable by its owner alone, or leave it as it was.
-pub(crate) fn write(path: &Path, text: &[u8]) -> io::Result<()> {
+pub fn write(path: &Path, text: &[u8]) -> io::Result<()> {
     let directory = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(directory)?;
     let mut file = tempfile::NamedTempFile::new_in(directory)?;

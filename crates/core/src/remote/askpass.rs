@@ -34,6 +34,22 @@ pub struct Question {
 }
 
 impl Question {
+    /// For a secret, such as a password. `text` may be another machine's.
+    pub fn secret(text: &str) -> Self {
+        Self {
+            text: scrubbed_lines(text),
+            confirm: false,
+        }
+    }
+
+    /// For a yes or no.
+    pub fn confirm(text: &str) -> Self {
+        Self {
+            text: scrubbed_lines(text),
+            confirm: true,
+        }
+    }
+
     /// `kind` is what `ssh` says it expects, when it says.
     fn new(text: &str, kind: Option<&str>) -> Self {
         // Two buttons stand in for what could be typed.
@@ -56,6 +72,10 @@ pub struct Prompt {
 }
 
 impl Prompt {
+    pub(super) fn new(question: Question, answer: Sender<String>) -> Self {
+        Self { question, answer }
+    }
+
     pub fn answer(self, text: impl Into<String>) {
         // A connection that ended meanwhile no longer wants it.
         let _ = self.answer.try_send(text.into());
@@ -116,22 +136,20 @@ fn relay(mut stream: UnixStream, on_prompt: impl Fn(Prompt)) {
         return;
     };
     let (answer, answers): (_, Receiver<String>) = async_channel::bounded(1);
-    on_prompt(Prompt {
-        question: Question {
-            // It may have several lines.
-            text: question
-                .text
-                .lines()
-                .map(|line| scrubbed(line.to_owned()))
-                .collect::<Vec<_>>()
-                .join("\n"),
-            ..question
-        },
-        answer,
-    });
+    let question = Question {
+        text: scrubbed_lines(&question.text),
+        ..question
+    };
+    on_prompt(Prompt::new(question, answer));
     if let Ok(answer) = answers.recv_blocking() {
         let _ = serde_json::to_writer(&mut stream, &answer);
     }
+}
+
+/// Text from elsewhere that may have several lines.
+pub(super) fn scrubbed_lines(text: &str) -> String {
+    let lines = text.lines().map(|line| scrubbed(line.to_owned()));
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// Ask the application listening at `socket`. `None` when it declines or is
