@@ -470,7 +470,10 @@ fn questions_wait_for_a_press(cx: &mut TestAppContext) {
     // It lets in only those who can be asked.
     lab.write(
         "login",
-        "#!/bin/sh\ntest -n \"$SSH_ASKPASS\" || { echo 'Permission denied' >&2; exit 1; }\n",
+        r#"#!/bin/sh
+test -n "$SSH_ASKPASS" || { echo 'Permission denied' >&2; exit 1; }
+printf '%s\n' "$SYSWATCH_ASKPASS" >> "${0%/*}/askpass-sockets"
+"#,
     );
     let (view, hosts, cx) = lab.open(cx);
     hosts.update(cx, |hosts, cx| {
@@ -499,6 +502,17 @@ fn questions_wait_for_a_press(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click_on("panel-db", cx);
     wait("connection", cx, |cx| status("db", &view, cx) == Some(LIVE));
+    for name in ["web", "db"] {
+        monitor(name, &view, cx).update(cx, |monitor, cx| monitor.disconnect(cx));
+    }
+    let sockets = std::fs::read_to_string(lab.path("askpass-sockets")).unwrap();
+    assert_eq!(sockets.lines().count(), 2);
+    for socket in sockets.lines() {
+        assert!(
+            !std::path::Path::new(socket).exists(),
+            "left socket {socket}"
+        );
+    }
 }
 
 #[gpui::test]
