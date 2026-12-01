@@ -7,7 +7,7 @@ if test -x "$here/login"; then
   "$here/login" || exit 255
 fi
 # The tools of any host, without whatever else this machine has installed.
-mkdir -p "$here/tools"
+mkdir "$here/tools" 2>/dev/null || test -d "$here/tools" || exit 255
 for tool in sh cat chmod cksum cut df getconf grep head hostname ls mkdir mv ps rm sed sleep stat \
   tr uname wc ifconfig ioreg iostat lsof mount netstat sw_vers sysctl vm_stat; do
   path=$(command -v $tool) && ln -sf "$path" "$here/tools/$tool"

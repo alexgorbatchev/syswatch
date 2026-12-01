@@ -78,6 +78,17 @@ impl Remote {
     }
 }
 
+#[test]
+fn fake_ssh_does_not_recreate_a_removed_fixture() {
+    let remote = Remote::new().program("login", "#!/bin/sh\nrm -rf -- \"$(dirname \"$0\")\"\n");
+    let status = Command::new(remote.ssh().program)
+        .arg("true")
+        .status()
+        .unwrap();
+    assert!(!remote.0.path().exists());
+    assert_eq!(status.code(), Some(255));
+}
+
 fn within<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
     let started = Instant::now();
     loop {
