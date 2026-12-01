@@ -253,10 +253,10 @@ pub struct ProcTick {
     pub io_read_rate: f64,
     pub io_write_rate: f64,
     /// Per-process network rates in bytes/sec. Measured per-PID kernel
-    /// counters via nettop on macOS; elsewhere an estimate that splits
-    /// non-loopback interface throughput by connection count (see
-    /// `Snapshot::net_rates_estimated`). None when neither source has
-    /// data for this proc.
+    /// counters via `NETLINK_SOCK_DIAG` (`tcp_info`) on Linux and streaming
+    /// `nettop` on macOS, with a connection-count fallback on macOS when
+    /// `nettop` is unavailable (see `Snapshot::net_rates_estimated`). None
+    /// when neither source has data for this proc.
     pub net_rx_rate: Option<f64>,
     pub net_tx_rate: Option<f64>,
     /// Per-process GPU utilization (0..100). Sourced from nvml on

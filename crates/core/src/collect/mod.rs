@@ -19,6 +19,8 @@ pub(crate) mod projects;
 mod ring;
 mod sanitize;
 mod services;
+#[cfg(target_os = "linux")]
+mod sock_diag;
 mod worker;
 
 pub use collector::{Collector, Probes};

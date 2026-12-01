@@ -277,10 +277,8 @@ impl Collector {
         let (disks, disk_io) = self.collect_disks(dt_secs);
         let net = self.collect_net(dt_secs);
         let mut procs = self.cached_procs.clone();
-        // Per-PID bandwidth — measured (nettop) on macOS, attributed
-        // elsewhere. Cached at REFRESH inside the collector so we only
-        // pay the subprocess cost a few times a second even at 1Hz
-        // tick rates.
+        // Per-PID bandwidth — measured via NETLINK_SOCK_DIAG on Linux and
+        // streaming nettop on macOS. Cached at REFRESH inside the collector.
         let (bw, net_rates_estimated) = if self.probes.process_network {
             self.proc_bw.sample(&net)
         } else {
