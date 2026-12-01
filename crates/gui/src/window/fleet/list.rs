@@ -476,6 +476,11 @@ impl Fleet {
         }
         let widths = columns.iter().map(|(_, width, _)| *width);
         let name_room = characters(width, widths, pixels(TextSize::Sm));
+        let rules = Rc::new(head::ColumnRules::new(
+            columns
+                .iter()
+                .map(|(cell, width, _)| (*width, cell.divided())),
+        ));
         let (cells, titles): (Vec<_>, Vec<_>) = columns
             .into_iter()
             .map(|(cell, width, column)| ((cell, width), column))
@@ -529,7 +534,7 @@ impl Fleet {
                         cx.notify();
                     });
                 };
-                lines.header(row, held, hover, cx)
+                lines.header(row, held, rules.clone(), hover, cx)
             })
             .behind(move |row, window, cx| {
                 let section = tints.tint(row, cx);

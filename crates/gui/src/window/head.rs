@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use ely_core::primitives::{Icon, IconName, Tooltip};
 use ely_core::theme::{ActiveTheme as _, IconSize};
-use gpui::{div, prelude::*, px, AnyElement, App, Hsla, Pixels, Role, SharedString};
+use gpui::{
+    div, point, prelude::*, px, size, AnyElement, App, Bounds, Hsla, Pixels, Role, SharedString,
+};
 
 type Press = Rc<dyn Fn(&mut App)>;
 
@@ -101,6 +103,38 @@ pub(super) fn divided<T: Styled>(cell: T, width: Pixels, color: Hsla) -> T {
         .h_full()
         .border_l_1()
         .border_color(color)
+}
+
+/// Where the rules continue through a section heading. The names stretch, so
+/// the fixed-width columns and their rules are measured from the right edge.
+pub(super) struct ColumnRules {
+    from_right: Vec<Pixels>,
+}
+
+impl ColumnRules {
+    pub fn new(columns: impl DoubleEndedIterator<Item = (Pixels, bool)>) -> Self {
+        let mut end = Pixels::ZERO;
+        let from_right = columns
+            .rev()
+            .filter_map(|(width, divided)| {
+                end += width;
+                divided.then_some(end - RULE_INSET)
+            })
+            .collect();
+        Self { from_right }
+    }
+
+    pub fn strokes(
+        &self,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+    ) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
+        self.from_right.iter().filter_map(move |offset| {
+            let x = ((bounds.right() - *offset) * scale).floor() / scale;
+            (x >= bounds.left())
+                .then(|| Bounds::new(point(x, bounds.top()), size(px(1.), bounds.size.height)))
+        })
+    }
 }
 
 /// What a press on a title does, as its tooltip tells it.

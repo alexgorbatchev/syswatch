@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 11:34
+last_modified: 2026-12-01 11:40
 status: current
 ---
 
@@ -323,7 +323,8 @@ kind build on each other. The background fades over five seconds.
   Windows too narrow for names and lines leave the lines out.
 
 Point at the (i) beside any app column heading for its explanation. Thin vertical
-lines separate the measurements, with **Name** and **# procs** sharing one section.
+lines separate the measurements and continue through section headings. **Name** and
+**# procs** share one section.
 
 Labels are light gray below 10% CPU, normal from 10% and red from 30%. Container IDs,
 `(deleted)` and `[system]` stay gray. `(deleted)` means the running executable

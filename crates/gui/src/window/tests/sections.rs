@@ -1,9 +1,37 @@
 use std::time::Duration;
 
-use gpui::Bounds;
+use gpui::{size, Bounds};
 use syswatch_core::collect::ProcessScope;
 
 use super::*;
+use crate::window::head::ColumnRules;
+
+#[test]
+fn column_rules_continue_across_the_section_height() {
+    // Name fills the remaining width. The count and charts have no borders.
+    let widths = [
+        (84., false),
+        (59., true),
+        (71., true),
+        (116., false),
+        (103., true),
+    ];
+    let rules = ColumnRules::new(widths.into_iter().map(|(width, rule)| (px(width), rule)));
+    // The rule positions use the actual right edge. Both inline and pinned
+    // headers meet the adjoining row even as their heights and widths differ.
+    for (right, height) in [(900., ROW), (700., px(20.))] {
+        let bounds = Bounds::new(point(px(250.), px(100.)), size(px(right - 250.), height));
+        let strokes: Vec<_> = rules.strokes(bounds, 1.).collect();
+        let offsets = [98., 285., 344.];
+        assert_eq!(strokes.len(), offsets.len());
+        for (stroke, offset) in strokes.into_iter().zip(offsets) {
+            assert_eq!(
+                stroke,
+                Bounds::new(point(px(right - offset), px(100.)), size(px(1.), height))
+            );
+        }
+    }
+}
 
 /// A busy repository, two idle ones, an idle folder and an idle daemon.
 fn mixed() -> Snapshot {

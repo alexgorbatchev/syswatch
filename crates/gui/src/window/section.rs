@@ -1,11 +1,17 @@
 //! Where a list's rows rank apart from those before them.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use ely_core::theme::{ActiveTheme as _, Radius};
-use gpui::{div, prelude::*, px, rems, AnyElement, App, Hsla, Pixels, Rems};
+use gpui::{
+    canvas, div, fill, point, prelude::*, px, rems, size, AnyElement, App, Bounds, Hsla, Pixels,
+    Rems,
+};
 use gpui_components::Sections as Headers;
 use syswatch_core::procs::Section;
+
+use super::head::ColumnRules;
 
 /// The header of the section scrolled to, held over the rows.
 const BAR: Pixels = px(20.);
@@ -72,6 +78,7 @@ impl Sections {
         &self,
         row: usize,
         held: bool,
+        rules: Rc<ColumnRules>,
         hover: impl Fn(bool, &mut App) + 'static,
         cx: &App,
     ) -> AnyElement {
@@ -84,7 +91,22 @@ impl Sections {
             true => colors.border,
             false => colors.border_strong,
         };
-        let stroke = || div().h(px(1.)).bg(quiet);
+        let border = colors.border;
+        let crossed = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                for stroke in rules.strokes(bounds, window.scale_factor()) {
+                    window.paint_quad(fill(stroke, border));
+                }
+                // The tier line stays legible at every intersection.
+                let top = bounds.center().y - px(0.5);
+                let stroke =
+                    Bounds::new(point(bounds.left(), top), size(bounds.size.width, px(1.)));
+                window.paint_quad(fill(stroke, quiet));
+            },
+        )
+        .h_full()
+        .flex_1();
         let place = if held { "held" } else { "section" };
         div()
             .id((place, row))
@@ -94,7 +116,7 @@ impl Sections {
             .items_center()
             // Rows scroll under it.
             .when(held, |header| header.bg(colors.surface))
-            .child(stroke().flex_none().w(LEAD))
+            .child(div().h(px(1.)).bg(quiet).flex_none().w(LEAD))
             .child(
                 div()
                     .debug_selector(move || format!("{place}-title-{row}"))
@@ -105,7 +127,7 @@ impl Sections {
                     .text_color(colors.fg_muted)
                     .child(title),
             )
-            .child(stroke().flex_1())
+            .child(crossed)
             .on_hover(move |over, _, cx| hover(*over, cx))
             .into_any_element()
     }

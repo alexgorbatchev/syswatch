@@ -595,6 +595,11 @@ impl Processes {
             let size = size.to_pixels(window.rem_size());
             characters(width, columns.iter().map(|(_, width, _)| *width), size)
         };
+        let rules = Rc::new(head::ColumnRules::new(
+            columns
+                .iter()
+                .map(|(cell, width, _)| (*width, cell.divided())),
+        ));
         let painter = Rc::new(Painter {
             room,
             table: self.table.clone(),
@@ -641,7 +646,7 @@ impl Processes {
                         cx.notify();
                     });
                 };
-                lines.header(row, held, hover, cx)
+                lines.header(row, held, rules.clone(), hover, cx)
             })
             .behind(move |row, window, cx| {
                 let section = tints.tint(row, cx);
@@ -815,6 +820,10 @@ pub(super) fn key_menu_place(
 }
 
 impl Cell {
+    fn divided(self) -> bool {
+        matches!(self, Self::Age | Self::Cpu | Self::Memory)
+    }
+
     /// What is written there.
     fn text(self, row: &ProcessRow) -> Option<(String, Tone)> {
         Some(match self {
@@ -881,7 +890,7 @@ impl Painter {
             None if matches!(cell, Cell::Age | Cell::End) => div(),
             None => return self.line(at, cell, window, cx),
         };
-        if matches!(cell, Cell::Age | Cell::Cpu | Cell::Memory) {
+        if cell.divided() {
             head::divided(body, width, self.colors.border).into_any_element()
         } else {
             body.into_any_element()
@@ -928,6 +937,7 @@ pub(super) fn row_line(
     div()
         .w_full()
         .pl_3()
+        .pr_1p5()
         .h(ROW - px(8.))
         .child(chart([Trace::up(series, color)], None))
         .into_any_element()
@@ -944,8 +954,8 @@ fn tree_row(row: &ProcessRow) -> TreeRow {
 
 /// The columns after the tree, and what they show.
 fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
-    let readout = |cell, title: &'static str, width: f32| {
-        let divided = matches!(cell, Cell::Age | Cell::Cpu | Cell::Memory);
+    let readout = |cell: Cell, title: &'static str, width: f32| {
+        let divided = cell.divided();
         let width = px(width) + if divided { head::RULE } else { px(0.) };
         let column = Column::new(title, width)
             .align(Align::End)

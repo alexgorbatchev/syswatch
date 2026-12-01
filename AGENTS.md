@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-01 10:43
+last_modified: 2026-12-01 11:40
 status: current
 ---
 
@@ -133,10 +133,11 @@ over SSH, with their own commands or with a copy of the CLI.
 - Show the age of every row, that of its oldest process, in the list and in the details'
   tree, and take its width from names, never from a host's column.
 - Show every row's process count, also of one. In the app, put **# procs** beside
-  **Name** without a divider. Divide the remaining measurements with vertical lines and
-  give each heading an (i) tooltip explaining what the column shows. Never cut a host's
-  name in a column header. The app shows PIDs in details and when the finder matches a
-  PID. The command shows PIDs on leaves, in a column after the count.
+  **Name** without a divider. Run the other vertical column dividers through section
+  headers and leave space between them and the charts to their left. Give each heading
+  an (i) tooltip explaining what the column shows. Never cut a host's name in a column
+  header. The app shows PIDs in details and when the finder matches a PID. The command
+  shows PIDs on leaves, in a column after the count.
 - Use the same repository icon, Nerd Font `e725`, for every repository.
 
 ## Implementation and verification
