@@ -389,3 +389,28 @@ fn another_machine_is_named_above_its_views(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |view, cx| view.name(cx)), "box");
     assert!(cx.debug_bounds("host-bar").is_none());
 }
+
+/// The same numbers are other processes here.
+#[gpui::test]
+fn processes_of_a_host_that_is_gone_are_not_signalled_here(cx: &mut TestAppContext) {
+    let mut sleeping = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let target = syswatch_core::signal::Target {
+        pid: sleeping.id(),
+        start: Some(std::time::SystemTime::now()),
+        name: "sleep".into(),
+    };
+    let monitor = cx.new(|_| Monitor::default());
+    monitor.update(cx, |monitor, cx| {
+        monitor.disconnect(cx);
+        monitor.signal(Signal::Kill, vec![target], cx);
+    });
+    cx.run_until_parked();
+    std::thread::sleep(Duration::from_millis(200));
+    let ended = sleeping.try_wait().unwrap();
+    sleeping.kill().unwrap();
+    sleeping.wait().unwrap();
+    assert_eq!(ended, None);
+}

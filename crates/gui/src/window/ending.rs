@@ -18,7 +18,7 @@ const NAMED: usize = 4;
 
 /// Processes of one machine.
 #[derive(Clone)]
-pub(super) struct On {
+pub struct On {
     pub name: String,
     pub monitor: Entity<Monitor>,
     pub targets: Vec<Target>,
@@ -26,7 +26,7 @@ pub(super) struct On {
 
 /// Processes that are to be signalled.
 #[derive(Clone)]
-pub(super) struct Ending {
+pub struct Ending {
     pub signal: Signal,
     /// What the rows that stand for them are called, and how many there are.
     pub label: String,
@@ -85,11 +85,11 @@ pub(super) fn mark(state: &Termination, color: impl Fn(Tone) -> Hsla, cx: &App) 
 }
 
 /// What a signal is called.
-pub(super) struct Words {
+pub struct Words {
     /// On its item, and on its button unless the question names the signal.
-    label: &'static str,
+    pub label: &'static str,
     /// What it means, and what programs usually do on it.
-    meaning: &'static str,
+    pub meaning: &'static str,
     /// Before the processes, in a question.
     asking: &'static str,
     /// After them, saying what would happen.
@@ -99,7 +99,7 @@ pub(super) struct Words {
 }
 
 /// What is said of `signal`, but for its name.
-pub(super) fn words(signal: Signal) -> Words {
+pub fn words(signal: Signal) -> Words {
     let (label, meaning, asking, effect, sent) = match signal {
         Signal::Terminate => (
             "Terminate",
@@ -192,7 +192,7 @@ pub(super) fn words(signal: Signal) -> Words {
 }
 
 /// What can be sent, in runs of what belongs together.
-const OFFERED: [&[Signal]; 4] = [
+pub const OFFERED: [&[Signal]; 4] = [
     &[Signal::Terminate, Signal::Kill],
     &[
         Signal::Interrupt,
@@ -205,7 +205,7 @@ const OFFERED: [&[Signal]; 4] = [
 ];
 
 /// What sets it apart from the others in the menu.
-fn icon(signal: Signal) -> Option<IconName> {
+pub fn icon(signal: Signal) -> Option<IconName> {
     match signal {
         Signal::Terminate => Some(IconName::X),
         Signal::Kill => Some(IconName::OctagonAlert),
@@ -216,7 +216,7 @@ fn icon(signal: Signal) -> Option<IconName> {
 }
 
 /// What confirms the question.
-fn button(signal: Signal) -> &'static str {
+pub fn button(signal: Signal) -> &'static str {
     let words = words(signal);
     words.asking.strip_suffix(" to").unwrap_or(words.label)
 }
@@ -230,12 +230,12 @@ fn counted(count: usize) -> String {
 }
 
 /// What is said once `signal` was sent to processes that all took it.
-pub(super) fn sent(signal: Signal, count: usize) -> String {
+pub fn sent(signal: Signal, count: usize) -> String {
     words(signal).sent.replace("{}", &counted(count))
 }
 
 /// What is said when `refused` of `asked` processes did not take a signal.
-pub(super) fn not_sent(refused: usize, asked: usize) -> String {
+pub fn not_sent(refused: usize, asked: usize) -> String {
     match asked {
         1 => "The process was not signalled".into(),
         _ if refused == 1 => format!("1 process of {asked} was not signalled"),
@@ -278,7 +278,7 @@ pub(super) fn item<'a>(
 }
 
 /// What is asked, and what would happen.
-fn question(ending: &Ending) -> (String, String) {
+pub fn question(ending: &Ending) -> (String, String) {
     let Words { asking, effect, .. } = words(ending.signal);
     let targets = || ending.on.iter().flat_map(|on| &on.targets);
     let count = targets().count();

@@ -41,7 +41,7 @@ check: fmt-check lint test
 
 # main.rs only wires the process to the tested library
 coverage: setup
-    cargo llvm-cov --locked -p syswatch-gui --lib --ignore-filename-regex 'crates/(core|cli)/|/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90
+    cargo llvm-cov --locked -p syswatch-gui --lib --ignore-filename-regex 'crates/(core|cli|pairing)/|/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90
 
 # Build the on-demand local agent session lookup into bin/
 sessions:

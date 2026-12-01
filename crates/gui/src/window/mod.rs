@@ -11,7 +11,7 @@ mod dashboard;
 mod desktop;
 mod details;
 mod disk_space;
-mod ending;
+pub mod ending;
 mod finder;
 mod fleet;
 mod head;
@@ -20,6 +20,7 @@ mod host_form;
 mod host_list;
 mod look;
 mod pages;
+mod phone;
 mod process_activity;
 mod processes;
 mod readings;
@@ -57,9 +58,11 @@ use crate::preferences::Preferences;
 use crate::{theme, FONT};
 use dashboard::Dashboard;
 use ending::Ending;
+pub use fleet::readings;
 use fleet::{Fleet, Member};
 use host_form::{HostForm, Saved};
-pub use processes::Processes;
+pub use phone::PhoneDialog;
+pub use processes::{name_run, Processes};
 use row_menu::Asked;
 
 /// Refusals named in one message.
@@ -116,6 +119,7 @@ enum Dialog {
     Settings,
     Hosts,
     Form(Entity<HostForm>),
+    Phone(Entity<PhoneDialog>),
     /// Install the copy that comes with the app on the host shown.
     Install,
     End(Ending),
@@ -518,6 +522,27 @@ impl MainWindow {
         self.open(Dialog::Form(form), cx);
     }
 
+    /// Hand the hosts to a phone.
+    pub fn connect_phone(&mut self, cx: &mut Context<Self>) {
+        let computer = self.name_of(&self.machines[0], cx);
+        let hosts = self.hosts.read(cx);
+        let (saved, ssh) = (hosts.saved().to_vec(), hosts.ssh().clone());
+        let dialog = cx.new(|cx| PhoneDialog::new(computer, saved, ssh, cx));
+        cx.subscribe(&dialog, |this, _, _: &phone::Close, cx| {
+            this.close_dialog(cx)
+        })
+        .detach();
+        self.open(Dialog::Phone(dialog), cx);
+    }
+
+    /// The dialog that does, while it is open.
+    pub fn phone(&self) -> Option<&Entity<PhoneDialog>> {
+        match &self.dialog {
+            Some(Dialog::Phone(dialog)) => Some(dialog),
+            _ => None,
+        }
+    }
+
     pub(crate) fn close_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialog = None;
         cx.notify();
@@ -850,6 +875,7 @@ impl MainWindow {
             }
             Dialog::Hosts => host_list::dialog(&main, self.hosts.read(cx), cx).into_any_element(),
             Dialog::Form(form) => form.clone().into_any_element(),
+            Dialog::Phone(dialog) => dialog.clone().into_any_element(),
             Dialog::Install => {
                 let name = self.machines[self.shown].name();
                 connection::install(name, &main, cx)

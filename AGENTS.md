@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-01 22:25
+last_modified: 2026-12-01 23:49
 status: current
 ---
 
@@ -27,6 +27,10 @@ over SSH, with their own commands or with a copy of the CLI.
 - Render the app's states to PNG without a display, of a made-up computer:
   `just gui screenshots <absolute directory> [state ...]`; `just snaps` renews those in
   the README. `just gui screenshots-live` shows this computer, for nobody else to see.
+- The phone app and pairing: `just mobile test [name]`; its screens of made-up hosts:
+  `just mobile screenshots <absolute directory> [screen ...]`; the Android package:
+  `just mobile package [release|profiling] [target ...]`, `x86_64-linux-android` for an
+  emulator. Debug builds crash in emulators.
 - Build into `bin/`: `just build`. Package the app into `dist/`:
   `just gui package [target]`; `scripts/smoke-app.sh` launches a package.
 - On Linux run GUI cargo commands through `just`: its recipes find libraries
@@ -40,6 +44,9 @@ over SSH, with their own commands or with a copy of the CLI.
 - `crates/gui`: the app. `components/` holds reusable drawing pieces, `window/`
   the views, `theme.rs` every colour, `layout.rs` shared sizes, `command.rs` every
   key and menu.
+- `crates/pairing`: how the phone app takes hosts from the desktop app.
+- `crates/mobile`: the phone app, on `crates/gui`'s pieces. Only `android.rs` and `android/`
+  know the platform, so its screens are tested on a computer.
 - `crates/profile`: what the app costs while idle, and the budgets it is held to.
 - `scripts/profile`: tools that measure the running app and tell where its time goes.
 - `crates/cli`: the `syswatch` command, on `cli-command-kit`.
@@ -179,7 +186,8 @@ over SSH, with their own commands or with a copy of the CLI.
   budget is passed, find what it is spent on with the tools in `scripts/profile`
   before anything else; raise one only for something people see, and say so. Read
   a Linux process without its threads.
-- Pin `gpui-pre` and `gpui-pre-platform` to the exact version Ely requires.
+- Pin `gpui-pre` and `gpui-pre-platform` to the exact version Ely requires, and
+  `gpui-pre-mobile`, GPUI on Android, to a revision for that version.
 - Never require anything on a host. `remote/shell/` measures it with commands any
   POSIX system has, and its tests compare the result with the local collector's;
   installing the CLI only adds detail, and the copy is kept identical to the app's.
@@ -193,10 +201,15 @@ over SSH, with their own commands or with a copy of the CLI.
 - Treat everything a host prints as untrusted: tell the script's own lines by the
   connection's token, and send paths and PIDs back only as data.
 - Change a host only when the person asked for that change: install the helper
-  after a press and then replace only that copy. Signal through `signal::send`, which
-  checks start times. Use the same confirmation rules on every host.
-- Reach hosts with the system's `ssh` alone, never save a secret, and pass a host's
-  details to it only after `Host::problems` accepts them.
+  after a press and then replace only that copy, add a phone's key after a press, restricted to
+  commands, and signal through `signal::send`, which checks start times. Use the same
+  confirmation rules on every host.
+- On a desktop reach hosts with the system's `ssh` alone, never save a secret, and pass a
+  host's details to it only after `Host::problems` accepts them. A phone has no `ssh`: there
+  `crates/mobile/src/ssh.rs` carries the same connection, with a key made on the phone
+  that never leaves it, and refuses hosts whose key is another than is known.
+- Listen for phones only while people have that dialog open, and tell nothing to one that
+  has not proved that it knows the code. Never hand over a password or private key.
 - Collect process/container metadata read-only. Keep actual OS PIDs and parent
   PIDs intact; display grouping must not fabricate process ancestry.
 - Scrub new externally sourced strings in `crates/core/src/collect/sanitize.rs` before

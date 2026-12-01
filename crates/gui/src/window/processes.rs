@@ -865,7 +865,7 @@ pub(super) fn row_icon(icon: char, on: Tone, colors: &Palette, cx: &App) -> Div 
 }
 
 /// Names as one run of text on one line.
-pub(super) fn name_run(label: &[Span], color: impl Fn(Tone) -> Hsla) -> Div {
+pub fn name_run(label: &[Span], color: impl Fn(Tone) -> Hsla) -> Div {
     let parts = label.iter().map(|span| (span, color(span.tone), None));
     run(parts.collect())
 }

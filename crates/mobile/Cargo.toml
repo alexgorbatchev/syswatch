@@ -1,0 +1,46 @@
+[package]
+name = "syswatch-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "syswatch phone app, for other machines"
+publish = false
+
+[lib]
+name = "syswatch_mobile"
+# The shared library is what Android loads.
+crate-type = ["rlib", "cdylib"]
+doctest = false
+
+[dependencies]
+syswatch-core = { workspace = true }
+syswatch-gui = { path = "../gui" }
+syswatch-pairing = { workspace = true }
+anyhow = { workspace = true }
+async-channel = "2.5"
+serde = { workspace = true }
+serde_json = { workspace = true }
+getrandom = "0.3"
+ely-core = { version = "=0.2.0", default-features = false }
+gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
+# SSH in this process: a phone has no `ssh` to run.
+russh = { version = "0.65", default-features = false, features = ["flate2", "ring", "rsa"] }
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "time"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# GPUI on Android, for the same release of it.
+gpui-mobile = { package = "gpui-pre-mobile", git = "https://github.com/longbridge/gpui-mobile", rev = "7548ebc4b24f00494af9976af8852c7163ded9ce", default-features = false }
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.15"
+jni = "0.22"
+libc = "0.2"
+log = "0.4"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { version = "1", features = ["process"] }
+ely-core = { version = "=0.2.0", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.10", features = ["test-support"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["test-support", "font-kit", "runtime_shaders", "wayland", "x11"] }
+syswatch-gui = { path = "../gui" }

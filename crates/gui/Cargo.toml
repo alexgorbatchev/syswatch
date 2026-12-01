@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 syswatch-core = { workspace = true }
+syswatch-pairing = { workspace = true }
 anyhow = { workspace = true }
 async-channel = "2.5"
 dirs = "5"
@@ -26,9 +27,12 @@ serde_json = { workspace = true }
 # exact GPUI release.
 ely-core = { version = "=0.2.0", default-features = false }
 gpui-components = { git = "https://github.com/alexgorbatchev/gpui-components", rev = "49ba5f8ec8065db522963643a6d089c956ac4f99" }
-# The published snapshot of Zed's GPUI. The platform crate is pinned to the
-# same release because the two share unversioned internals.
+# The published snapshot of Zed's GPUI. Platform crates are pinned to the same
+# release because they share unversioned internals.
 gpui = { package = "gpui-pre", version = "=0.3.10" }
+
+# The phone app has a platform of its own.
+[target.'cfg(not(target_os = "android"))'.dependencies]
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 
 [dev-dependencies]

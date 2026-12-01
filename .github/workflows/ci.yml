@@ -69,6 +69,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
       - run: just gui lint
       - run: just gui test
+      - run: just mobile lint
+      - run: just mobile test
       - run: just profiling lint
       - run: just profiling test
       - run: just profile

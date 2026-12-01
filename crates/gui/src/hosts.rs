@@ -54,6 +54,7 @@ impl Hosts {
         &self.saved
     }
 
+    /// How they are reached.
     pub fn ssh(&self) -> &Ssh {
         &self.ssh
     }

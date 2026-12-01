@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 23:48
+last_modified: 2026-12-01 23:54
 status: current
 ---
 
@@ -242,6 +242,38 @@ current folder's immediate children and rolls up the rest as it scans.
 The SSH scan uses the selected host's system SSH configuration and built-in tools.
 If SSH asks for a password or key confirmation, the app shows its SSH prompt.
 The scan reads metadata and keeps results in memory.
+
+### On a phone
+
+The phone app, for Android 8 and later, shows other computers and nothing of the phone.
+It reaches them over SSH by itself and measures them with their own commands, like the
+desktop app where nothing is installed. Each host is a tile; a press opens its processes
+and a press on one of those what is known of it, what it used and the signals it can be
+sent, after a confirmation. CPU, Memory, Age and Default sort. Hosts are connected while
+the app is on screen; one that fails is tried again for about two minutes, and then when
+**Connect** is pressed.
+
+To hand it the hosts, open Hosts on the desktop, press **Connect a Phone…**, choose the
+computer in the phone app under **From your computer**, or type the address it shows, and
+type the code. This computer listens, on port 7227 or another it tells, and announces
+itself on the local network only while that dialog is open. The code makes an encrypted
+connection that nobody between can read. It serves one phone, and after three wrong tries
+there is another. The phone gets the names of the hosts, how they are reached and the
+keys they are known by. Passwords and private keys never leave the computer. A host
+reached through a proxy command is left out. Handing hosts over again replaces those this
+computer handed over before.
+
+The phone signs in with a key of its own. **Let It Sign In**, in the same dialog, adds it
+to `~/.ssh/authorized_keys` on each host and on those that lead there, as one that may run
+commands but gets no terminal and forwards nothing, except through hosts that lead to
+others. Nothing is added without that press, and a host that would ask for a password is
+told as one that did not take it. To take the key away, remove the line that ends in
+`syswatch-` and the phone's model. Hosts can also be typed on the phone, and their
+passwords entered there; they are not saved. A host that is not known yet shows its key to
+agree to, and one that has another key than it is known by is refused.
+
+`just mobile package` builds `dist/syswatch.apk`, with the Android SDK and NDK. It is
+signed with a key made in `.state/` the first time.
 
 ## Charts
 

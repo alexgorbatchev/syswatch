@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
 use gpui::{
-    px, size, AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, KeyDownEvent,
+    px, size, AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, KeyDownEvent,
     KeyUpEvent, Keystroke, PlatformInput, WindowAppearance,
 };
 use syswatch_core::collect::{Collector, Probes, Snapshot};
@@ -44,6 +44,10 @@ enum Do {
     Measured(&'static str, usize),
     /// Offer to install on the host shown.
     Offer,
+    /// Hand the hosts to a phone, and have one take them or not yet.
+    Phone(bool),
+    /// Have the hosts let it in.
+    LetIn,
     /// Show a past of three quarters of an hour.
     Past,
     /// Have the details this wide.
@@ -158,6 +162,23 @@ fn main() -> anyhow::Result<()> {
     })
     .map_err(anyhow::Error::msg)?;
 
+    let phones = home.join("phones");
+    let reached = example_hosts(&phones)?;
+    let reached = Hosts::new(
+        Some(HostFile::new(phones.join("hosts.json"))),
+        Ssh {
+            program: example_ssh(&phones)?,
+            ..reached.ssh().clone()
+        },
+        Some(phones),
+    );
+    let phones = cx.update(|cx| cx.new(|_| reached));
+    cx.update(|cx| {
+        let saved = ["web", "db-primary", "build-mac", "pi"].map(Host::alias);
+        phones.update(cx, |phones, cx| phones.add(saved.to_vec(), cx))
+    })
+    .map_err(anyhow::Error::msg)?;
+
     let names: Vec<_> = states().into_iter().map(|state| state.0).collect();
     if let Some(unknown) = wanted.iter().find(|name| !names.contains(&name.as_str())) {
         anyhow::bail!("no state {unknown}; there are {}", names.join(", "));
@@ -170,6 +191,7 @@ fn main() -> anyhow::Result<()> {
         let hosts = match name {
             "hosts-none" | "add-host-none" => no_hosts.clone(),
             "disk-analysis-streaming" => disk_host.clone(),
+            name if name.starts_with("phone") => phones.clone(),
             name if name.starts_with("all-hosts") => fleet.clone(),
             _ => hosts.clone(),
         };
@@ -276,6 +298,41 @@ fn main() -> anyhow::Result<()> {
                         })
                     });
                 }
+                Do::Phone(takes) => {
+                    cx.update(|cx| window.update(cx, |view, _, cx| view.connect_phone(cx)))?;
+                    let (port, code) = until(&mut cx, |cx| {
+                        let dialog = window.read(cx).ok()?.phone()?;
+                        dialog.read(cx).waiting()
+                    })?;
+                    if takes {
+                        let phone = syswatch_pairing::Phone {
+                            name: "Pixel 7".into(),
+                            key: "ssh-ed25519 AAAA".into(),
+                        };
+                        let taken = std::thread::spawn(move || {
+                            syswatch_pairing::take("127.0.0.1", port, &code, &phone)
+                        });
+                        let _ = taken.join();
+                        until(&mut cx, |cx| {
+                            let dialog = window.read(cx).ok()?.phone()?;
+                            dialog.read(cx).let_in_so_far().map(|_| ())
+                        })?;
+                    }
+                }
+                Do::LetIn => {
+                    cx.update(|cx| {
+                        window.update(cx, |view, _, cx| {
+                            if let Some(dialog) = view.phone().cloned() {
+                                dialog.update(cx, |dialog, cx| dialog.let_in(cx));
+                            }
+                        })
+                    })?;
+                    until(&mut cx, |cx| {
+                        let dialog = window.read(cx).ok()?.phone()?;
+                        let (_, all) = dialog.read(cx).let_in_so_far()?;
+                        all.then_some(())
+                    })?;
+                }
                 Do::Offer => {
                     cx.update(|cx| window.update(cx, |view, _, cx| view.offer_install(cx)))?
                 }
@@ -341,7 +398,10 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn states() -> Vec<State> {
-    use Do::{Ask, Host, Measured, Offer, Past, Pick, Point, Press, Rest, Run, Twice, Type, Width};
+    use Do::{
+        Ask, Host, LetIn, Measured, Offer, Past, Phone, Pick, Point, Press, Rest, Run, Twice, Type,
+        Width,
+    };
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
     let toggle = || Run(Command::Move(Step::Toggle));
     let next = || Run(Command::Move(Step::Next(1)));
@@ -852,6 +912,10 @@ fn states() -> Vec<State> {
         ),
         ("hosts", dark, LARGE, vec![Run(Command::ManageHosts)]),
         ("hosts-none", light, LARGE, vec![Run(Command::ManageHosts)]),
+        ("phone", dark, LARGE, vec![Phone(false)]),
+        ("phone-light", light, (640., 400.), vec![Phone(false)]),
+        ("phone-taken", dark, LARGE, vec![Phone(true)]),
+        ("phone-let-in", light, LARGE, vec![Phone(true), LetIn]),
         ("add-host", dark, LARGE, vec![Run(Command::AddHost)]),
         ("add-host-none", dark, LARGE, vec![Run(Command::AddHost)]),
         ("add-host-custom", light, LARGE, custom()),
@@ -1112,6 +1176,37 @@ fn press(
 }
 
 /// Hosts to show, which reach nothing.
+/// Something that becomes of itself on other threads.
+fn until<T>(
+    cx: &mut HeadlessAppContext,
+    found: impl Fn(&mut App) -> Option<T>,
+) -> anyhow::Result<T> {
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        if let Some(found) = cx.update(&found) {
+            return Ok(found);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    anyhow::bail!("nothing came of it")
+}
+
+/// A program in place of `ssh`, that reaches nothing.
+fn example_ssh(home: &Path) -> anyhow::Result<PathBuf> {
+    let path = home.join("ssh");
+    std::fs::write(
+        &path,
+        "#!/bin/sh\nfor last; do :; done\nif [ \"$1\" = -G ]; then\n\
+         [ \"$last\" = pi ] && proxy=\"proxycommand connect %%h\"\n\
+         printf \"user me\\nhostname $last\\nport 22\\n$proxy\\n\"; exit; fi\n\
+         case \"$*\" in *build*) echo \"Permission denied (publickey).\" >&2; exit 255 ;;\n\
+         *web*) echo \"@@syswatch known\" ;; *) echo \"@@syswatch added\" ;; esac\n",
+    )?;
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+    Ok(path)
+}
+
 fn example_hosts(home: &Path) -> anyhow::Result<Hosts> {
     std::fs::create_dir_all(home.join(".ssh"))?;
     if !home.ends_with("empty") {

@@ -107,7 +107,8 @@ fn of(used: u64, total: u64) -> String {
     }
 }
 
-fn readings(data: &HostPanel, cx: &App) -> Vec<AnyElement> {
+/// What a machine uses, as lines and bars under each other.
+pub fn readings(data: &HostPanel, cx: &App) -> Vec<AnyElement> {
     let colors = &cx.theme().colors;
     let line = |label: &'static str, hue: Hsla, value: String, color: Hsla| {
         div()

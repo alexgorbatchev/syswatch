@@ -54,6 +54,14 @@ const TITLE_BAR: Pixels = if cfg!(target_os = "macos") {
 
 /// Make fonts and the theme available to views.
 pub fn init(cx: &mut App) -> anyhow::Result<()> {
+    init_with(init_ely, cx)
+}
+
+/// The same, with Ely set up by `init_ely`.
+pub fn init_with(
+    init_ely: impl FnOnce(&mut App) -> anyhow::Result<()>,
+    cx: &mut App,
+) -> anyhow::Result<()> {
     cx.text_system()
         .add_fonts(vec![
             Cow::Borrowed(include_bytes!(

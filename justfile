@@ -3,6 +3,7 @@ set positional-arguments
 mod core 'crates/core'
 mod terminal 'crates/cli'
 mod gui 'crates/gui'
+mod mobile 'crates/mobile'
 mod profiling 'crates/profile'
 
 default:
@@ -25,7 +26,7 @@ cli-ai *args:
     @just terminal run-ai "$@"
 
 # Run every test
-test: core::test terminal::test gui::test profiling::test
+test: core::test terminal::test gui::test mobile::test profiling::test
 
 # Run only the tests of crates that differ from a base revision
 test-affected base="":
@@ -40,10 +41,10 @@ fmt-check:
     cargo fmt --all -- --check
 
 # Run Clippy with warnings as errors
-lint: core::lint terminal::lint gui::lint profiling::lint
+lint: core::lint terminal::lint gui::lint mobile::lint profiling::lint
 
 # Require 90% line and function coverage in every crate
-coverage: core::coverage terminal::coverage gui::coverage profiling::coverage
+coverage: core::coverage terminal::coverage gui::coverage mobile::coverage profiling::coverage
 
 # Measure what the app costs while idle, and fail over a budget
 profile: profiling::run

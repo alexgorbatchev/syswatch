@@ -17,7 +17,7 @@ use crate::hosts::Hosts;
 
 pub(super) fn dialog(main: &Entity<MainWindow>, hosts: &Hosts, cx: &App) -> impl IntoElement {
     let quiet = cx.theme().colors.fg_muted;
-    let (close, add) = (main.clone(), main.clone());
+    let (close, add, phone) = (main.clone(), main.clone(), main.clone());
     let dialog = Dialog::new("host-list", "Hosts", move |_, cx| {
         close.update(cx, |main, cx| main.close_dialog(cx));
     })
@@ -39,6 +39,17 @@ pub(super) fn dialog(main: &Entity<MainWindow>, hosts: &Hosts, cx: &App) -> impl
                     .children(saved.iter().map(|host| item(main, host, quiet))),
             ),
         ),
+    };
+    let dialog = match hosts.saved() {
+        [] => dialog,
+        _ => dialog.action(move |_| {
+            let button = Button::new("hosts-phone", "Connect a Phone…")
+                .icon(IconName::Smartphone)
+                .on_click(move |_, _, cx| {
+                    phone.update(cx, |main, cx| main.connect_phone(cx));
+                });
+            marked("hosts-phone").child(button)
+        }),
     };
     dialog
         .action(move |_| {

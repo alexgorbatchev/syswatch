@@ -1,0 +1,38 @@
+set positional-arguments
+
+# Where setup links libraries whose -dev packages are not installed.
+export LIBRARY_PATH := source_directory() / "../../.cache/linkdeps"
+
+# Make the linked system libraries available
+setup:
+    bash ../../scripts/link-linux-libs.sh
+
+# Run the tests; a name filters them
+test *filter: setup
+    cargo test --locked -p syswatch-pairing -p syswatch-mobile --lib "$@"
+
+# Run only the tests that differ from a base revision
+test-affected base="":
+    bash ../../scripts/test-affected.sh {{ base }}
+
+# Render the screens to PNG files without a phone, all or the ones named, of made-up
+# hosts
+screenshots directory *screens: setup
+    cargo run --locked -p syswatch-mobile --example screenshots -- "$@"
+
+lint: setup
+    cargo clippy --locked -p syswatch-pairing -p syswatch-mobile --all-targets -- -D warnings
+
+fmt-check:
+    cargo fmt -p syswatch-pairing -p syswatch-mobile -- --check
+
+# Validate without modifying files
+check: fmt-check lint test
+
+# What only runs on Android, and what draws a window, is launched instead
+coverage: setup
+    cargo llvm-cov --locked -p syswatch-pairing -p syswatch-mobile --lib --ignore-filename-regex 'crates/(core|cli|gui)/|/tests(/|\.rs)|android\.rs' --fail-under-lines 90 --fail-under-functions 90
+
+# Build the package into dist/, with the Android SDK and NDK: for phones, or other targets
+package profile="release" *targets:
+    bash ../../scripts/package-android.sh "$@"

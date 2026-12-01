@@ -422,6 +422,10 @@ impl Monitor {
 
     /// End processes on the machine shown.
     pub fn signal(&mut self, signal: Signal, targets: Vec<Target>, cx: &mut Context<Self>) {
+        // Another machine's processes, which is not there. These are not its.
+        if matches!((&self.source, &self.status), (Source::None, Some(_))) {
+            return;
+        }
         let attempt = (signal == Signal::Terminate).then(|| {
             cx.notify();
             let attempt = self.terminations.begin(&targets);
