@@ -18,6 +18,8 @@ use crate::theme::Hue;
 const DIRECTION: Pixels = px(112.);
 /// A core at or above this utilisation stands out.
 const BUSY: f32 = 80.0;
+/// A core at or above this utilisation is near saturation.
+const SATURATED: f32 = 95.0;
 /// Grid lines stay behind the data.
 pub(super) const GRID: f32 = 0.6;
 /// Where memory and volumes turn amber, then red.
@@ -43,7 +45,9 @@ pub(super) fn each_way(ceiling: f64) -> String {
 }
 
 pub(super) fn core_color(usage: f32, colors: &Palette) -> Hsla {
-    if usage >= BUSY {
+    if usage >= SATURATED {
+        colors.danger
+    } else if usage >= BUSY {
         colors.warning
     } else {
         Hue::Cpu.color(colors)
@@ -237,6 +241,9 @@ mod tests {
         for colors in [Palette::light(false), Palette::dark(false)] {
             assert_eq!(core_color(79.9, &colors), Hue::Cpu.color(&colors));
             assert_eq!(core_color(80.0, &colors), colors.warning);
+            assert_eq!(core_color(94.9, &colors), colors.warning);
+            assert_eq!(core_color(95.0, &colors), colors.danger);
+            assert_eq!(core_color(100.0, &colors), colors.danger);
         }
     }
 

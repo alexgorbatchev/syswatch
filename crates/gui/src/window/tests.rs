@@ -546,6 +546,38 @@ fn sparse_machines_and_small_windows_still_draw(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn overview_cpu_power_stays_above_the_chart_when_present(cx: &mut TestAppContext) {
+    let mut snapshot = machine(1);
+    snapshot.host.cpu_model = "AMD Ryzen Threadripper PRO 7995WX".into();
+    let (_, monitor, cx) = open(cx, Some(snapshot.clone()));
+    for width in [1400., 1120., 560., 420.] {
+        cx.simulate_resize(size(px(width), px(940.)));
+        cx.run_until_parked();
+        let card = cx.debug_bounds("panel-CPU").unwrap();
+        let power = cx.debug_bounds("overview-cpu-power").unwrap();
+        let chart = cx.debug_bounds("cpu-chart").unwrap();
+        assert!(
+            power.bottom() < chart.top(),
+            "power is above the chart at {width}px"
+        );
+        assert_eq!(
+            power.right(),
+            chart.right(),
+            "power lines up with the right edge"
+        );
+        assert!(
+            power.left() > card.center().x,
+            "power stays clear of CPU usage"
+        );
+    }
+
+    snapshot.power.system_power_w = None;
+    monitor.update(cx, |monitor, cx| monitor.push(snapshot, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("overview-cpu-power").is_none());
+}
+
+#[gpui::test]
 fn a_page_taller_than_the_window_scrolls(cx: &mut TestAppContext) {
     let (_, _, cx) = open(cx, Some(machine(1)));
     cx.simulate_resize(size(px(700.), px(400.)));

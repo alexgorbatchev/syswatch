@@ -79,9 +79,10 @@ pub(super) fn cpu(
         };
         pair("Temp", degrees(temperature.celsius), tone(on, colors), cx)
     });
-    let power = vitals
-        .power_w
-        .map(|watts| pair("Power", format!("{watts:.0} W"), colors.fg, cx));
+    let power = vitals.power_w.map(|watts| {
+        pair("Power", format!("{watts:.0} W"), colors.fg, cx)
+            .debug_selector(|| "overview-cpu-power".into())
+    });
     let throttle = vitals.throttle.and_then(|throttle| match throttle {
         Throttle::None => None,
         Throttle::Capped(limit) => {
@@ -90,12 +91,24 @@ pub(super) fn cpu(
     });
     card(View::Cpu, hue, on_show)
         .note(data.subtitle.clone())
-        .child(head(headline(
-            format!("{:.1}%", data.usage),
-            format!("load {:.2}", data.load[0]),
-            colors.fg,
-            cx,
-        )))
+        .child(head(
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .child(
+                    headline(
+                        format!("{:.1}%", data.usage),
+                        format!("load {:.2}", data.load[0]),
+                        colors.fg,
+                        cx,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden(),
+                )
+                .children(power),
+        ))
         .child(framed(
             vec![Trace::up(data.graph.clone(), hue)],
             Frame {
@@ -121,20 +134,16 @@ pub(super) fn cpu(
                         .child(quiet("Cores", cx))
                         .child(div().flex_1().h_full().child(bars(readings, colors.sunken))),
                 )
-                .child(
-                    line()
-                        .children(throttle)
-                        .children(temperature)
-                        .children(power)
-                        .children(vitals.cpu_pressure.map(|pct| {
-                            pair(
-                                "Pressure",
-                                percent(pct),
-                                tone(Tone::pressure(pct), colors),
-                                cx,
-                            )
-                        })),
-                ),
+                .child(line().children(throttle).children(temperature).children(
+                    vitals.cpu_pressure.map(|pct| {
+                        pair(
+                            "Pressure",
+                            percent(pct),
+                            tone(Tone::pressure(pct), colors),
+                            cx,
+                        )
+                    }),
+                )),
         )
 }
 

@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 10:06
+last_modified: 2026-12-01 10:51
 status: current
 ---
 
@@ -22,6 +22,11 @@ chart also shows its view, and every view is in the View menu on macOS.
 | Network | Download and upload over time, with peaks and averages |
 | Disk | Reads and writes over time, and every volume |
 | Processes | The process tree alone |
+
+The overview CPU card shows power beneath the processor model and thread count
+when the host reports watts. Per-core bars on the overview and per-core charts on
+the CPU page use the CPU accent below 80% utilisation, amber from 80% to below
+95%, and red from 95%.
 
 A taller window gives its space to processes, or to a page's chart. Cards stack in
 narrower windows, and content that does not fit scrolls. Lists under 900 pixels
