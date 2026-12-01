@@ -56,6 +56,16 @@ fn entry(label: &'static str, value: String, cx: &App) -> Div {
     pair(label, value, color, cx).justify_between()
 }
 
+fn cpu_tip(reading: Div, id: &'static str, message: &'static str) -> impl IntoElement {
+    reading.id(id).tooltip(Tooltip::rich(move |_, cx| {
+        div()
+            .debug_selector(move || format!("{id}-tip"))
+            .font_family(cx.theme().font_family.clone())
+            .child(message)
+            .into_any_element()
+    }))
+}
+
 /// Both parts of an unavailable reading share its tooltip.
 fn cpu_vital(
     id: &'static str,
@@ -68,16 +78,7 @@ fn cpu_vital(
     let (value, color) = reading.unwrap_or_else(|| ("N/A".into(), cx.theme().colors.fg_subtle));
     let metric = pair(label, value, color, cx).debug_selector(move || id.into());
     if missing {
-        metric
-            .id(id)
-            .tooltip(Tooltip::rich(move |_, cx| {
-                div()
-                    .debug_selector(move || format!("{id}-missing"))
-                    .font_family(cx.theme().font_family.clone())
-                    .child(why_missing)
-                    .into_any_element()
-            }))
-            .into_any_element()
+        cpu_tip(metric, id, why_missing).into_any_element()
     } else {
         metric.into_any_element()
     }
@@ -128,8 +129,16 @@ pub(super) fn cpu(
                 .items_start()
                 .child(
                     headline(
-                        format!("{:.1}%", data.usage),
-                        format!("load {:.2}", data.load[0]),
+                        cpu_tip(
+                            div().child(format!("{:.1}%", data.usage)),
+                            "overview-cpu-percent",
+                            "CPU time spent busy across all threads since the last sample.",
+                        ),
+                        cpu_tip(
+                            div().child(format!("load {:.2}", data.load[0])),
+                            "overview-cpu-load",
+                            "1-minute average of ready or running tasks. Linux also counts uninterruptible waits.",
+                        ),
                         colors.fg,
                         cx,
                     )

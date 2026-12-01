@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 11:21
+last_modified: 2026-12-01 11:34
 status: current
 ---
 
@@ -22,6 +22,11 @@ chart also shows its view, and every view is in the View menu on macOS.
 | Network | Download and upload over time, with peaks and averages |
 | Disk | Reads and writes over time, and every volume |
 | Processes | The process tree alone |
+
+Hover over the percentage in the overview CPU card to see how it measures busy
+CPU time. Hover over the load label or value to see what the operating system's
+one-minute load average counts. On Linux, the load average also counts tasks in
+uninterruptible waits, such as disk I/O.
 
 The overview CPU card shows Power, Temp and Pressure in that order below the
 core bars. The readings wrap if they need more room. An unavailable reading

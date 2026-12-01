@@ -16,12 +16,7 @@ fn baseline(size: Pixels, cx: &App) -> Pixels {
 }
 
 /// A panel's main reading, with its unit or direction beside it.
-pub fn headline(
-    value: impl Into<SharedString>,
-    unit: impl Into<SharedString>,
-    color: Hsla,
-    cx: &App,
-) -> Div {
+pub fn headline(value: impl IntoElement, unit: impl IntoElement, color: Hsla, cx: &App) -> Div {
     let theme = cx.theme();
     let size = |size: TextSize| theme.text_size(size).to_pixels(REM);
     let raised = baseline(size(TextSize::Xs), cx) - baseline(size(TextSize::Xl), cx);
@@ -36,7 +31,7 @@ pub fn headline(
                 .text_size(theme.text_size(TextSize::Xl))
                 .font_weight(FontWeight::BOLD)
                 .text_color(color)
-                .child(value.into()),
+                .child(value),
         )
         .child(quiet(unit, cx).relative().top(raised))
 }
@@ -55,7 +50,7 @@ pub fn stat(
         .flex_none()
         .min_w(px(120.))
         .whitespace_nowrap()
-        .child(quiet(label, cx))
+        .child(quiet(label.into(), cx))
         .child(
             div()
                 .text_size(theme.text_size(TextSize::Md))
@@ -79,18 +74,18 @@ pub fn pair(
         .gap_1p5()
         .whitespace_nowrap()
         .text_size(cx.theme().text_size(TextSize::Xs))
-        .child(quiet(label, cx))
+        .child(quiet(label.into(), cx))
         .child(div().text_color(color).child(value.into()))
 }
 
 /// Small, secondary text.
-pub fn quiet(content: impl Into<SharedString>, cx: &App) -> Div {
+pub fn quiet(content: impl IntoElement, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .whitespace_nowrap()
         .text_size(theme.text_size(TextSize::Xs))
         .text_color(theme.colors.fg_subtle)
-        .child(content.into())
+        .child(content)
 }
 
 /// Small, secondary text, cut where it does not fit.

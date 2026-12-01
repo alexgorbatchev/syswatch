@@ -584,6 +584,34 @@ fn sparse_machines_and_small_windows_still_draw(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn overview_cpu_headline_explains_usage_and_load_on_hover(cx: &mut TestAppContext) {
+    let mut snapshot = machine(1);
+    snapshot.cpu.usage_pct = 61.1;
+    snapshot.cpu.load_1 = 10.17;
+    let (_, _, cx) = open(cx, Some(snapshot));
+    let headline = cx.debug_bounds("overview-cpu-usage").expect("CPU headline");
+    let y = headline.bottom() - px(5.);
+    let percent = "overview-cpu-percent-tip";
+    let load = "overview-cpu-load-tip";
+    for (x, expected, other) in [
+        (headline.left() + px(8.), percent, load),
+        (headline.right() - px(45.), load, percent),
+        (headline.right() - px(8.), load, percent),
+    ] {
+        cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::none());
+        cx.simulate_mouse_move(point(x, y), None, Modifiers::none());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds(expected).is_some(),
+            "hover shows the {expected} explanation"
+        );
+        assert!(cx.debug_bounds(other).is_none());
+    }
+}
+
+#[gpui::test]
 fn overview_cpu_vitals_fit_below_cores_in_order(cx: &mut TestAppContext) {
     let mut snapshot = machine(1);
     snapshot.host.cpu_model = "AMD Ryzen Threadripper PRO 7995WX".into();
@@ -639,9 +667,9 @@ fn overview_cpu_vitals_explain_missing_readings_on_both_parts(cx: &mut TestAppCo
     snapshot.pressure = None;
     let (_, monitor, cx) = open(cx, Some(snapshot));
     let metrics = [
-        ("overview-cpu-power", "overview-cpu-power-missing"),
-        ("overview-cpu-temp", "overview-cpu-temp-missing"),
-        ("overview-cpu-pressure", "overview-cpu-pressure-missing"),
+        ("overview-cpu-power", "overview-cpu-power-tip"),
+        ("overview-cpu-temp", "overview-cpu-temp-tip"),
+        ("overview-cpu-pressure", "overview-cpu-pressure-tip"),
     ];
     for (metric, reason) in metrics {
         let reading = cx.debug_bounds(metric).expect(metric);
