@@ -12,7 +12,7 @@
 - **All hosts at once**: One view has a tile for every computer and the work of them all, so a repository building on three of them is one row.
 - **Other computers**: The same views show any Linux or Mac you reach over SSH, from your SSH config or from details you type.
 - **Scriptable**: `syswatch procs tree` prints the fully expanded tree, compactly when `AGENT=1`.
-- **Careful**: It only reads until you tell it to end a process, asks before it does, and needs no elevated privileges.
+- **Careful**: It needs no elevated privileges. Terminate sends SIGTERM immediately, and the other signals ask first.
 
 ![The process list with a repository's checkouts opened, and the details of one](docs/images/processes-light.png)
 
@@ -42,7 +42,7 @@
 - Reading other users' processes depends on your permissions. Missing details stay blank rather than estimated.
 - Hosts need nothing installed: the commands they already have measure them, over the one SSH connection. For temperatures, fans and power, and full detail on a Mac, the app can install its own copy in `~/.cache/syswatch` there, and keeps it the same as the app.
 - The past is kept in memory alone and never written to disk. The settings choose how much of it, and estimate the memory that takes.
-- With the overview open and no input, a Linux release build measured **2.2% of one CPU core** and **291 MB (277 MiB) peak resident RAM**. The [measurement](scripts/profile/idle-memory.sh) used default settings under Xvfb and sampled for 40 seconds after a 60-second warm-up. The graphics driver, number of processes and amount of retained history affect the result.
+- With the overview open and no input, a Linux release build measured **2.9% of one CPU core** and **287 MB (274 MiB) peak resident RAM**. The [measurement](scripts/profile/idle-memory.sh) used default settings under Xvfb and sampled for 40 seconds after a 60-second warm-up. The graphics driver, number of processes and amount of retained history affect the result. Run `just idle-memory` on Linux to check the 100 MB gate.
 - Configuration is in `~/.config/syswatch`, or `$XDG_CONFIG_HOME/syswatch`, on every platform: `settings.json` and `hosts.json`. Passwords and passphrases are never saved.
 - `syswatch` writes results to stdout and errors to stderr. It exits `0` on success, `1` on failure and `2` on invalid arguments.
 

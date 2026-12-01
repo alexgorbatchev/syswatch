@@ -547,6 +547,15 @@ impl Render for Fleet {
         let least = processes_height(width);
         let room = details::Room::of(window, &self.preferences, cx);
         let list = self.list(room.list(), window, cx);
+        let details = &self.table.details;
+        let query = self
+            .members
+            .iter()
+            .find(|member| details.machine.as_ref() == Some(&member.id))
+            .and_then(|member| details::sessions::Query::of(details, member.monitor.read(cx)));
+        self.details
+            .sessions
+            .refresh(query, |this| &mut this.details.sessions, cx);
         let source = self.source(cx);
         let (details, state) = (&self.table.details, &self.details);
         let list = details::with(list, details, state, source, room, &self.preferences, cx);

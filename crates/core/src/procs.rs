@@ -994,10 +994,15 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
 fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details {
     let home = snap.host.home.as_deref();
     let shown = |path: &str| process_tree::display_path(path, home);
-    let named = |pid: u32| {
-        let found = snap.procs.iter().find(|p| p.pid == pid)?;
-        Some(format!("{} ({pid})", found.name))
-    };
+    let parent = snap.procs.iter().find(|parent| {
+        process.ppid > 0
+            && process.ppid != process.pid
+            && parent.pid == process.ppid
+            && parent
+                .start_time
+                .zip(process.start_time)
+                .is_none_or(|(parent, child)| parent <= child)
+    });
     let mut details = Details {
         title: row.label.clone(),
         icon: Some(row.icon),
@@ -1006,15 +1011,16 @@ fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details
         ..Details::default()
     };
     details.add("PID", process.pid.to_string());
-    let parent = named(process.ppid).unwrap_or_else(|| process.ppid.to_string());
-    details.add(
-        "Parent",
-        if process.ppid == 0 {
-            String::new()
-        } else {
-            parent
-        },
-    );
+    if process.ppid != 0 {
+        let label = parent.map_or_else(
+            || process.ppid.to_string(),
+            |parent| format!("{} ({})", parent.name, parent.pid),
+        );
+        details.add("Parent", label);
+    }
+    if let Some(parent) = parent {
+        details.add("Parent User", parent.user.as_str());
+    }
     let tool = row.owner.filter(|owner| owner.pid != process.pid);
     let tool = tool.map(|owner| format!("{} ({})", process_tree::application(owner).1, owner.pid));
     details.add("Tool", tool.unwrap_or_default());

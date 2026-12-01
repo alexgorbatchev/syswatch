@@ -26,11 +26,11 @@ use syswatch_core::series::Series;
 use syswatch_core::tiers::Tiers;
 use syswatch_core::tone::Tone;
 
-use super::details;
 use super::finder::{self, Finder};
 use super::head::{self, Head};
 use super::row_menu::{self, Allowed, Asked};
 use super::section::{self, Glows, Sections};
+use super::{details, ending};
 use crate::command::{Command, View};
 use crate::components::{chart, glyph, Panel, Trace};
 use crate::layout::{GAP, PANEL_PADDING, ROW};
@@ -699,31 +699,27 @@ pub(super) fn row_label(
     colors: &Palette,
     cx: &App,
     color: impl Fn(Tone) -> Hsla,
-) -> AnyElement {
+) -> Div {
     let name = |on| match on {
         Tone::Idle => idle_name(colors),
         on => color(on),
     };
     let main = main_tone(label);
-    div()
-        .flex()
-        .child(icon_slot(icon, color(main), cx))
-        .child(
-            match marks.is_empty() {
-                true => name_run(label, name),
-                false => {
-                    let (label, marks) = fitted(label, marks, room);
-                    // Clear on the rows that are chosen too.
-                    let mark = colors.focus.blend(colors.fg.opacity(0.3));
-                    marked_run(&marked(&label, &marks), name, mark)
-                }
+    div().flex().child(icon_slot(icon, color(main), cx)).child(
+        match marks.is_empty() {
+            true => name_run(label, name),
+            false => {
+                let (label, marks) = fitted(label, marks, room);
+                // Clear on the rows that are chosen too.
+                let mark = colors.focus.blend(colors.fg.opacity(0.3));
+                marked_run(&marked(&label, &marks), name, mark)
             }
-            .min_w_0()
-            .overflow_hidden()
-            // What tells names apart is at their ends.
-            .text_ellipsis_start(),
-        )
-        .into_any_element()
+        }
+        .min_w_0()
+        .overflow_hidden()
+        // What tells names apart is at their ends.
+        .text_ellipsis_start(),
+    )
 }
 
 /// The characters of a name there is room for beside columns that wide, in a list that is
@@ -841,7 +837,13 @@ impl Painter {
     fn label(&self, at: usize, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
         let label = (&*row.label, &*row.marks, self.room);
+        let monitor = self.monitor.read(cx);
+        let termination = (monitor.look().is_none() && !row.expanded)
+            .then(|| monitor.termination(&row.key))
+            .flatten();
         row_label(row.icon, label, &self.colors, cx, |on| self.color(at, on))
+            .children(termination.map(|state| ending::mark(state, |tone| self.color(at, tone), cx)))
+            .into_any_element()
     }
 
     fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
@@ -934,6 +936,10 @@ impl Render for Processes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hold(window, cx);
         self.refresh(cx);
+        let query = details::sessions::Query::of(&self.table.details, self.monitor.read(cx));
+        self.details
+            .sessions
+            .refresh(query, |this| &mut this.details.sessions, cx);
         let room = details::Room::of(window, &self.preferences, cx);
         let tree = self.tree(room.list(), window, cx);
         let request = self.menu.as_mut().and_then(RowMenu::request);

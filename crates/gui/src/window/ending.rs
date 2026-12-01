@@ -1,20 +1,23 @@
-//! Ending processes, and sending them other signals, once that is confirmed.
+//! Signals, their confirmation where needed, and their results.
 
 use ely_core::buttons::{Button, ButtonVariant};
 use ely_core::overlays::Dialog;
-use ely_core::primitives::IconName;
-use gpui::{prelude::*, AnyElement, App, Entity};
+use ely_core::primitives::{Icon, IconName, Tooltip};
+use ely_core::theme::{ActiveTheme as _, IconSize, TextSize};
+use gpui::{div, prelude::*, AnyElement, App, Div, Entity, Hsla};
 use gpui_components::{Menu, MenuItem};
 use syswatch_core::signal::{Signal, Target};
+use syswatch_core::tone::Tone;
 
 use super::MainWindow;
 use crate::components::message;
-use crate::monitor::Monitor;
+use crate::monitor::{Monitor, Termination};
 
 /// Processes named one by one.
 const NAMED: usize = 4;
 
 /// Processes of one machine.
+#[derive(Clone)]
 pub(super) struct On {
     pub name: String,
     pub monitor: Entity<Monitor>,
@@ -22,12 +25,63 @@ pub(super) struct On {
 }
 
 /// Processes that are to be signalled.
+#[derive(Clone)]
 pub(super) struct Ending {
     pub signal: Signal,
     /// What the rows that stand for them are called, and how many there are.
     pub label: String,
     pub rows: usize,
     pub on: Vec<On>,
+}
+
+impl Ending {
+    pub(super) fn send(&self, cx: &mut App) {
+        for on in &self.on {
+            on.monitor.update(cx, |monitor, cx| {
+                monitor.signal(self.signal, on.targets.clone(), cx);
+            });
+        }
+    }
+}
+
+pub(super) fn mark(state: &Termination, color: impl Fn(Tone) -> Hsla, cx: &App) -> Div {
+    let mark = div().flex().items_center().flex_none().ml_2().gap_1();
+    match state {
+        Termination::Sending | Termination::Waiting(_) => mark
+            .debug_selector(|| "termination-pending".into())
+            .text_color(color(Tone::Warn))
+            .text_size(cx.theme().text_size(TextSize::Xs))
+            .child(
+                Icon::new(IconName::Clock)
+                    .size(IconSize::Sm)
+                    .color(color(Tone::Warn)),
+            )
+            .child("Terminating…"),
+        Termination::Failed { process, reason } => {
+            let title = format!("Could not terminate {process}");
+            let reason = reason.clone();
+            mark.child(
+                div()
+                    .id("termination-failed")
+                    .debug_selector(|| "termination-failed".into())
+                    .tooltip(Tooltip::rich(move |_, cx| {
+                        div()
+                            .debug_selector(|| "termination-reason".into())
+                            .font_family(cx.theme().font_family.clone())
+                            .flex()
+                            .flex_col()
+                            .child(title.clone())
+                            .child(reason.clone())
+                            .into_any_element()
+                    }))
+                    .child(
+                        Icon::new(IconName::Info)
+                            .size(IconSize::Sm)
+                            .color(color(Tone::Critical)),
+                    ),
+            )
+        }
+    }
 }
 
 /// What a signal is called.
@@ -184,6 +238,7 @@ pub(super) fn sent(signal: Signal, count: usize) -> String {
 pub(super) fn not_sent(refused: usize, asked: usize) -> String {
     match asked {
         1 => "The process was not signalled".into(),
+        _ if refused == 1 => format!("1 process of {asked} was not signalled"),
         _ => format!("{} of {asked} were not signalled", counted(refused)),
     }
 }
@@ -290,11 +345,7 @@ pub(super) fn dialog(ending: &Ending, main: &Entity<MainWindow>, cx: &App) -> An
         Signal::Resume => ButtonVariant::Primary,
         _ => ButtonVariant::Danger,
     };
-    let on: Vec<_> = ending
-        .on
-        .iter()
-        .map(|on| (on.monitor.clone(), on.targets.clone()))
-        .collect();
+    let ending = ending.clone();
     let main = main.clone();
     Dialog::new("end", title, move |_, cx| {
         main.update(cx, |main, cx| main.close_dialog(cx));
@@ -310,11 +361,7 @@ pub(super) fn dialog(ending: &Ending, main: &Entity<MainWindow>, cx: &App) -> An
             .variant(variant)
             .on_click(move |_, window, cx| {
                 close(window, cx);
-                for (monitor, targets) in &on {
-                    monitor.update(cx, |monitor, cx| {
-                        monitor.signal(signal, targets.clone(), cx);
-                    });
-                }
+                ending.send(cx);
             })
     })
     .into_any_element()

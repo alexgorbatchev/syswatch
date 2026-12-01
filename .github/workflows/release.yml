@@ -9,6 +9,7 @@ on:
       - '.github/workflows/release.yml'
       - 'crates/gui/packaging/**'
       - 'scripts/package-app.sh'
+      - 'crates/gui/sessions/**'
       - 'crates/core/src/remote/**'
 
 concurrency:
@@ -191,6 +192,15 @@ jobs:
           pattern: syswatch-*
           path: commands
           merge-multiple: true
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crates/gui/sessions/go.mod
+          cache-dependency-path: crates/gui/sessions/go.sum
+
+      - name: Test the session lookup
+        working-directory: crates/gui/sessions
+        run: go test -mod=readonly ./...
 
       - name: Collect the commands for hosts
         shell: bash

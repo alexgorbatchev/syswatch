@@ -88,6 +88,9 @@ pub fn send(signal: Signal, targets: &[Target]) -> Vec<Refusal> {
                 _ if target.pid <= 1 => Some("the system depends on it".to_owned()),
                 // Gone, or its PID belongs to another process now.
                 None => None,
+                Some(_) if signal == Signal::Terminate && target.start.is_none() => {
+                    Some("Could not verify the process start time".into())
+                }
                 Some(&start) if !same(target.start, start) => None,
                 Some(_) => deliver(signal, target.pid)
                     .err()
@@ -260,6 +263,23 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(sleeper.0.try_wait().unwrap(), None, "it was ended");
+    }
+
+    #[test]
+    fn termination_reports_an_unverified_process_identity() {
+        let mut sleeper = Sleeper::new();
+        let target = Target {
+            start: None,
+            ..sleeper.target()
+        };
+        assert_eq!(
+            send(Signal::Terminate, std::slice::from_ref(&target)),
+            [Refusal {
+                target,
+                reason: "Could not verify the process start time".into(),
+            }]
+        );
+        assert_eq!(sleeper.0.try_wait().unwrap(), None);
     }
 
     #[test]

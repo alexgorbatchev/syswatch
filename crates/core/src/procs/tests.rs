@@ -340,6 +340,7 @@ fn process_details_tell_everything_known() {
         [
             "PID: 11",
             "Parent: zed (10)",
+            "Parent User: alex",
             "Tool: zed (10)",
             "User: alex",
             "State: Sleeping",
@@ -358,6 +359,10 @@ fn process_details_tell_everything_known() {
     assert_eq!(found.list("Folder"), ["/work/repo/sub"]);
     assert_eq!(found.list("Program"), ["/usr/bin/rust-analyzer"]);
     assert_eq!(found.list("Command"), ["/usr/bin/rust-analyzer --flag"]);
+    snap.procs[0].start_time = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(999));
+    let found = details_for(&snap, |row| row.process.is_some_and(|p| p.pid == 11));
+    assert_eq!(found.fact("Parent"), Some("10"));
+    assert_eq!(found.fact("Parent User"), None);
     // What is not known is left out.
     let mut bare = machine();
     bare.procs[3] = ProcTick {

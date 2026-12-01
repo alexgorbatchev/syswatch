@@ -645,14 +645,14 @@ impl MainWindow {
                     rows: subject.rows,
                     on: vec![on],
                 };
-                self.open(Dialog::End(ending), cx);
+                self.end(ending, cx);
             }
             Asked::Open(path) => desktop::open(&path, cx),
             Asked::Reveal(path) => desktop::reveal(&path, cx),
         }
     }
 
-    /// Ask whether to signal processes of several machines.
+    /// Signal processes of several machines.
     fn end_on(&mut self, signal: Signal, subject: &AcrossHosts, cx: &mut Context<Self>) {
         let on = subject.on.iter().filter_map(|on| {
             let machine = self
@@ -671,7 +671,18 @@ impl MainWindow {
             rows: subject.rows,
             on: on.collect(),
         };
-        self.open(Dialog::End(ending), cx);
+        self.end(ending, cx);
+    }
+
+    fn end(&mut self, ending: Ending, cx: &mut Context<Self>) {
+        if ending.on.is_empty() {
+            return;
+        }
+        if ending.signal == Signal::Terminate {
+            ending.send(cx);
+        } else {
+            self.open(Dialog::End(ending), cx);
+        }
     }
 
     /// Say what became of processes that were signalled.

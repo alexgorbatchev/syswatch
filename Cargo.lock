@@ -5805,6 +5805,7 @@ dependencies = [
  "gpui-components",
  "gpui-pre",
  "gpui-pre-platform",
+ "serde",
  "serde_json",
  "syswatch-core",
  "tempfile",

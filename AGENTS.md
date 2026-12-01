@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-11-29 16:45
+last_modified: 2026-11-30 23:32
 status: current
 ---
 
@@ -122,8 +122,14 @@ over SSH, with their own commands or with a copy of the CLI.
   all lists, and kept in the settings. Never cut a host's name in
   a column header.
 - Signal processes from the Kill submenu, which is first in a row's menu, for one row or several, on
-  every host a row is on, always after a confirmation that names how many and where
-  and says what the signal does.
+  every host a row is on. Send Terminate immediately. For other signals, confirm how
+  many processes are targeted, where they are, and what the signal does.
+- Keep Terminate progress on the process row and on collapsed groups. When it
+  fails, identify the process and the reason in the info icon's tooltip.
+- Keep paths in process details to one line and copy the full path. Show the
+  parent process's account when the snapshot identifies it.
+- Look up live Claude Code, Codex and Antigravity sessions when a local process
+  is selected. Match the PID and start time and keep discovery out of idle sampling.
 - Show the age of every row, that of its oldest process, in the list and in the details'
   tree, and take its width from names, never from a host's column.
 - Show every row's process count, also of one. The app has no column of PIDs: they are in
@@ -180,8 +186,8 @@ over SSH, with their own commands or with a copy of the CLI.
 - Treat everything a host prints as untrusted: tell the script's own lines by the
   connection's token, and send paths and PIDs back only as data.
 - Change a host only when the person asked for that change: install the helper
-  after a press and then replace only that copy, and signal processes after a confirmation. Signal through
-  `signal::send`, which checks start times.
+  after a press and then replace only that copy. Signal through `signal::send`, which
+  checks start times. Use the same confirmation rules on every host.
 - Reach hosts with the system's `ssh` alone, never save a secret, and pass a host's
   details to it only after `Host::problems` accepts them.
 - Collect process/container metadata read-only. Keep actual OS PIDs and parent

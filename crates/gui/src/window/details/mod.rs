@@ -1,6 +1,7 @@
 //! What the chosen rows are, beside the list they are in.
 
 mod facts;
+pub(super) mod sessions;
 mod tiles;
 mod tip;
 mod tree;
@@ -129,6 +130,7 @@ fn resize(
 /// What details keep while they are of the same row.
 #[derive(Default)]
 pub(super) struct State {
+    pub sessions: sessions::Lookup,
     page: ScrollHandle,
     command: ScrollHandle,
     tree: UniformListScrollHandle,

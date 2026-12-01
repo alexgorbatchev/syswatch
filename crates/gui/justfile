@@ -8,10 +8,10 @@ setup:
     bash ../../scripts/link-linux-libs.sh
 
 # Launch the desktop app
-run: setup
+run: setup sessions
     # Beside the app, it can be installed on hosts of this platform.
     cargo build --release --locked -p syswatch
-    cargo run --release --locked -p syswatch-gui
+    PATH="$PWD/../../bin:$PATH" cargo run --release --locked -p syswatch-gui
 
 # Run the tests; a name filters them
 test *filter: setup
@@ -43,8 +43,13 @@ check: fmt-check lint test
 coverage: setup
     cargo llvm-cov --locked -p syswatch-gui --lib --ignore-filename-regex 'crates/(core|cli)/|/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90
 
-# Build the release binary into bin/
-build: setup
+# Build the on-demand local agent session lookup into bin/
+sessions:
+    mkdir -p ../../bin
+    cd sessions && CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o ../../../bin/syswatch-agent-sessions
+
+# Build the desktop app and its session lookup into bin/
+build: setup sessions
     cargo build --release --locked -p syswatch-gui
     mkdir -p ../../bin
     cp ../../target/release/syswatch-gui ../../bin/

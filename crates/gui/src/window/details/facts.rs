@@ -7,6 +7,7 @@ use ely_core::typography::Ellipsis;
 use gpui::{div, prelude::*, px, AnyElement, App, Axis, Div, FontWeight, Pixels, SharedString};
 use syswatch_core::procs::{Details, Fact, Items, List};
 
+use super::sessions::{Lookup, Result};
 use super::tiles::{well, INSET};
 use super::{column, cut_at_start, thumb, State, APART};
 use crate::components::quiet;
@@ -41,10 +42,53 @@ pub(super) fn all_known(details: &Details, state: &State, cx: &App) -> Div {
                                 .command()
                                 .map(|text| command(text, div().child(text.to_owned()), cx)),
                         )
+                        .children(sessions(&state.sessions, cx))
                         .child(known(&details.clone().without_command(), cx)),
                 ),
         )
         .child(thumb(bar, px(0.)))
+}
+
+fn sessions(lookup: &Lookup, cx: &App) -> Option<Div> {
+    let content = match lookup.result()? {
+        Result::Loading => quiet("Looking up sessions…", cx),
+        Result::Failed => quiet("Could not read local agent sessions", cx),
+        Result::Found(sessions) if sessions.is_empty() => {
+            quiet("No live sessions for this PID", cx)
+        }
+        Result::Found(sessions) => {
+            column()
+                .gap_2()
+                .children(sessions.iter().enumerate().map(|(at, session)| {
+                    let id = SharedString::from(format!("session-{at}"));
+                    let name = (!session.name.is_empty() && session.name != session.id)
+                        .then(|| cut_at_start(&session.name));
+                    let state = match session.state.as_str() {
+                        "working" => Some("Working"),
+                        "waiting" => Some("Waiting"),
+                        "idle" => Some("Idle"),
+                        _ => None,
+                    };
+                    column()
+                        .children(name)
+                        .child(copied(id, &session.id, cut_at_start(&session.id)))
+                        .children(state.map(|state| quiet(state, cx)))
+                }))
+        }
+    };
+    Some(
+        column()
+            .debug_selector(|| "agent-sessions".into())
+            .gap_1()
+            .text_size(cx.theme().text_size(TextSize::Xs))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(cx.theme().colors.fg_muted)
+                    .child("Sessions"),
+            )
+            .child(content),
+    )
 }
 
 /// A command line and a button that copies it.
@@ -142,30 +186,13 @@ fn fact(fact: &Fact, ruled: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// What a path ends with, and where that is.
-fn split(path: &str) -> (&str, Option<&str>) {
-    match path.rsplit_once('/') {
-        Some((_, "")) | None => (path, None),
-        Some(("", name)) => (name, Some("/")),
-        Some((place, name)) => (name, Some(place)),
-    }
-}
-
 fn list(list: &List, cx: &App) -> AnyElement {
     let items = list.items.iter().enumerate().map(|(at, item)| {
         let id = SharedString::from(format!("{}-{at}", list.label));
         match list.of {
             Items::Names => div().child(Ellipsis::new(item.clone())),
             Items::Command => copied(id, item, well(cx).child(item.clone())),
-            Items::Paths => {
-                let (name, place) = split(item);
-                let place =
-                    place.map(|place| cut_at_start(place).text_color(cx.theme().colors.fg_subtle));
-                let path = column()
-                    .child(Ellipsis::new(name.to_owned()))
-                    .children(place);
-                copied(id, item, path)
-            }
+            Items::Paths => copied(id, item, cut_at_start(item)),
         }
     });
     column()
@@ -185,6 +212,10 @@ fn list(list: &List, cx: &App) -> AnyElement {
 fn copied(id: SharedString, text: &str, shown: Div) -> Div {
     div()
         .group(id.clone())
+        .debug_selector({
+            let id = id.clone();
+            move || format!("details-copy-{id}")
+        })
         .relative()
         .child(shown.w_full())
         .child(
@@ -196,19 +227,4 @@ fn copied(id: SharedString, text: &str, shown: Div) -> Div {
                 .group_hover(id.clone(), |button| button.visible())
                 .child(CopyButton::new(id, text.to_owned())),
         )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paths_are_split_before_what_they_end_with() {
-        assert_eq!(split("/usr/bin/zsh"), ("zsh", Some("/usr/bin")));
-        assert_eq!(split("~/src"), ("src", Some("~")));
-        assert_eq!(split("/tmp"), ("tmp", Some("/")));
-        for whole in ["~", "/", "/odd/", "name"] {
-            assert_eq!(split(whole), (whole, None));
-        }
-    }
 }

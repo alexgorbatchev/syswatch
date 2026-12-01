@@ -19,6 +19,8 @@ path = "src/main.rs"
 syswatch-core = { workspace = true }
 anyhow = { workspace = true }
 dirs = "5"
+serde = { workspace = true }
+serde_json = { workspace = true }
 # The component library of t3code-rust, and its extensions. Ely requires this
 # exact GPUI release.
 ely-core = { version = "=0.2.0", default-features = false }
@@ -29,7 +31,6 @@ gpui = { package = "gpui-pre", version = "=0.3.10" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 
 [dev-dependencies]
-serde_json = { workspace = true }
 tempfile = { workspace = true }
 ely-core = { version = "=0.2.0", features = ["test-support"] }
 gpui = { package = "gpui-pre", version = "=0.3.10", features = ["test-support"] }

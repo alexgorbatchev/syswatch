@@ -152,7 +152,7 @@ fn processes_of_the_past_cannot_be_ended(cx: &mut TestAppContext) {
     monitor.update(cx, |monitor, cx| monitor.look_at_now(cx));
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    kill("2 Processes", "Terminate", cx);
+    kill("2 Processes", "Force Quit", cx);
     assert!(view.read_with(cx, |view, _| view.dialog.is_some()));
 }
 

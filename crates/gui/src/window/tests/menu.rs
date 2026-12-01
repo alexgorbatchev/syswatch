@@ -329,6 +329,69 @@ pub(super) fn wait(
 }
 
 #[gpui::test]
+fn terminate_sends_sigterm_immediately(cx: &mut TestAppContext) {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let mut sleeper = Sleeper(
+        std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap(),
+    );
+    let mut snap = machine(1);
+    snap.t = SystemTime::now();
+    snap.procs.truncate(1);
+    snap.procs[0].pid = sleeper.0.id();
+    snap.procs[0].start_time = Some(snap.t);
+    let (view, _, cx) = open(cx, Some(snap));
+
+    press(0, &view, cx);
+    kill("zed", "Terminate", cx);
+    assert!(!view.read_with(cx, |view, _| view.covered));
+    wait("SIGTERM exit", cx, |_| {
+        sleeper.0.try_wait().unwrap().is_some_and(|status| {
+            assert_eq!(status.signal(), Some(15));
+            true
+        })
+    });
+    wait("message", cx, |cx| !toasts(&view, cx).is_empty());
+    assert_eq!(toasts(&view, cx), ["Asked 1 process to exit"]);
+}
+
+#[gpui::test]
+fn a_collapsed_process_group_shows_the_termination_refusal(cx: &mut TestAppContext) {
+    let mut snapshot = machine(1);
+    snapshot.procs[0].pid = 1;
+    // The other demo PID is outside the possible range of system PIDs.
+    snapshot.procs[1].pid = 1_000_000_000;
+    let (view, monitor, cx) = open(cx, Some(snapshot));
+    press(0, &view, cx);
+    kill("2 Processes", "Terminate", cx);
+    assert_eq!(row_count(&view, cx), 1);
+    wait("group refusal", cx, |cx| {
+        cx.debug_bounds("termination-failed").is_some()
+    });
+    monitor.read_with(cx, |monitor, _| {
+        let key = &monitor.latest().unwrap().procs[0];
+        assert_eq!(
+            monitor.termination(&syswatch_core::process_tree::RowKey::Process(
+                1,
+                key.start_time
+            )),
+            Some(&crate::monitor::Termination::Failed {
+                process: format!("{} (1)", key.name),
+                reason: "the system depends on it".into(),
+            }),
+        );
+    });
+    let icon = cx.debug_bounds("termination-failed").unwrap();
+    cx.simulate_mouse_move(icon.center(), None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("termination-reason").is_some());
+}
+
+#[gpui::test]
 fn ending_a_process_asks_first(cx: &mut TestAppContext) {
     let mut sleeper = Sleeper(
         std::process::Command::new("sleep")
@@ -343,7 +406,7 @@ fn ending_a_process_asks_first(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(snap));
 
     press(0, &view, cx);
-    kill("zed", "Terminate", cx);
+    kill("zed", "Force Quit", cx);
     assert!(view.read_with(cx, |view, _| view.covered));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -352,13 +415,13 @@ fn ending_a_process_asks_first(cx: &mut TestAppContext) {
     assert!(sleeper.0.try_wait().unwrap().is_none(), "Escape ended it");
 
     press(0, &view, cx);
-    kill("zed", "Terminate", cx);
+    kill("zed", "Force Quit", cx);
     // Cancel, then the confirming button.
     type_keys("tab tab enter", cx);
     assert!(!view.read_with(cx, |view, _| view.covered));
     wait("end", cx, |_| sleeper.0.try_wait().unwrap().is_some());
     wait("message", cx, |cx| !toasts(&view, cx).is_empty());
-    assert_eq!(toasts(&view, cx), ["Asked 1 process to exit"]);
+    assert_eq!(toasts(&view, cx), ["Ended 1 process"]);
 }
 
 #[gpui::test]
@@ -394,7 +457,6 @@ fn every_signal_is_offered(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(2)));
     let heard = asked(&view, cx);
     for (label, signal) in [
-        ("Terminate", Signal::Terminate),
         ("Force Quit", Signal::Kill),
         ("Interrupt", Signal::Interrupt),
         ("Hang Up", Signal::HangUp),
@@ -495,6 +557,7 @@ fn what_became_of_them_is_said(cx: &mut TestAppContext) {
     for (signal, asked, refused, said) in [
         (Signal::Kill, 2, 0, "Ended 2 processes"),
         (Signal::Kill, 1, 1, "The process was not signalled"),
+        (Signal::Terminate, 5, 1, "1 process of 5 was not signalled"),
         (
             Signal::Terminate,
             5,

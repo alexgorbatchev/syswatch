@@ -120,7 +120,16 @@ impl Painter {
     fn label(&self, at: usize, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
         let label = (&*row.label, &*row.marks, self.room);
+        let termination = row
+            .own
+            .iter()
+            .filter(|_| !row.expanded)
+            .zip(&self.machines)
+            .filter_map(|(own, monitor)| monitor.read(cx).termination(own.as_ref()?))
+            .max_by_key(|state| matches!(state, crate::monitor::Termination::Failed { .. }));
         row_label(row.icon, label, &self.colors, cx, |on| self.color(at, on))
+            .children(termination.map(|state| ending::mark(state, |tone| self.color(at, tone), cx)))
+            .into_any_element()
     }
 
     fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {

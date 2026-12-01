@@ -55,7 +55,7 @@ fn scrub(s: &mut String) {
 }
 
 /// Scrub one string from outside, such as another program's message.
-pub(crate) fn scrubbed(mut s: String) -> String {
+pub fn scrubbed(mut s: String) -> String {
     scrub(&mut s);
     s
 }

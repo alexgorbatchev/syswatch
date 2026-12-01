@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-11-29 20:30
+last_modified: 2026-11-30 23:32
 status: current
 ---
 
@@ -97,7 +97,11 @@ on the signal.
 | Resume (`SIGCONT`) | Lets it go on where it halted |
 | User Signal 1, User Signal 2 (`SIGUSR1`, `SIGUSR2`) | Does what the program has them for, or ends it |
 
-Each asks first, says what it does, and names how many processes it goes to and where.
+Terminate sends SIGTERM immediately. Other signals ask first, say what they do, and
+name how many processes they go to and where. The process tree shows Terminating
+while it waits for an exit. Point at the info icon for the reason a signal was refused
+or to see that the process was still running after six seconds. Closed groups show
+the status of their processes.
 Signals go to the processes the row had when its menu opened. A process that exited since
 is skipped, even if another one has its PID by then: the start time must match. PID 1
 is always refused. A message lists the processes that could not be signalled and why;
@@ -190,7 +194,8 @@ and none are added up. Where the columns do not fit, the
 busiest computer and its CPU are shown instead. Lists with more room have the lines of
 each row, its CPU on every computer and its memory on all of them. Computers that are not connected are
 left out of the list. A row's menu shows its computer and ends its processes, on every
-computer it is on; the confirmation says how many on each.
+computer it is on. Where a signal asks first, the dialog says how many processes are
+on each computer.
 
 ## Charts
 
@@ -438,8 +443,15 @@ is shown stays where it is as use changes.
     never folds anything.
 - **A process**: its whole command, with a button that copies it; its PID, parent, owning tool and user; its state, GPU, disk activity and
   threads; peak, swapped and reserved memory; how long it has run; its repository,
-  container, folder and program. Paths show what they end with over where that is; point
-  at one for a button that copies it whole.
+  container, folder and program. Parent User is the account of the parent process in the
+  sample. Paths use one line and shorten at the start where space is limited. Point at
+  a path for a button that copies it whole. Selecting a local Claude Code, Codex
+  or Antigravity process shows the live sessions associated with its PID, including
+  their names and states where available. Antigravity infers ownership from the
+  workspace and recent activity. Codex can infer ownership from the workspace
+  and timing when the session cannot be matched directly. Point at a session ID to
+  copy it. The desktop package includes the lookup helper. For a source build,
+  `just gui build` puts both binaries in `bin/` and requires Go.
 - **Several rows**: the same for all of them, each process counted once though one row
   holds another.
 - **All Hosts**: a row on several hosts has a row for each, which opens to that host's

@@ -24,5 +24,6 @@ mod worker;
 pub use collector::{Collector, Probes};
 pub use model::*;
 pub use ring::Ring;
-pub(crate) use sanitize::{scrub_snapshot, scrubbed};
+pub(crate) use sanitize::scrub_snapshot;
+pub use sanitize::scrubbed;
 pub use worker::{CollectorHandle, MAX_TICK_MS, MIN_TICK_MS};

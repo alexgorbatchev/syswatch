@@ -184,3 +184,32 @@ fn the_command_of_a_process_is_in_the_details(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("details-command").is_some());
 }
+
+#[gpui::test]
+fn process_paths_take_one_line(cx: &mut TestAppContext) {
+    let mut snap = machine(1);
+    snap.procs[1].cwd = Some("/a/really/long/path/to/a/project/directory".repeat(3));
+    let (view, _, cx) = open(cx, Some(snap));
+    drill("zed", &view, cx);
+    drill("helper", &view, cx);
+    for field in ["details-copy-Folder-0", "details-copy-Program-0"] {
+        let path = cx.debug_bounds(field).expect("a drawn path");
+        assert!(path.size.height <= px(20.), "{field} wraps: {path:?}");
+    }
+}
+
+#[gpui::test]
+fn details_name_the_parent_account_separately(cx: &mut TestAppContext) {
+    let mut snap = machine(1);
+    snap.procs[0].user = "launcher".into();
+    snap.procs[1].user = "worker".into();
+    let (view, _, cx) = open(cx, Some(snap));
+    drill("zed", &view, cx);
+    drill("helper", &view, cx);
+    view.read_with(cx, |view, cx| {
+        let details = &view.processes().read(cx).table().details;
+        assert_eq!(details.fact("Parent"), Some("zed (100)"));
+        assert_eq!(details.fact("Parent User"), Some("launcher"));
+        assert_eq!(details.fact("User"), Some("worker"));
+    });
+}

@@ -20,6 +20,21 @@ mkdir -p dist .tmp
 stage=$(mktemp -d .tmp/package-XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 
+# Build the on-demand session lookup alongside the desktop binary.
+add_sessions() {
+  local os=$1 output=$2 go_arch
+  case "$arch" in
+    x86_64) go_arch=amd64 ;;
+    aarch64) go_arch=arm64 ;;
+    *) echo "package-app: no session lookup for $arch" >&2; return 1 ;;
+  esac
+  output="$PWD/$output"
+  (
+    cd crates/gui/sessions
+    GOOS="$os" GOARCH="$go_arch" CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o "$output"
+  )
+}
+
 # Put every host's command into $1.
 add_hosts() {
   [ -n "$hosts" ] || return 0
@@ -37,6 +52,8 @@ case "$target" in
     contents="$stage/SysWatch.app/Contents"
     mkdir -p "$contents/MacOS" "$contents/Resources" "$stage/syswatch.iconset"
     cp "$binary" "$contents/MacOS/"
+    add_sessions darwin "$contents/MacOS/syswatch-agent-sessions"
+    codesign --force --sign - "$contents/MacOS/syswatch-agent-sessions"
     sed "s/@VERSION@/$version/" "$packaging/Info.plist" >"$contents/Info.plist"
     cp LICENSE "$contents/Resources/LICENSE"
     cp "$font_license" "$contents/Resources/MapleMono-OFL.txt"
@@ -59,6 +76,7 @@ case "$target" in
     archive="$name.tar.gz"
     root="$stage/$name"
     install -Dm755 "$binary" "$root/bin/syswatch-gui"
+    add_sessions linux "$root/bin/syswatch-agent-sessions"
     install -Dm644 "$packaging/syswatch.desktop" "$root/share/applications/syswatch.desktop"
     install -Dm644 "$packaging/icon.svg" "$root/share/icons/hicolor/scalable/apps/syswatch.svg"
     add_hosts "$root/lib/syswatch/hosts"

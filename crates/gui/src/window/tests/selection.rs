@@ -88,7 +88,7 @@ fn several_rows_are_ended_together(cx: &mut TestAppContext) {
     press_secondary(2, &view, cx);
     assert_eq!(chosen(&view, cx), [1, 2], "the menu is of them all");
     assert!(item("Expand", cx).is_none() && item("Copy Names", cx).is_some());
-    kill("4 Processes", "Terminate", cx);
+    kill("4 Processes", "Force Quit", cx);
     view.read_with(cx, |view, _| {
         let Some(Dialog::End(ending)) = &view.dialog else {
             panic!("no question");

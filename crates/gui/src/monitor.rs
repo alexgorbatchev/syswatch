@@ -5,6 +5,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+mod termination;
+pub(crate) use termination::Termination;
+use termination::{Attempt, Terminations};
+
 use gpui::{Context, EventEmitter, Task};
 use syswatch_core::collect::{CollectorHandle, Probes, Snapshot};
 use syswatch_core::config::HistorySettings;
@@ -38,6 +42,8 @@ pub struct Monitor {
     prompts: VecDeque<(u64, Prompt)>,
     asked: u64,
     receive: Vec<Task<()>>,
+    terminations: Terminations,
+    remote_terminations: VecDeque<Attempt>,
 }
 
 /// The past, while it is shown.
@@ -108,6 +114,8 @@ impl Monitor {
         let (snapshots, events) = (connection.snapshots(), connection.events());
         self.prompts.clear();
         self.told = false;
+        self.terminations = Terminations::default();
+        self.remote_terminations.clear();
         self.source = Source::Remote(connection);
         self.status = Some(Status::Connecting);
         self.receive = vec![
@@ -139,6 +147,8 @@ impl Monitor {
     fn end_with(&mut self, reason: String, cx: &mut Context<Self>) {
         self.prompts.clear();
         self.status = Some(Status::Ended(reason));
+        self.terminations = Terminations::default();
+        self.remote_terminations.clear();
         cx.notify();
     }
 
@@ -147,6 +157,9 @@ impl Monitor {
         let forest = self.forests.get(&snapshot);
         self.history.push_with(&snapshot, &forest);
         self.recording.push(&snapshot);
+        self.terminations
+            .observe(&snapshot, cx.background_executor().now());
+        self.terminations.group(&snapshot, &forest);
         self.latest = Some(Rc::new(snapshot));
         cx.notify();
     }
@@ -277,11 +290,18 @@ impl Monitor {
                 signal,
                 asked,
                 refusals,
-            } => cx.emit(Signalled {
-                signal,
-                asked,
-                refusals,
-            }),
+            } => {
+                if signal == Signal::Terminate {
+                    if let Some(attempt) = self.remote_terminations.pop_front() {
+                        self.finish_termination(attempt, &refusals, cx);
+                    }
+                }
+                cx.emit(Signalled {
+                    signal,
+                    asked,
+                    refusals,
+                });
+            }
         }
         cx.notify();
     }
@@ -331,9 +351,36 @@ impl Monitor {
         cx.notify();
     }
 
+    pub(crate) fn termination(&self, key: &RowKey) -> Option<&Termination> {
+        self.terminations.get(key)
+    }
+
+    fn finish_termination(
+        &mut self,
+        attempt: Attempt,
+        refusals: &[Refusal],
+        cx: &mut Context<Self>,
+    ) {
+        self.terminations
+            .finish(attempt, refusals, cx.background_executor().now());
+        cx.notify();
+    }
+
     /// End processes on the machine shown.
     pub fn signal(&mut self, signal: Signal, targets: Vec<Target>, cx: &mut Context<Self>) {
+        let attempt = (signal == Signal::Terminate).then(|| {
+            cx.notify();
+            let attempt = self.terminations.begin(&targets);
+            if let Some(snapshot) = &self.latest {
+                self.terminations
+                    .group(snapshot, &self.forests.get(snapshot));
+            }
+            attempt
+        });
         if let Source::Remote(connection) = &self.source {
+            if let Some(attempt) = attempt {
+                self.remote_terminations.push_back(attempt);
+            }
             connection.send(Request::Signal { signal, targets });
             return;
         }
@@ -344,7 +391,10 @@ impl Monitor {
                 .spawn(async move { signal::send(signal, &targets) })
                 .await;
             // Nobody is left to tell once the window is gone.
-            let _ = this.update(cx, |_, cx| {
+            let _ = this.update(cx, |this, cx| {
+                if let Some(attempt) = attempt {
+                    this.finish_termination(attempt, &refusals, cx);
+                }
                 cx.emit(Signalled {
                     signal,
                     asked,
