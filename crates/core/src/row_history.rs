@@ -1,9 +1,10 @@
 //! What each row of the process tree used over time.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::collect::Snapshot;
+use crate::process_activity::ActivityKey;
 use crate::process_tree::{machine_pct, Forest, GroupKey, GroupMode, RowKey, Tree};
 
 /// What a row used at one look at the processes.
@@ -115,11 +116,32 @@ struct Group {
     print: u64,
     /// Each row's number and the PIDs it stands for.
     rows: Vec<(u64, Box<[u32]>)>,
+    /// The branch a singleton stands for while it is shown as a process.
+    collapsed: Vec<(ActivityKey, u32)>,
     /// Whether it was there at the last look.
     met: bool,
 }
 
 impl Rows {
+    pub fn count(&self, pids: &HashSet<u32>, mut on_row: impl FnMut(ActivityKey, usize)) {
+        if pids.is_empty() {
+            return;
+        }
+        for group in self.0.values() {
+            for (number, members) in &group.rows {
+                let count = members.iter().filter(|pid| pids.contains(pid)).count();
+                if count > 0 {
+                    on_row(ActivityKey::numbered(*number), count);
+                }
+            }
+            for &(key, pid) in &group.collapsed {
+                if pids.contains(&pid) {
+                    on_row(key, 1);
+                }
+            }
+        }
+    }
+
     pub fn totals(&mut self, snap: &Snapshot, forest: &Forest) -> RowTotals {
         for group in self.0.values_mut() {
             group.met = false;
@@ -150,8 +172,21 @@ impl Rows {
                     let pids = || row.members.iter().map(|process| process.pid).collect();
                     (number != whole).then(|| (number, pids()))
                 }));
+                let collapsed = below
+                    .iter()
+                    .filter(|row| row.depth > 0)
+                    .filter_map(|row| Some((row.collapsed_from?, row.process?.pid)))
+                    .collect();
                 let met = true;
-                self.0.insert(number, Group { print, rows, met });
+                self.0.insert(
+                    number,
+                    Group {
+                        print,
+                        rows,
+                        collapsed,
+                        met,
+                    },
+                );
             }
         }
         let used: HashMap<u32, Use> = snap
@@ -186,6 +221,7 @@ pub fn look(snap: &Snapshot) -> u64 {
     snap.cpu.per_core.len().hash(&mut hasher);
     for process in &snap.procs {
         process.pid.hash(&mut hasher);
+        process.start_time.hash(&mut hasher);
         process.cpu_pct.to_bits().hash(&mut hasher);
         process.mem_rss.hash(&mut hasher);
     }

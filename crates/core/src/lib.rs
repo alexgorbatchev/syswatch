@@ -22,6 +22,7 @@ pub mod format;
 pub mod history;
 pub mod order;
 pub mod panels;
+pub mod process_activity;
 pub mod process_tree;
 pub mod procs;
 pub mod recording;

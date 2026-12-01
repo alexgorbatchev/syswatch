@@ -16,6 +16,7 @@ mod fleet;
 mod history;
 mod hosts;
 mod menu;
+mod process_activity;
 mod sections;
 mod selection;
 mod sort;

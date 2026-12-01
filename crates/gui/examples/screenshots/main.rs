@@ -55,6 +55,9 @@ enum Do {
     Twice(f32, f32),
     /// Rest until tooltips show.
     Rest,
+    /// A process membership change on the example machine.
+    Churn(u32, u32),
+    Wait(Duration),
 }
 
 /// A name, an appearance, a window size and what to do first.
@@ -85,13 +88,14 @@ fn main() -> anyhow::Result<()> {
         None => (0..DEMO_SECONDS).map(demo::at).collect(),
     };
     let mut far = taken.last().cloned().context("a sample")?;
+    let full = &taken;
     for snapshot in taken.clone() {
         cx.update(|cx| monitor.update(cx, |monitor, cx| monitor.push(snapshot, cx)));
     }
     // The last of them is enough for what is made of them.
-    let taken = taken[taken.len().saturating_sub(120)..].to_vec();
+    let taken = &taken[taken.len().saturating_sub(120)..];
     let past = cx.update(|cx| cx.new(|_| Monitor::default()));
-    cx.update(|cx| past.update(cx, |past, cx| example_past(&taken, past, cx)));
+    cx.update(|cx| past.update(cx, |past, cx| example_past(taken, past, cx)));
     far.host.hostname = "web".into();
 
     let home = std::env::temp_dir().join(format!("syswatch-screenshots-{}", std::process::id()));
@@ -148,12 +152,23 @@ fn main() -> anyhow::Result<()> {
         let file = (!width_of_its_own).then(|| settings.clone());
         let preferences = cx.update(|cx| cx.new(|_| Preferences::new(file)));
         let set = preferences.clone();
-        let root = match steps.iter().any(|step| matches!(step, Do::Past)) {
-            true => past.clone(),
-            false => root,
+        let root = if steps.iter().any(|step| matches!(step, Do::Past)) {
+            past.clone()
+        } else if steps.iter().any(|step| matches!(step, Do::Churn(..))) {
+            cx.update(|cx| {
+                cx.new(|cx| {
+                    let mut monitor = Monitor::default();
+                    for snapshot in full.iter().cloned() {
+                        monitor.push(snapshot, cx);
+                    }
+                    monitor
+                })
+            })
+        } else {
+            root
         };
         let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-            cx.new(|cx| MainWindow::new(root, hosts, preferences, window, cx))
+            cx.new(|cx| MainWindow::new(root.clone(), hosts, preferences, window, cx))
         })?;
         cx.update(|cx| past.update(cx, |past, cx| past.look_at_now(cx)));
         // States share this machine.
@@ -198,6 +213,17 @@ fn main() -> anyhow::Result<()> {
                 Do::Pick(x, y) => point_at((x, y), 1, handle, &mut cx)?,
                 Do::Twice(x, y) => point_at((x, y), 2, handle, &mut cx)?,
                 Do::Rest => cx.advance_clock(Duration::from_secs(1)),
+                Do::Wait(duration) => cx.advance_clock(duration),
+                Do::Churn(started, exited) => {
+                    cx.update(|cx| {
+                        root.update(cx, |monitor, cx| {
+                            if let Some(snap) = monitor.latest() {
+                                let next = demo::churn((**snap).clone(), started, exited);
+                                monitor.push(next, cx);
+                            }
+                        })
+                    });
+                }
                 Do::Measured(name, number) => {
                     let monitor: Entity<Monitor> = cx.update(|cx| {
                         window.update(cx, |view, _, cx| {
@@ -208,7 +234,7 @@ fn main() -> anyhow::Result<()> {
                     cx.run_until_parked();
                     cx.update(|cx| {
                         monitor.update(cx, |monitor, cx| {
-                            example_minute(&taken, name, number, monitor, cx);
+                            example_minute(taken, name, number, monitor, cx);
                         })
                     });
                 }
@@ -285,6 +311,21 @@ fn states() -> Vec<State> {
     let extend = || Run(Command::Extend(Step::Next(1)));
     let show = |view| vec![Run(Command::Show(view))];
     let expand = || vec![first(), toggle(), next(), toggle(), next(), toggle()];
+    let activity = |burst, wait: Duration| {
+        let mut steps = vec![
+            Run(Command::Show(View::Processes)),
+            first(),
+            toggle(),
+            next(),
+            toggle(),
+            Do::Churn(1, 0),
+        ];
+        if burst {
+            steps.extend([Rest, Do::Churn(3, 5)]);
+        }
+        steps.push(Do::Wait(wait));
+        steps
+    };
     let custom = || vec![Run(Command::AddHost), Press("shift-tab enter")];
     let live = |installable| Status::Live(Measure::Shell { installable });
     let refused = || Status::Ended("deploy@10.0.0.1: Permission denied (publickey).".into());
@@ -446,6 +487,12 @@ fn states() -> Vec<State> {
                 toggle(),
             ],
         ),
+        ("activity-one", light, LARGE, activity(false, Duration::ZERO)),
+        ("activity-light", light, LARGE, activity(true, Duration::ZERO)),
+        ("activity-dark", dark, LARGE, activity(true, Duration::ZERO)),
+        ("activity-narrow", light, (760., 940.), activity(true, Duration::ZERO)),
+        ("activity-fading", light, LARGE, activity(true, Duration::from_millis(3_600))),
+        ("activity-settled", light, LARGE, activity(true, Duration::from_secs(5))),
         (
             "processes",
             dark,

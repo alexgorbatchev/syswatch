@@ -28,6 +28,7 @@ use syswatch_core::tone::Tone;
 
 use super::finder::{self, Finder};
 use super::head::{self, Head};
+use super::process_activity::{self, Tint};
 use super::row_menu::{self, Allowed, Asked};
 use super::section::{self, Glows, Sections};
 use super::{details, ending};
@@ -562,6 +563,9 @@ impl Processes {
     fn tree(&mut self, width: Pixels, window: &Window, cx: &mut Context<Self>) -> ColumnTree {
         let sections = Rc::new(self.sections(window, cx));
         let (lines, tints) = (sections.clone(), sections.clone());
+        let monitor = self.monitor.read(cx);
+        let activity =
+            (monitor.look().is_none() && monitor.activity().is_some()).then(|| Tint::new(cx));
         let (hovered, hover) = (self.table.clone(), cx.entity());
         let (titled, title_hover) = (self.table.clone(), cx.entity());
         let headers = self.headers();
@@ -595,10 +599,11 @@ impl Processes {
             monitor: self.monitor.clone(),
             cells: columns.iter().map(|(cell, ..)| *cell).collect(),
             colors: colors.clone(),
+            activity,
         });
         let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
         let small = cx.theme().text_size(TextSize::Xs);
-        let (labels, cells) = (painter.clone(), painter);
+        let (labels, backgrounds, cells) = (painter.clone(), painter.clone(), painter);
         let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
         let chosen = self.table.chosen.clone();
         ColumnTree::new("processes", rows)
@@ -633,7 +638,11 @@ impl Processes {
                 };
                 lines.header(row, held, hover, cx)
             })
-            .behind(move |row, _, cx| tints.tint(row, cx))
+            .behind(move |row, window, cx| {
+                let section = tints.tint(row, cx);
+                let level = backgrounds.activity(row, window, cx);
+                process_activity::background(row, level, section, cx)
+            })
             .on_hover(move |row, over, _, cx| {
                 let key = hovered.rows[row].key.clone();
                 let section = sections.of(row).cloned();
@@ -643,7 +652,7 @@ impl Processes {
                     cx.notify();
                 });
             })
-            .cell(move |row, column, _, cx| cells.cell(row, column, cx))
+            .cell(move |row, column, window, cx| cells.cell(row, column, window, cx))
             .selected(self.table.selected)
             .also_selected(move |row| chosen.contains(&row))
             .row_height(ROW)
@@ -823,9 +832,19 @@ struct Painter {
     monitor: Entity<Monitor>,
     cells: Vec<Cell>,
     colors: Palette,
+    activity: Option<Tint>,
 }
 
 impl Painter {
+    fn activity(&self, row: usize, window: &Window, cx: &App) -> f32 {
+        let Some(tint) = &self.activity else {
+            return 0.;
+        };
+        self.monitor.read(cx).activity().map_or(0., |activity| {
+            tint.strength(activity, self.table.rows[row].activity_key(), window)
+        })
+    }
+
     fn color(&self, row: usize, on: Tone) -> Hsla {
         if self.table.chosen.contains(&row) {
             selected_tone(on, &self.colors)
@@ -846,13 +865,13 @@ impl Painter {
             .into_any_element()
     }
 
-    fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
+    fn cell(&self, at: usize, column: usize, window: &Window, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
         let cell = self.cells[column];
         let (content, on) = match cell.text(row) {
             Some(text) => text,
             None if matches!(cell, Cell::Age | Cell::End) => return div().into_any_element(),
-            None => return self.line(at, cell, cx),
+            None => return self.line(at, cell, window, cx),
         };
         div()
             .whitespace_nowrap()
@@ -862,7 +881,7 @@ impl Painter {
     }
 
     /// What a row used over time.
-    fn line(&self, at: usize, cell: Cell, cx: &App) -> AnyElement {
+    fn line(&self, at: usize, cell: Cell, window: &Window, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
         let monitor = self.monitor.read(cx);
         let history = monitor.charts();
@@ -874,8 +893,12 @@ impl Painter {
             }
             _ => (RowUse::cpu(history, &row.key), row.tone(), Hue::Cpu),
         };
-        let chosen = self.table.chosen.contains(&at);
-        row_line(series, on, hue, chosen, &self.colors)
+        let emphasis = if self.table.chosen.contains(&at) {
+            1.
+        } else {
+            self.activity(at, window, cx).abs()
+        };
+        row_line(series, on, hue, emphasis, &self.colors)
     }
 }
 
@@ -884,13 +907,14 @@ pub(super) fn row_line(
     series: Series,
     on: Tone,
     hue: Hue,
-    chosen: bool,
+    emphasis: f32,
     colors: &Palette,
 ) -> AnyElement {
     // What uses little stays quiet, as its label does.
     let color = match on {
-        Tone::Idle | Tone::Muted if chosen => colors.fg_subtle,
-        Tone::Idle | Tone::Muted => colors.border_strong,
+        Tone::Idle | Tone::Muted => colors
+            .border_strong
+            .blend(colors.fg_subtle.opacity(emphasis)),
         _ => hue.color(colors),
     };
     div()

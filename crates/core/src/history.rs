@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::axis::{Axis, KEPT, RECENT, STEP};
 use crate::collect::Snapshot;
+use crate::process_activity::{self, Changes};
 use crate::process_tree::{Forest, RowKey};
 use crate::row_history::{look, RowTotals, Rows, Use};
 use crate::tiers::{Standings, Tiers};
@@ -86,7 +87,7 @@ pub struct History {
     standings: Standings,
     tiers: Arc<Tiers>,
     /// The processes last taken in.
-    look: Option<u64>,
+    look: Option<(u64, u64)>,
 }
 
 /// Put a look together with those of its step.
@@ -104,6 +105,29 @@ fn put(steps: &mut VecDeque<Looks>, step: Duration, looks: Looks) {
 impl History {
     pub fn push(&mut self, snap: &Snapshot) {
         self.push_with(snap, &Forest::new(snap));
+    }
+
+    /// Attribute starts to the new tree and exits to the previous tree.
+    pub fn push_with_activity(
+        &mut self,
+        snap: &Snapshot,
+        forest: &Forest,
+        previous: Option<&Snapshot>,
+    ) -> Changes {
+        let same_tree = self
+            .look
+            .is_some_and(|(identity, _)| identity == forest.fingerprint());
+        let (started, exited) = previous
+            .filter(|before| !same_tree && before.t <= snap.t)
+            .map(|before| process_activity::changed(before, snap))
+            .unwrap_or_default();
+        let mut changes = Changes::default();
+        self.known
+            .count(&exited, |key, count| changes.exited(key, count));
+        self.push_with(snap, forest);
+        self.known
+            .count(&started, |key, count| changes.started(key, count));
+        changes
     }
 
     /// As [`Self::push`], with the grouping of the snapshot's processes, which
@@ -187,7 +211,7 @@ impl History {
 
     fn push_rows(&mut self, snap: &Snapshot, forest: &Forest) {
         // Processes are looked at every few samples.
-        let look = look(snap);
+        let look = (forest.fingerprint(), look(snap));
         if self.look.replace(look) == Some(look) {
             return;
         }

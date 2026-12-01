@@ -244,6 +244,10 @@ impl Forest {
         Self::with_fingerprint(fingerprint(snap))
     }
 
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+
     fn with_fingerprint(fingerprint: u64) -> Self {
         Self {
             fingerprint,
@@ -708,6 +712,7 @@ impl TreeState {
 #[derive(Clone)]
 pub struct TreeRow<'s> {
     pub key: RowKey,
+    pub(crate) collapsed_from: Option<crate::process_activity::ActivityKey>,
     pub label: String,
     pub icon: char,
     pub depth: usize,
@@ -726,6 +731,7 @@ impl<'s> TreeRow<'s> {
             return self;
         }
         if let [process] = self.members.as_slice() {
+            self.collapsed_from = Some(crate::process_activity::ActivityKey::of(&self.key));
             self.key = RowKey::Process(process.pid, process.start_time);
             self.process = Some(process);
             self.owner = Some(ownership.owner(process));
@@ -851,6 +857,7 @@ impl<'s, 'f> Tree<'s, 'f> {
         for group in groups {
             let key = RowKey::Group(group.key.clone());
             let row = TreeRow {
+                collapsed_from: None,
                 key: key.clone(),
                 label: group.label.clone(),
                 icon: group.icon,
@@ -983,6 +990,7 @@ impl<'s> Build<'s, '_> {
             let path = place.path();
             let key = RowKey::Directory(group.key.clone(), path.into());
             rows.push(TreeRow {
+                collapsed_from: None,
                 key: key.clone(),
                 label,
                 icon: '\u{f07b}',
@@ -1046,6 +1054,7 @@ impl<'s> Build<'s, '_> {
     ) {
         let key = RowKey::Application(Box::new(context.clone()), app.key.clone());
         let row = TreeRow {
+            collapsed_from: None,
             key: key.clone(),
             label: app.label.clone(),
             icon: app.icon,
@@ -1138,6 +1147,7 @@ impl<'s> Build<'s, '_> {
             };
             let key = RowKey::Directory(root.clone(), path.to_owned());
             rows.push(TreeRow {
+                collapsed_from: None,
                 key: key.clone(),
                 label: entry.label,
                 icon: entry.icon,
@@ -1157,6 +1167,7 @@ impl<'s> Build<'s, '_> {
 
     fn process_row(&self, p: &'s ProcTick, group: &GroupKey, depth: usize) -> TreeRow<'s> {
         TreeRow {
+            collapsed_from: None,
             key: RowKey::Process(p.pid, p.start_time),
             label: p.name.clone(),
             icon: application(p).2,

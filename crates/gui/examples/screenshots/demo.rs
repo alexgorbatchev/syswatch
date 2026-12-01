@@ -214,6 +214,42 @@ pub fn at(second: u64) -> Snapshot {
     snap
 }
 
+/// Browser tabs close while a build starts more workers.
+pub fn churn(mut snap: Snapshot, started: u32, mut exited: u32) -> Snapshot {
+    snap.t += Duration::from_secs(1);
+    snap.procs.retain(|process| {
+        if process.name == "Isolated Web Co" && exited > 0 {
+            exited -= 1;
+            return false;
+        }
+        true
+    });
+    let mut pid = snap
+        .procs
+        .iter()
+        .map(|process| process.pid)
+        .max()
+        .unwrap_or(0);
+    let worker = snap
+        .procs
+        .iter()
+        .find(|process| process.name == "chrome-headless")
+        .cloned();
+    if let Some(worker) = worker {
+        for _ in 0..started {
+            pid += 1;
+            snap.procs.push(ProcTick {
+                pid,
+                start_time: Some(snap.t),
+                cpu_pct: 0.,
+                mem_rss: MIB,
+                ..worker.clone()
+            });
+        }
+    }
+    snap
+}
+
 fn processes(machine: &mut Machine, build: f32) {
     let system = Place {
         scope: ProcessScope::System,

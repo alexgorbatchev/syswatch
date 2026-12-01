@@ -14,6 +14,7 @@ use syswatch_core::collect::{CollectorHandle, Probes, Snapshot};
 use syswatch_core::config::HistorySettings;
 use syswatch_core::history::History;
 use syswatch_core::panels::RowUse;
+use syswatch_core::process_activity::Activity;
 use syswatch_core::process_tree::{ForestCache, RowKey};
 use syswatch_core::recording::Recording;
 use syswatch_core::remote::askpass::{Prompt, Question};
@@ -32,6 +33,8 @@ pub struct Monitor {
     /// Process grouping for the latest and the displayed sample, shared by
     /// the history and redraws.
     pub forests: ForestCache,
+    activity: Activity,
+    activity_baseline: bool,
     paused: bool,
     /// Whether the connection was live, and so was told of a pause.
     told: bool,
@@ -116,6 +119,7 @@ impl Monitor {
         self.told = false;
         self.terminations = Terminations::default();
         self.remote_terminations.clear();
+        self.reset_activity();
         self.source = Source::Remote(connection);
         self.status = Some(Status::Connecting);
         self.receive = vec![
@@ -149,19 +153,34 @@ impl Monitor {
         self.status = Some(Status::Ended(reason));
         self.terminations = Terminations::default();
         self.remote_terminations.clear();
+        self.reset_activity();
         cx.notify();
     }
 
     pub fn push(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         // Processes are read every few samples and regrouped as rarely.
         let forest = self.forests.get(&snapshot);
-        self.history.push_with(&snapshot, &forest);
+        let previous = self.latest.as_deref().filter(|_| self.activity_baseline);
+        let changes = self
+            .history
+            .push_with_activity(&snapshot, &forest, previous);
+        let now = cx.background_executor().now();
+        self.activity.record(changes, now);
+        self.activity_baseline = !self.paused;
         self.recording.push(&snapshot);
-        self.terminations
-            .observe(&snapshot, cx.background_executor().now());
+        self.terminations.observe(&snapshot, now);
         self.terminations.group(&snapshot, &forest);
         self.latest = Some(Rc::new(snapshot));
         cx.notify();
+    }
+
+    fn reset_activity(&mut self) {
+        self.activity = Activity::default();
+        self.activity_baseline = false;
+    }
+
+    pub(crate) fn activity(&self) -> Option<&Activity> {
+        (!self.activity.is_empty() && self.is_live() && !self.paused).then_some(&self.activity)
     }
 
     /// Keep this much of the past from now on.
@@ -411,6 +430,7 @@ impl Monitor {
 
     pub fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         self.paused = !self.paused;
+        self.reset_activity();
         self.send_pause();
         cx.notify();
     }

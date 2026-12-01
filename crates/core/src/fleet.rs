@@ -12,6 +12,7 @@ use crate::collect::{ProcTick, Snapshot};
 use crate::finder::{self, Query, Text};
 use crate::format;
 use crate::order::{HostSort, Order, Sort};
+use crate::process_activity::ActivityKey;
 use crate::process_tree::choice::Choice;
 use crate::process_tree::rank::{is_repository, Rank, Section};
 use crate::process_tree::{
@@ -81,6 +82,7 @@ pub struct Share {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub key: Key,
+    collapsed_from: Option<ActivityKey>,
     pub depth: usize,
     pub icon: char,
     pub label: Vec<Span>,
@@ -102,6 +104,28 @@ pub struct Row {
 }
 
 impl Row {
+    /// The live tint for the row, using each contributing machine once.
+    pub fn activity<'a>(
+        &self,
+        mut home: impl FnMut(usize) -> Option<&'a str>,
+        mut strength: impl FnMut(usize, ActivityKey) -> f32,
+    ) -> f32 {
+        self.own
+            .iter()
+            .enumerate()
+            .filter_map(|(at, row)| {
+                let key = match (row, &self.key) {
+                    (Some(row), _) => self.collapsed_from.unwrap_or_else(|| ActivityKey::of(row)),
+                    // The group can still be visible on another machine while this one cools.
+                    (None, Key::Work(group)) => work_activity_key(group, || home(at))?,
+                    _ => return None,
+                };
+                Some(strength(at, key))
+            })
+            .sum::<f32>()
+            .clamp(-1., 1.)
+    }
+
     /// The whole label as one string.
     pub fn text(&self) -> String {
         self.label.iter().map(|span| span.text.as_str()).collect()
@@ -122,6 +146,25 @@ impl Row {
                 false => most,
             })
     }
+}
+
+fn work_activity_key<'a>(
+    group: &GroupKey,
+    home: impl FnOnce() -> Option<&'a str>,
+) -> Option<ActivityKey> {
+    let group = match group {
+        GroupKey::Directory { path } if path == "~" => GroupKey::Directory {
+            path: home()?.into(),
+        },
+        GroupKey::Directory { path } if path.starts_with("~/") => GroupKey::Directory {
+            path: std::path::Path::new(home()?)
+                .join(&path[2..])
+                .to_str()?
+                .into(),
+        },
+        group => group.clone(),
+    };
+    Some(ActivityKey::of(&RowKey::Group(group)))
 }
 
 /// Selection and expansion over the table.
@@ -496,6 +539,7 @@ impl Table {
             rows.push(Drawn {
                 row: Row {
                     key,
+                    collapsed_from: None,
                     depth: 0,
                     icon: work.icon,
                     label,
@@ -707,6 +751,7 @@ fn on_machine<'a>(
     rows.push(Drawn {
         row: Row {
             key,
+            collapsed_from: None,
             depth: 1,
             icon: HOST,
             label,
@@ -725,6 +770,7 @@ fn on_machine<'a>(
         own: Some((
             at,
             TreeRow {
+                collapsed_from: None,
                 key: RowKey::Group(group.key.clone()),
                 label: group.label.clone(),
                 icon: group.icon,
@@ -767,6 +813,7 @@ fn on_machine<'a>(
         rows.push(Drawn {
             row: Row {
                 depth: deeper,
+                collapsed_from: row.collapsed_from,
                 icon: row.icon,
                 label: procs::label(&row),
                 count: row.count,
@@ -825,6 +872,7 @@ fn part(
         name: machines[at].name.to_owned(),
         row: ProcessRow {
             key: RowKey::Group(group.key.clone()),
+            collapsed_from: None,
             group: group.key.clone(),
             depth: 0,
             icon: HOST,

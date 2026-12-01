@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-11-30 23:32
+last_modified: 2026-12-01 10:06
 status: current
 ---
 
@@ -290,6 +290,11 @@ In the app, click a chevron or double-click a row to open or close it. The
 command branches every row with gray `├─` and `└─`. Project, directory and
 container rows stay expandable with a single PID; application and helper rows
 with one PID become that process.
+
+In the live process list, a row briefly warms red when processes in it start
+and cools blue when they exit, even when the branch is closed. One process adds
+a faint tint, five together reach full strength, and close bursts of the same
+kind build on each other. The background fades over five seconds.
 
 ### Columns
 

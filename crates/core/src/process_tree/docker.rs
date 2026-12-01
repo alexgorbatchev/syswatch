@@ -34,6 +34,7 @@ pub(super) fn append<'a>(
     }
     for (id, members) in containers {
         children.push(TreeRow {
+            collapsed_from: None,
             key: RowKey::Container(id.into()),
             label: format!("container {}", id.chars().take(12).collect::<String>()),
             icon: '\u{f0868}',

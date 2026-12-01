@@ -28,6 +28,7 @@ use crate::theme::{selected_tone, tone, Hue};
 use crate::window::ending;
 use crate::window::finder;
 use crate::window::head::{self, Head};
+use crate::window::process_activity::{self, Tint};
 use crate::window::processes::{
     self, characters, key_menu_place, row_label, row_line, Press, ADVANCE,
 };
@@ -106,9 +107,25 @@ struct Painter {
     names: Vec<String>,
     columns: Vec<Cell>,
     colors: Palette,
+    activity: Option<Tint>,
 }
 
 impl Painter {
+    fn activity(&self, row: usize, window: &Window, cx: &App) -> f32 {
+        let Some(tint) = &self.activity else {
+            return 0.;
+        };
+        self.table.rows[row].activity(
+            |at| self.machines[at].read(cx).latest()?.host.home.as_deref(),
+            |at, key| {
+                self.machines[at]
+                    .read(cx)
+                    .activity()
+                    .map_or(0., |activity| tint.strength(activity, key, window))
+            },
+        )
+    }
+
     fn color(&self, row: usize, on: Tone) -> Hsla {
         if self.table.chosen.contains(&row) {
             selected_tone(on, &self.colors)
@@ -132,7 +149,7 @@ impl Painter {
             .into_any_element()
     }
 
-    fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
+    fn cell(&self, at: usize, column: usize, window: &Window, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
         let text = |content: String, on: Tone| {
             div()
@@ -146,6 +163,14 @@ impl Painter {
         let load = |share: &Share| match share.tone {
             Tone::Good => Tone::label(share.cpu),
             on => on,
+        };
+        let line = |series, on, hue| {
+            let emphasis = if self.table.chosen.contains(&at) {
+                1.
+            } else {
+                self.activity(at, window, cx).abs()
+            };
+            self.line(at, series, on, hue, emphasis)
         };
         match self.columns[column] {
             Cell::Cpu(machine) => match &row.cpu[machine] {
@@ -166,7 +191,7 @@ impl Painter {
             Cell::CpuLine(machine) => match (&row.cpu[machine], &row.own[machine]) {
                 (Some(share), Some(own)) => {
                     let series = RowUse::cpu(&self.machines[machine].read(cx).history, own);
-                    self.line(at, series, Tone::label(share.cpu), Hue::Cpu)
+                    line(series, Tone::label(share.cpu), Hue::Cpu)
                 }
                 _ => nothing(),
             },
@@ -181,7 +206,7 @@ impl Painter {
                     })
                     .collect();
                 let series = RowUse::memory_together(&parts);
-                self.line(at, series, row.memory.tone, Hue::Memory)
+                line(series, row.memory.tone, Hue::Memory)
             }
             Cell::Count => text(row.count.to_string(), Tone::Muted),
             Cell::Age => match row.age {
@@ -193,12 +218,11 @@ impl Painter {
         }
     }
 
-    fn line(&self, at: usize, series: Series, on: Tone, hue: Hue) -> AnyElement {
-        let chosen = self.table.chosen.contains(&at);
+    fn line(&self, at: usize, series: Series, on: Tone, hue: Hue, emphasis: f32) -> AnyElement {
         div()
             .w_full()
             .debug_selector(|| format!("fleet-line-{hue:?}-{at}"))
-            .child(row_line(series, on, hue, chosen, &self.colors))
+            .child(row_line(series, on, hue, emphasis, &self.colors))
             .into_any_element()
     }
 }
@@ -420,16 +444,22 @@ impl Fleet {
             let member = self.members.iter().find(|member| &member.id == id)?;
             Some(member.monitor.clone())
         });
+        let machines: Vec<_> = machines.collect();
+        let activity = machines
+            .iter()
+            .any(|monitor| monitor.read(cx).activity().is_some())
+            .then(|| Tint::new(cx));
         let painter = Rc::new(Painter {
             room,
             table: self.table.clone(),
-            machines: machines.collect(),
+            machines,
             names,
             columns: cells,
             colors: colors.clone(),
+            activity,
         });
         let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
-        let (labels, cells) = (painter.clone(), painter);
+        let (labels, backgrounds, cells) = (painter.clone(), painter.clone(), painter);
         let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
         let quiet = colors.fg_subtle;
         let chosen = self.table.chosen.clone();
@@ -460,7 +490,11 @@ impl Fleet {
                 };
                 lines.header(row, held, hover, cx)
             })
-            .behind(move |row, _, cx| tints.tint(row, cx))
+            .behind(move |row, window, cx| {
+                let section = tints.tint(row, cx);
+                let level = backgrounds.activity(row, window, cx);
+                process_activity::background(row, level, section, cx)
+            })
             .on_hover(move |row, over, _, cx| {
                 let key = hovered.rows[row].key.clone();
                 let section = sections.of(row).cloned();
@@ -470,7 +504,7 @@ impl Fleet {
                     cx.notify();
                 });
             })
-            .cell(move |row, column, _, cx| cells.cell(row, column, cx))
+            .cell(move |row, column, window, cx| cells.cell(row, column, window, cx))
             .selected(self.table.selected)
             .also_selected(move |row| chosen.contains(&row))
             .row_height(ROW)

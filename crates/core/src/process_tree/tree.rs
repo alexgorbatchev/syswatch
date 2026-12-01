@@ -98,6 +98,7 @@ fn entries<'a>(
     for &child in branch.children.values() {
         let branch = &branches[child];
         let row = TreeRow {
+            collapsed_from: None,
             key: RowKey::Helper(Box::new(context.clone()), branch.path.clone()),
             label: branch.label.clone(),
             icon: branch.icon,

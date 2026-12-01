@@ -180,6 +180,49 @@ fn the_same_work_on_several_machines_is_one_row() {
 }
 
 #[test]
+fn a_shared_directory_cools_when_its_last_process_on_one_machine_exits() {
+    use crate::history::History;
+    use crate::process_activity::Activity;
+    use std::time::Instant;
+
+    let old = snap(
+        "/home/me",
+        vec![ProcTick {
+            cwd: Some("/home/me/notes".into()),
+            ..process(20, "vim", 0.)
+        }],
+    );
+    let here = snap("/home/me", Vec::new());
+    let there = both()[1].clone();
+    let mut history = History::default();
+    history.push(&old);
+    let changes = history.push_with_activity(&here, &Forest::new(&here), Some(&old));
+    let now = Instant::now();
+    let mut activity = Activity::default();
+    activity.record(changes, now);
+
+    let snaps = [here, there];
+    let table = table(&snaps, &mut State::default());
+    let notes = table
+        .rows
+        .iter()
+        .find(|row| row.text() == "~/notes")
+        .unwrap();
+    assert!(notes.own[0].is_none());
+    assert_eq!(
+        notes.activity(
+            |at| snaps[at].host.home.as_deref(),
+            |at, key| if at == 0 {
+                activity.pulse(key).map_or(0., |pulse| pulse.peak())
+            } else {
+                0.
+            }
+        ),
+        -0.2
+    );
+}
+
+#[test]
 fn the_busiest_machine_counts_not_their_sum() {
     let here = snap(
         "/home/me",

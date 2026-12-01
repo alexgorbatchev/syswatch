@@ -19,6 +19,7 @@ mod host_form;
 mod host_list;
 mod look;
 mod pages;
+mod process_activity;
 mod processes;
 mod readings;
 mod row_menu;

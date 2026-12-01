@@ -8,6 +8,7 @@ use crate::collect::{ProcTick, Snapshot};
 use crate::finder::{self, Query, Text};
 use crate::format;
 use crate::order::{Order, Sort};
+use crate::process_activity::ActivityKey;
 use crate::process_tree::rank::Rank;
 use crate::process_tree::{
     self, system_only, Forest, GroupKey, GroupMode, RowKey, Totals, Tree, TreeGroup, TreeRow,
@@ -41,6 +42,8 @@ impl Span {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProcessRow {
     pub key: RowKey,
+    /// The original group identity when a single process represents the group.
+    pub collapsed_from: Option<ActivityKey>,
     pub group: GroupKey,
     pub depth: usize,
     pub icon: char,
@@ -70,6 +73,11 @@ pub fn main_tone(label: &[Span]) -> Tone {
 }
 
 impl ProcessRow {
+    pub fn activity_key(&self) -> ActivityKey {
+        self.collapsed_from
+            .unwrap_or_else(|| ActivityKey::of(&self.key))
+    }
+
     /// The whole label as one string.
     pub fn text(&self) -> String {
         self.label.iter().map(|span| span.text.as_str()).collect()
@@ -777,6 +785,7 @@ fn present(
             let expanded = expandable && expanded(&row.key);
             ProcessRow {
                 key: row.key.clone(),
+                collapsed_from: row.collapsed_from,
                 group: row.group.clone(),
                 depth: row.depth,
                 icon: match row.icon {
