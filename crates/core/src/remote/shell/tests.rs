@@ -91,8 +91,10 @@ impl Drop for Running {
 fn commands_tell_what_the_collector_does() {
     let checkout = tempfile::tempdir().unwrap();
     let repo = git2::Repository::init(checkout.path()).unwrap();
-    repo.remote("origin", "https://user:secret@github.com/acme/web.git")
-        .unwrap();
+    // Like nothing else on this machine.
+    let password = format!("hidden-{}", std::process::id());
+    let origin = format!("https://user:{password}@github.com/acme/web.git");
+    repo.remote("origin", &origin).unwrap();
     let inside = checkout.path().join("a dir");
     std::fs::create_dir(&inside).unwrap();
     // Something to measure, with arguments that try to pass for the answer.
@@ -183,7 +185,7 @@ fn commands_tell_what_the_collector_does() {
         (project.host.as_str(), project.repo.as_str()),
         ("github.com", "acme/web")
     );
-    assert!(!format!("{shell:?}").contains("secret"));
+    assert!(!format!("{shell:?}").contains(&password));
     assert!(there.cpu_pct > 20., "{}", there.cpu_pct);
     assert!(there.mem_rss > 0);
     if system() == System::Darwin {
