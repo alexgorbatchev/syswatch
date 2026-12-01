@@ -324,7 +324,8 @@ kind build on each other. The background fades over five seconds.
 
 Point at the (i) beside any app column heading for its explanation. Thin vertical
 lines separate the measurements and continue through section headings. **Name** and
-**# procs** share one section.
+**# procs** share one section. With charts visible, the CPU and memory headings align
+with their right ends and the values sit closer to the dividers on their left.
 
 Labels are light gray below 10% CPU, normal from 10% and red from 30%. Container IDs,
 `(deleted)` and `[system]` stay gray. `(deleted)` means the running executable

@@ -5,8 +5,10 @@ use std::rc::Rc;
 use ely_core::primitives::{Icon, IconName, Tooltip};
 use ely_core::theme::{ActiveTheme as _, IconSize};
 use gpui::{
-    div, point, prelude::*, px, size, AnyElement, App, Bounds, Hsla, Pixels, Role, SharedString,
+    div, point, prelude::*, px, rems, size, AnyElement, App, Bounds, Hsla, Pixels, Rems, Role,
+    SharedString,
 };
+use gpui_components::{Align, Column};
 
 type Press = Rc<dyn Fn(&mut App)>;
 
@@ -23,6 +25,9 @@ pub(super) const BUSIEST: &str =
 pub(super) const MEMORY: &str =
     "Combined resident memory of the processes in this row. The line shows recent usage.";
 pub(super) const RULE: Pixels = px(7.);
+pub(super) const CPU_WITH_CHART: Pixels = px(46.);
+pub(super) const MEMORY_WITH_CHART: Pixels = px(76.);
+pub(super) const CHART_END: Rems = rems(0.375);
 const RULE_INSET: Pixels = px(5.);
 
 /// A title that sorts rows when it is pressed, and tells whether they are sorted by it.
@@ -93,6 +98,13 @@ fn with_info(
 
 pub(super) fn count(cx: &App) -> AnyElement {
     with_info(COUNT.into(), div().child(COUNT), PROCS, cx)
+}
+
+pub(super) fn chart(width: Pixels, color: Hsla) -> Column {
+    Column::new("", width)
+        .align(Align::End)
+        .pr(CHART_END)
+        .text_color(color)
 }
 
 pub(super) fn divided<T: Styled>(cell: T, width: Pixels, color: Hsla) -> T {

@@ -59,6 +59,17 @@ const BY_MEMORY: [&str; 3] = ["owner/repo00", "owner/repo01", "owner/repo02"];
 fn every_process_column_has_information_that_leaves_sorting_alone(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(uneven()));
     let usual = names(&view, cx);
+    let column = |id, cx: &mut VisualTestContext| cx.debug_bounds(id).expect(id);
+    let cpu_from_age = |cx: &mut VisualTestContext| {
+        column("head-info-CPU", cx).right() - column("head-info-Age", cx).right()
+    };
+    assert!(cpu_from_age(cx) > px(140.), "CPU heads the chart");
+    let panel = column("panel-Processes", cx);
+    let memory = column("head-info-Memory", cx);
+    assert!(
+        panel.right() - memory.right() < px(48.),
+        "Memory heads the chart"
+    );
     for id in [
         "head-info-Name",
         "head-info-# procs",
@@ -73,6 +84,13 @@ fn every_process_column_has_information_that_leaves_sorting_alone(cx: &mut TestA
     }
     press("head-CPU", cx);
     assert_eq!(names(&view, cx), BY_CPU);
+    cx.simulate_resize(size(px(620.), px(900.)));
+    cx.run_until_parked();
+    assert!(
+        cpu_from_age(cx) < px(100.),
+        "CPU heads the value without a chart"
+    );
+    assert!(column("head-info-CPU", cx).right() < column("head-info-Memory", cx).left());
 }
 
 #[gpui::test]
@@ -86,7 +104,10 @@ fn all_hosts_explain_their_cpu_columns_at_both_widths(cx: &mut TestAppContext) {
     assert!(name.right() < count.left());
     assert!(count.right() < age.left());
     assert!(age.right() < host.left());
-    assert!(host.right() < column("head-info-Memory", cx).left());
+    let memory = column("head-info-Memory", cx);
+    assert!(host.right() < memory.left());
+    let chart = column("fleet-line-Memory-0", cx);
+    assert_eq!(chart.right() - memory.right(), px(6.));
     cx.simulate_resize(size(px(620.), px(900.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("head-info-host-web").is_none());

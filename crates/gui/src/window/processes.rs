@@ -580,12 +580,13 @@ impl Processes {
             self.head(Sort::Cpu, "CPU", cx),
             self.head(Sort::Memory, "Memory", cx),
         ];
-        let mut columns = columns(width, &colors);
+        let charts = width >= ROOM_FOR_LINES;
+        let mut columns = columns(charts, &colors);
         for (cell, _, column) in &mut columns {
-            let (head, measurement) = match cell {
-                Cell::Age => (age.clone(), head::AGE),
-                Cell::Cpu => (cpu.clone(), head::CPU),
-                Cell::Memory => (memory.clone(), head::MEMORY),
+            let (head, measurement) = match (*cell, charts) {
+                (Cell::Age, _) => (age.clone(), head::AGE),
+                (Cell::Cpu, false) | (Cell::CpuLine, true) => (cpu.clone(), head::CPU),
+                (Cell::Memory, false) | (Cell::MemoryLine, true) => (memory.clone(), head::MEMORY),
                 _ => continue,
             };
             *column = column.clone().head(move |_, cx| head.draw(measurement, cx));
@@ -937,7 +938,7 @@ pub(super) fn row_line(
     div()
         .w_full()
         .pl_3()
-        .pr_1p5()
+        .pr(head::CHART_END)
         .h(ROW - px(8.))
         .child(chart([Trace::up(series, color)], None))
         .into_any_element()
@@ -953,11 +954,11 @@ fn tree_row(row: &ProcessRow) -> TreeRow {
 }
 
 /// The columns after the tree, and what they show.
-fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
-    let readout = |cell: Cell, title: &'static str, width: f32| {
+fn columns(lines: bool, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
+    let readout = |cell: Cell, width: Pixels| {
         let divided = cell.divided();
-        let width = px(width) + if divided { head::RULE } else { px(0.) };
-        let column = Column::new(title, width)
+        let width = width + if divided { head::RULE } else { px(0.) };
+        let column = Column::new("", width)
             .align(Align::End)
             .text_color(colors.fg_subtle);
         let column = if divided {
@@ -967,18 +968,22 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
         };
         (cell, width, column)
     };
-    let line = |cell| (cell, px(116.), Column::new("", px(116.)));
-    let (cell, count, heading) = readout(Cell::Count, head::COUNT, 84.);
-    let lines = width >= ROOM_FOR_LINES;
+    let line = |cell| (cell, px(116.), head::chart(px(116.), colors.fg_subtle));
+    let (cell, count, heading) = readout(Cell::Count, px(84.));
+    let (cpu, memory) = if lines {
+        (head::CPU_WITH_CHART, head::MEMORY_WITH_CHART)
+    } else {
+        (px(64.), px(96.))
+    };
     let mut columns = vec![
         (cell, count, heading.head(|_, cx| head::count(cx))),
-        readout(Cell::Age, "Age", AGE),
-        readout(Cell::Cpu, "CPU", 64.),
+        readout(Cell::Age, px(AGE)),
+        readout(Cell::Cpu, cpu),
     ];
     columns.extend(lines.then(|| line(Cell::CpuLine)));
-    columns.push(readout(Cell::Memory, "Memory", 96.));
+    columns.push(readout(Cell::Memory, memory));
     columns.extend(lines.then(|| line(Cell::MemoryLine)));
-    columns.push(readout(Cell::End, "", 10.));
+    columns.push(readout(Cell::End, px(10.)));
     columns
 }
 

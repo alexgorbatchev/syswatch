@@ -262,9 +262,9 @@ fn columns(
     size: Pixels,
     colors: &Palette,
 ) -> Vec<(Cell, Pixels, Column)> {
-    let readout = |cell: Cell, title: String, width: Pixels| {
+    let readout = |cell: Cell, width: Pixels| {
         let width = width + if cell.divided() { head::RULE } else { px(0.) };
-        let column = Column::new(title, width)
+        let column = Column::new("", width)
             .align(Align::End)
             .text_color(colors.fg_subtle);
         let column = if cell.divided() {
@@ -274,27 +274,35 @@ fn columns(
         };
         (cell, width, column)
     };
-    let cpu = |cell, title, width| {
-        let (cell, width, column) = readout(cell, title, width);
+    let cpu = |cell, width| {
+        let (cell, width, column) = readout(cell, width);
         (
             cell,
             width,
             column.text_color(colors.fg).font_weight(FontWeight::BOLD),
         )
     };
-    let line = |cell| (cell, LINE, Column::new("", LINE));
-    let mut lined = false;
-    let (count, width, title) = readout(Cell::Count, head::COUNT.into(), COUNT);
+    let lined = own.as_ref().is_some_and(|(_, lines)| *lines);
+    let (count, width, title) = readout(Cell::Count, COUNT);
     let mut columns = vec![
         (count, width, title.head(|_, cx| head::count(cx))),
-        readout(Cell::Age, "Age".into(), AGE),
+        readout(Cell::Age, AGE),
     ];
     match own {
         Some((widths, lines)) => {
-            lined = lines;
-            for (at, (name, width)) in names.iter().zip(widths).enumerate() {
-                columns.push(cpu(Cell::Cpu(at), name.clone(), width));
-                columns.extend(lines.then(|| line(Cell::CpuLine(at))));
+            for (at, width) in widths.into_iter().enumerate() {
+                if lines {
+                    // The chart takes the room reserved for a long hostname.
+                    let line = LINE + width - head::CPU_WITH_CHART;
+                    columns.push(readout(Cell::Cpu(at), head::CPU_WITH_CHART));
+                    columns.push((
+                        Cell::CpuLine(at),
+                        line,
+                        head::chart(line, colors.fg).font_weight(FontWeight::BOLD),
+                    ));
+                } else {
+                    columns.push(cpu(Cell::Cpu(at), width));
+                }
             }
         }
         None => {
@@ -304,13 +312,18 @@ fn columns(
                 (longest.unwrap_or_default() + 6).max("Busiest CPU".len()),
                 size,
             );
-            columns.push(cpu(Cell::Busiest, "Busiest CPU".into(), width));
+            columns.push(cpu(Cell::Busiest, width));
         }
     }
-    columns.push(readout(Cell::Memory, "Memory".into(), MEMORY));
-    columns.extend(lined.then(|| line(Cell::MemoryLine)));
+    if lined {
+        let line = LINE + MEMORY - head::MEMORY_WITH_CHART;
+        columns.push(readout(Cell::Memory, head::MEMORY_WITH_CHART));
+        columns.push((Cell::MemoryLine, line, head::chart(line, colors.fg_subtle)));
+    } else {
+        columns.push(readout(Cell::Memory, MEMORY));
+    }
     // Memory does not touch the scrollbar.
-    columns.push(readout(Cell::Last, "".into(), LAST));
+    columns.push(readout(Cell::Last, LAST));
     columns
 }
 
@@ -454,6 +467,7 @@ impl Fleet {
         let names: Vec<_> = self.columns.iter().map(|(name, _)| name.clone()).collect();
         let pixels = |size: TextSize| theme.text_size(size).to_pixels(window.rem_size());
         let own = own_columns(&names, pixels(TextSize::Xs), width);
+        let charts = own.as_ref().is_some_and(|(_, lines)| *lines);
         let mut columns = columns(&names, own, pixels(TextSize::Sm), &colors);
         let name = self.head(HostSort::default(), "Name", cx);
         for (cell, _, column) in &mut columns {
@@ -462,14 +476,16 @@ impl Fleet {
                 by: Sort::Cpu,
                 host: Some(host.to_owned()),
             };
-            let (head, measurement) = match cell {
-                Cell::Cpu(at) => {
-                    let (name, id) = &self.columns[*at];
+            let (head, measurement) = match (*cell, charts) {
+                (Cell::Cpu(at), false) | (Cell::CpuLine(at), true) => {
+                    let (name, id) = &self.columns[at];
                     (self.head(cpu(id), name, cx), head::CPU)
                 }
-                Cell::Busiest => (self.head(all(Sort::Cpu), "Busiest CPU", cx), head::BUSIEST),
-                Cell::Age => (self.head(all(Sort::Age), "Age", cx), head::AGE),
-                Cell::Memory => (self.head(all(Sort::Memory), "Memory", cx), head::MEMORY),
+                (Cell::Busiest, _) => (self.head(all(Sort::Cpu), "Busiest CPU", cx), head::BUSIEST),
+                (Cell::Age, _) => (self.head(all(Sort::Age), "Age", cx), head::AGE),
+                (Cell::Memory, false) | (Cell::MemoryLine, true) => {
+                    (self.head(all(Sort::Memory), "Memory", cx), head::MEMORY)
+                }
                 _ => continue,
             };
             *column = column.clone().head(move |_, cx| head.draw(measurement, cx));
