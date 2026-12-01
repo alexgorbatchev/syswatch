@@ -120,7 +120,16 @@ fn commands_tell_what_the_collector_does() {
     // A machine may not tell what it runs.
     assert!(shell.host.os.ends_with("arch"), "{}", shell.host.os);
     assert!(shell.host.uptime_secs.abs_diff(local.host.uptime_secs) <= 5);
-    assert_eq!(shell.mem.total_bytes, local.mem.total_bytes);
+    let (there, here_total) = (shell.mem.total_bytes, local.mem.total_bytes);
+    if system() == System::Linux {
+        // A virtual machine can gain or lose usable RAM between these live reads.
+        assert!(
+            there.abs_diff(here_total) <= here_total / 200,
+            "{there} {here_total}"
+        );
+    } else {
+        assert_eq!(there, here_total);
+    }
     let gib = 1024 * 1024 * 1024;
     let (there, here_used) = (shell.mem.used_bytes, local.mem.used_bytes);
     assert!(there.abs_diff(here_used) < 2 * gib, "{there} {here_used}");
