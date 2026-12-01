@@ -73,16 +73,16 @@ impl Trace {
 
 /// `traces` over one axis. The newest sample is at the right edge; a short
 /// history leaves the left side empty. Grid lines need a colour.
-pub fn chart(traces: impl IntoIterator<Item = Trace>, grid: Option<Hsla>) -> Canvas<()> {
-    let traces: Vec<Trace> = traces.into_iter().collect();
+pub fn chart(traces: impl AsRef<[Trace]> + 'static, grid: Option<Hsla>) -> Canvas<()> {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
+            let traces = traces.as_ref();
             let mirrored = traces.iter().any(|trace| trace.growth == Growth::Down);
             if let Some(color) = grid {
                 paint_grid(bounds, color, window);
             }
-            for trace in &traces {
+            for trace in traces {
                 trace.paint(half(bounds, trace.growth, mirrored), window);
             }
         },
@@ -106,18 +106,14 @@ fn half(bounds: Bounds<Pixels>, growth: Growth, mirrored: bool) -> Bounds<Pixels
 /// The trace's points, oldest first, kept a line's width inside `bounds`.
 fn points(series: &Series, growth: Growth, bounds: Bounds<Pixels>) -> Vec<Point<Pixels>> {
     let reach = (bounds.size.height - LINE).max(px(0.));
-    let points = series
-        .shares()
-        .zip(&series.places)
-        .map(|(share, place)| {
-            let rise = LINE / 2. + reach * share as f32;
-            let y = match growth {
-                Growth::Up => bounds.bottom() - rise,
-                Growth::Down => bounds.top() + rise,
-            };
-            point(bounds.left() + bounds.size.width * *place, y)
-        })
-        .collect::<Vec<_>>();
+    let points = series.shares().zip(&series.places).map(|(share, place)| {
+        let rise = LINE / 2. + reach * share as f32;
+        let y = match growth {
+            Growth::Up => bounds.bottom() - rise,
+            Growth::Down => bounds.top() + rise,
+        };
+        point(bounds.left() + bounds.size.width * *place, y)
+    });
     level(points)
 }
 
@@ -126,13 +122,14 @@ const STILL: Pixels = px(0.2);
 
 /// The points without those in the middle of a level stretch, which draw nothing
 /// of their own. Most lines are level most of the time.
-fn level(points: Vec<Point<Pixels>>) -> Vec<Point<Pixels>> {
-    let mut kept: Vec<Point<Pixels>> = Vec::with_capacity(points.len());
-    for (at, point) in points.iter().enumerate() {
+fn level(points: impl Iterator<Item = Point<Pixels>>) -> Vec<Point<Pixels>> {
+    let mut kept: Vec<Point<Pixels>> = Vec::with_capacity(points.size_hint().0);
+    let mut points = points.peekable();
+    while let Some(point) = points.next() {
         let same = |other: &Point<Pixels>| (other.y - point.y).abs() < STILL;
-        let needless = kept.last().is_some_and(same) && points.get(at + 1).is_some_and(same);
+        let needless = kept.last().is_some_and(same) && points.peek().is_some_and(same);
         if !needless {
-            kept.push(*point);
+            kept.push(point);
         }
     }
     kept
@@ -149,12 +146,12 @@ struct Curve {
 /// Curves through `points`, smooth where they meet. They are monotone between
 /// samples, so a curve never dips below zero or rises past a peak nobody measured.
 /// Slopes are the Fritsch-Carlson harmonic means.
-fn curves(points: &[Point<Pixels>]) -> Vec<Curve> {
+fn curves(points: &[Point<Pixels>]) -> impl Iterator<Item = Curve> + '_ {
     let secants: Vec<f32> = points
         .windows(2)
         .map(|pair| (pair[1].y - pair[0].y) / (pair[1].x - pair[0].x))
         .collect();
-    let slope = |index: usize| -> f32 {
+    let slope = move |index: usize| -> f32 {
         let before = index.checked_sub(1).and_then(|at| secants.get(at));
         match (before, secants.get(index)) {
             // A turn is level: anything else would overshoot it.
@@ -164,19 +161,15 @@ fn curves(points: &[Point<Pixels>]) -> Vec<Curve> {
             (None, None) => 0.,
         }
     };
-    points
-        .windows(2)
-        .enumerate()
-        .map(|(index, pair)| {
-            let (from, to) = (pair[0], pair[1]);
-            let third = (to.x - from.x) / 3.;
-            Curve {
-                leaving: point(from.x + third, from.y + third * slope(index)),
-                arriving: point(to.x - third, to.y - third * slope(index + 1)),
-                to,
-            }
-        })
-        .collect()
+    points.windows(2).enumerate().map(move |(index, pair)| {
+        let (from, to) = (pair[0], pair[1]);
+        let third = (to.x - from.x) / 3.;
+        Curve {
+            leaving: point(from.x + third, from.y + third * slope(index)),
+            arriving: point(to.x - third, to.y - third * slope(index + 1)),
+            to,
+        }
+    })
 }
 
 impl Trace {
@@ -314,10 +307,9 @@ mod tests {
     #[test]
     fn curves_pass_through_every_sample() {
         let points = at(&[10., 40., 5., 5., 80.]);
-        let curves = curves(&points);
-        let ends: Vec<_> = curves.iter().map(|curve| curve.to).collect();
+        let ends: Vec<_> = curves(&points).map(|curve| curve.to).collect();
         assert_eq!(ends, points[1..]);
-        assert!(super::curves(&at(&[4.])).is_empty());
+        assert!(curves(&at(&[4.])).next().is_none());
     }
 
     #[test]
@@ -344,7 +336,7 @@ mod tests {
     #[test]
     fn curves_meet_without_corners() {
         let points = at(&[10., 40., 60., 75., 20.]);
-        let curves = curves(&points);
+        let curves: Vec<_> = curves(&points).collect();
         for pair in curves.windows(2) {
             let into = (pair[0].to - pair[0].arriving).y;
             let out = (pair[1].leaving - pair[0].to).y;
