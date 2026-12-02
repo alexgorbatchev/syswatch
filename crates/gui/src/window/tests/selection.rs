@@ -390,6 +390,44 @@ fn another_machine_is_named_above_its_views(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("host-bar").is_none());
 }
 
+/// A host measured with its own commands offers what installing adds, where it can.
+#[gpui::test]
+fn the_host_bar_offers_to_install_and_says_why(cx: &mut TestAppContext) {
+    let hosts = cx.new(|_| no_hosts());
+    let (view, cx) = open_with(cx, Some(machine(2)), hosts.clone());
+    hosts.update(cx, |hosts, cx| {
+        hosts.add(vec![Host::alias("web")], cx).unwrap();
+    });
+    view.update(cx, |view, cx| view.show_host("web", cx));
+    let monitor = view.read_with(cx, |view, _| view.monitor().clone());
+    let shell = |installable| Event::Status(Status::Live(Measure::Shell { installable }));
+    monitor.update(cx, |monitor, cx| {
+        monitor.take(shell(false), cx);
+        monitor.push(machine(1), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("host-bar").is_some());
+    assert!(
+        cx.debug_bounds("bar-install").is_none(),
+        "nothing to install there"
+    );
+    monitor.update(cx, |monitor, cx| monitor.take(shell(true), cx));
+    cx.run_until_parked();
+    let install = cx.debug_bounds("bar-install").expect("an install button");
+    let leave = cx.debug_bounds("bar-disconnect").unwrap();
+    assert!(install.right() <= leave.left(), "before Disconnect");
+    cx.simulate_mouse_move(install.center(), None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("bar-install-tip").is_some(), "what it adds");
+    click_on("bar-install", cx);
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.covered), "it asks first");
+    let status = monitor.read_with(cx, |monitor, _| monitor.status().cloned());
+    let bare = Status::Live(Measure::Shell { installable: true });
+    assert_eq!(status, Some(bare), "nothing is installed by the press alone");
+}
+
 /// The same numbers are other processes here.
 #[gpui::test]
 fn processes_of_a_host_that_is_gone_are_not_signalled_here(cx: &mut TestAppContext) {

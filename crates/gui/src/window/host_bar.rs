@@ -1,29 +1,32 @@
 //! Says over the views that they are another machine's.
 
 use ely_core::buttons::{Button, ButtonVariant};
-use ely_core::primitives::{Icon, IconName};
+use ely_core::primitives::{Icon, IconName, Tooltip};
 use ely_core::theme::{ActiveTheme as _, ControlSize, IconSize};
 use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight};
 use syswatch_core::collect::Snapshot;
 use syswatch_core::format;
 use syswatch_core::remote::{Host, Measure, Status};
 
+use super::connection::INSTALL_ADDS;
 use super::MainWindow;
 use crate::components::{marked, note};
 
-/// What is known of the machine, beside its name.
+/// What is known of the machine, beside its name. How it is measured comes last, so
+/// that a narrow bar cuts it before the system and uptime.
 fn about(host: &Host, status: Option<&Status>, snap: Option<&Snapshot>) -> String {
     let to = host.destination.to_string();
+    let measured = match status {
+        Some(Status::Live(Measure::Shell { .. })) => Some("measured with system commands"),
+        Some(Status::Live(Measure::Helper)) => Some("SysWatch installed"),
+        _ => None,
+    };
     let parts = [
-        match status {
-            Some(Status::Live(Measure::Shell { .. })) => Some("SysWatch not installed".into()),
-            Some(Status::Live(Measure::Helper)) => Some("SysWatch installed".into()),
-            Some(Status::Ended(_)) => Some("not connected".into()),
-            _ => None,
-        },
+        matches!(status, Some(Status::Ended(_))).then(|| "not connected".into()),
         (to != host.name).then_some(to),
         snap.map(|snap| snap.host.os.clone()),
         snap.map(|snap| format!("up {}", format::uptime(snap.host.uptime_secs))),
+        measured.map(String::from),
     ];
     let parts = parts.into_iter().flatten();
     let parts: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
@@ -50,6 +53,24 @@ pub(super) fn bar(
         )
     };
     let connected = !matches!(status, Some(Status::Ended(_)));
+    let installable = status == Some(&Status::Live(Measure::Shell { installable: true }));
+    let install = installable.then(|| {
+        let tip = |_: &mut _, cx: &mut App| {
+            div()
+                .debug_selector(|| "bar-install-tip".into())
+                .font_family(cx.theme().font_family.clone())
+                .max_w(px(320.))
+                .child(INSTALL_ADDS)
+                .into_any_element()
+        };
+        div()
+            .id("bar-install-reason")
+            .flex_none()
+            .tooltip(Tooltip::rich(tip))
+            .child(button("bar-install", "Install SysWatch…", |main, cx| {
+                main.offer_install(cx)
+            }))
+    });
     marked("host-bar")
         .flex()
         .flex_none()
@@ -78,6 +99,7 @@ pub(super) fn bar(
                 .min_w_0()
                 .child(note(about(host, status, snap), cx)),
         )
+        .children(install)
         .children(connected.then(|| {
             button("bar-disconnect", "Disconnect", |main, cx| {
                 main.disconnect(cx)
@@ -102,7 +124,12 @@ mod tests {
         let live = Status::Live(Measure::Shell { installable: true });
         assert_eq!(
             about(&host, Some(&live), Some(&snap)),
-            "SysWatch not installed · Ubuntu 24.04 · up 01:01"
+            "Ubuntu 24.04 · up 01:01 · measured with system commands"
+        );
+        let basic = Status::Live(Measure::Shell { installable: false });
+        assert_eq!(
+            about(&host, Some(&basic), None),
+            "measured with system commands"
         );
         let helped = Status::Live(Measure::Helper);
         assert_eq!(about(&host, Some(&helped), None), "SysWatch installed");

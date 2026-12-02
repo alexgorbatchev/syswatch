@@ -136,8 +136,9 @@ signalled while it is not connected.
 The computer menu in the toolbar shows this computer and the saved hosts. Choosing a
 host connects to it, and it stays connected while others are shown. Each computer
 keeps its own history, selection and pause. A bar over the views names the host they are
-of, with its system, uptime and whether SysWatch is installed there, and leads back to
-this computer.
+of, with its system, uptime and whether it is measured by SysWatch or with the host's
+own commands, and leads back to this computer. Where SysWatch can be installed, the bar
+offers it with a button whose tooltip tells what it adds.
 
 ### Adding hosts
 
@@ -178,7 +179,7 @@ Temperatures, fans and power are not measured this way. On macOS neither is the 
 of each core or, for other users' processes, their working directory; programs go
 by the name they were started with, and a reading takes a second there. Other systems are not measured.
 
-**Install SysWatch** in the computer menu adds what is missing. It puts this
+**Install SysWatch** in the computer menu or on the host's bar adds what is missing. It puts this
 package's copy at `~/.cache/syswatch/syswatch` on the host, readable by that user
 alone, and starts it as `syswatch serve`, which speaks over the connection, opens no
 port and ends with it. Whenever the app connects and the copy there is not identical

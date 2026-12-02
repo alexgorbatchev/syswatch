@@ -129,6 +129,10 @@ pub(super) fn banner(name: &str, status: &Status, main: &Entity<MainWindow>) -> 
     Some(banner.into_any_element())
 }
 
+/// What the copy that comes with the app measures besides the host's own commands.
+pub(super) const INSTALL_ADDS: &str = "It adds temperatures, fans and power, and on a Mac \
+    the use of each core and where every process works.";
+
 /// Asks whether to install the copy that comes with the app.
 pub(super) fn install(name: &str, main: &Entity<MainWindow>, cx: &App) -> AnyElement {
     let (close, accept) = (main.clone(), main.clone());
@@ -141,11 +145,7 @@ pub(super) fn install(name: &str, main: &Entity<MainWindow>, cx: &App) -> AnyEle
          same as this app. It runs only while you are connected.",
         cx,
     ))
-    .child(message(
-        "It adds temperatures, fans and power, and on a Mac the use of each core and \
-         where every process works.",
-        cx,
-    ))
+    .child(message(INSTALL_ADDS, cx))
     .action(|close| {
         Button::new("install-cancel", "Cancel")
             .variant(ButtonVariant::Ghost)
