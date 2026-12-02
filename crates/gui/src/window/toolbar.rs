@@ -170,6 +170,7 @@ pub(super) fn toolbar(
         .border_b_1()
         .border_color(theme.colors.border)
         .child(div().min_w_0().flex_shrink_1().occlude().child(views))
+        .children(self_use.map(|usage| self_usage(usage, cx)))
         .child(
             div()
                 .flex()
@@ -206,7 +207,6 @@ pub(super) fn toolbar(
                         .on_click(move |_, window, cx| shortcuts(window, cx)),
                 ),
         )
-        .children(self_use.map(|usage| self_usage(usage, cx)))
         .children(controls)
 }
 

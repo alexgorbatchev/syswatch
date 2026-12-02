@@ -3,6 +3,7 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use ely_core::primitives::Tooltip;
 use ely_core::theme::{ActiveTheme as _, Radius};
 use gpui::{
     canvas, div, fill, point, prelude::*, px, rems, size, AnyElement, App, Bounds, Hsla, Pixels,
@@ -119,13 +120,19 @@ impl Sections {
             .child(div().h(px(1.)).bg(quiet).flex_none().w(LEAD))
             .child(
                 div()
+                    .id("section-title")
                     .debug_selector(move || format!("{place}-title-{row}"))
                     .flex_none()
                     .px(SPACE)
                     .whitespace_nowrap()
                     .text_size(TITLE)
                     .text_color(colors.fg_muted)
-                    .child(title),
+                    .child(title)
+                    .when(!within, |title| {
+                        title.tooltip(Tooltip::text(
+                            "Tiers use recent CPU and current resident memory as shares of the machine. Light starts at 2%, Busy at 10%, and Heavy at 30%. A row can stay in its tier as usage falls. The CPU column shows the latest reading.",
+                        ))
+                    }),
             )
             .child(crossed)
             .on_hover(move |over, _, cx| hover(*over, cx))

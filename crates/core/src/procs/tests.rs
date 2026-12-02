@@ -66,9 +66,9 @@ fn top_level_rows_tell_where_they_rank_apart() {
     };
     let section = |row: &str, title: &str, within| (row.to_owned(), title.to_owned(), within);
     let expected = [
-        section("owner/repo", "Heavy · 30% or more of CPU or memory", false),
-        section("Docker", "Busy · 10–30%", false),
-        section("qemu", "Light · 2–10%", false),
+        section("owner/repo", "Heavy", false),
+        section("Docker", "Busy", false),
+        section("qemu", "Light", false),
         section("sshd [system]", "System", false),
     ];
     let table = ProcessTable::expanded(&snap);
@@ -84,7 +84,7 @@ fn top_level_rows_tell_where_they_rank_apart() {
     assert_eq!(
         sections(&rows)[1..3],
         [
-            section("owner/repo", "Light · 2–10%", false),
+            section("owner/repo", "Light", false),
             section("qemu", "Folders and apps", true),
         ]
     );

@@ -492,13 +492,10 @@ fn rows_tell_where_they_rank_apart() {
     assert_eq!(
         found,
         [
-            ("owner/engine", "Heavy · 30% or more of CPU or memory"),
-            ("owner/site", "Busy · 10–30%"),
-            ("~/notes", "Idle · under 2%"),
-            (
-                "launchd [system]",
-                "System · Heavy · 30% or more of CPU or memory",
-            ),
+            ("owner/engine", "Heavy"),
+            ("owner/site", "Busy"),
+            ("~/notes", "Idle"),
+            ("launchd [system]", "System · Heavy",),
         ],
         "by the busiest machine"
     );
@@ -513,10 +510,7 @@ fn rows_tell_where_they_rank_apart() {
         .collect();
     assert_eq!(
         found[2..4],
-        [
-            ("owner/zeta", "Idle · under 2%"),
-            ("~/notes", "Folders and apps")
-        ]
+        [("owner/zeta", "Idle"), ("~/notes", "Folders and apps")]
     );
     // Nothing ranks before a machine has told its cores.
     let mut unknown = both();

@@ -6,7 +6,7 @@ use super::fleet::open_all;
 use super::*;
 
 #[gpui::test]
-fn self_usage_shows_in_top_right_updates_across_views_and_hides_when_narrow(
+fn self_usage_shows_before_machine_controls_updates_across_views_and_hides_when_narrow(
     cx: &mut TestAppContext,
 ) {
     let (view, cx) = open_all(cx);
@@ -35,8 +35,8 @@ fn self_usage_shows_in_top_right_updates_across_views_and_hides_when_narrow(
     let usage = cx.debug_bounds("self-usage").expect("shown on All Hosts");
     let machines = cx.debug_bounds("machines").expect("machines dropdown");
     assert!(
-        usage.left() > machines.right(),
-        "self usage should sit at the far right of the toolbar: {usage:?} vs {machines:?}"
+        usage.right() < machines.left(),
+        "self usage should sit before the machine controls: {usage:?} vs {machines:?}"
     );
     assert!(usage.right() <= px(1400.), "{usage:?}");
 

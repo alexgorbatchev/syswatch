@@ -41,8 +41,9 @@ labels do not fit.
 
 Colours follow the system's light or dark appearance. The toolbar is the window's
 title bar on macOS and on Linux where the app may draw its own; other Linux window
-managers add theirs above it. The top-right corner of the toolbar shows SysWatch's
-whole-machine CPU usage (warning from 10% and red from 30%) and resident memory.
+managers add theirs above it. The toolbar shows SysWatch's
+whole-machine CPU usage (warning from 10% and red from 30%) and resident memory
+beside the view switcher.
 The values come from the SysWatch row in the latest local process tree, including
 any helpers grouped into that row. The readout stays live while viewing another
 host or the past. Windows under 1120 pixels wide leave out
@@ -373,7 +374,8 @@ The selection follows its process: into a group when a singleton becomes one, or
 nearby row when it exits. While the pointer is over the list, or a row's menu is open,
 rows keep their tiers; what they use is still that of now.
 
-In the app a header marks where each tier begins, and `System`. A fainter one titled
+In the app a header marks where each tier begins, and `System`. Hover over a tier
+name to see its thresholds and how they relate to the latest CPU reading. A fainter one titled
 `Folders and apps` parts them from the repositories of the same tier. The header of the
 group scrolled to stays over the rows, and the rows of the group under the pointer light
 up together. In All Hosts a row has the highest of its hosts' tiers. A moment of the past

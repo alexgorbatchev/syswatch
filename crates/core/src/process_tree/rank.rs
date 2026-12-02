@@ -62,10 +62,10 @@ impl Section {
 /// What a tier holds.
 fn named(tier: Tier) -> String {
     match tier {
-        Tier::Heavy => "Heavy · 30% or more of CPU or memory",
-        Tier::Busy => "Busy · 10–30%",
-        Tier::Light => "Light · 2–10%",
-        Tier::Idle => "Idle · under 2%",
+        Tier::Heavy => "Heavy",
+        Tier::Busy => "Busy",
+        Tier::Light => "Light",
+        Tier::Idle => "Idle",
     }
     .into()
 }
@@ -115,14 +115,14 @@ mod tests {
         assert_eq!(
             sections(&ranks),
             [
-                section("Heavy · 30% or more of CPU or memory", false, 1),
-                section("Busy · 10–30%", false, 2),
-                section("Light · 2–10%", false, 1),
+                section("Heavy", false, 1),
+                section("Busy", false, 2),
+                section("Light", false, 1),
                 section("Folders and apps", true, 1),
-                section("Idle · under 2%", false, 1),
+                section("Idle", false, 1),
                 section("Folders and apps", true, 2),
-                section("System · Busy · 10–30%", false, 1),
-                section("System · Idle · under 2%", false, 1),
+                section("System · Busy", false, 1),
+                section("System · Idle", false, 1),
             ]
         );
     }
@@ -134,7 +134,7 @@ mod tests {
             rank(true, Tier::Idle, false),
         ];
         let titles: Vec<_> = sections(&idle).into_iter().map(|found| found.0).collect();
-        assert_eq!(titles, ["Idle · under 2%", "System"]);
+        assert_eq!(titles, ["Idle", "System"]);
         // Also where nothing else runs.
         assert_eq!(sections(&idle[1..])[0].0, "System");
     }

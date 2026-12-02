@@ -178,8 +178,8 @@ fn lines_divide_rows_that_rank_apart(cx: &mut TestAppContext) {
     assert_eq!(
         sections(&view, cx),
         [
-            titled("Busy · 10–30%"),
-            titled("Light · 2–10%"),
+            titled("Busy"),
+            titled("Light"),
             None,
             titled("Folders and apps"),
             titled("System"),
