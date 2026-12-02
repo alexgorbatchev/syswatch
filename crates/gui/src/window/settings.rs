@@ -10,7 +10,7 @@ use syswatch_core::config::{HistorySettings, ThemePreference};
 
 use super::MainWindow;
 use crate::components::message;
-use crate::elevation::{describe, offered, Action, Elevation};
+use crate::elevation::{describe, offered, Action, Elevation, Told};
 use crate::preferences::Preferences;
 
 const MIB: u64 = 1024 * 1024;
@@ -119,11 +119,10 @@ fn readers(elevation: &Entity<Elevation>, cx: &App) -> Option<impl IntoElement> 
                     .child("Processes of other users"),
             )
             .child(message(describe(status), cx))
-            .children(
-                shown
-                    .error()
-                    .map(|error| InlineMessage::new(Severity::Danger, error.to_owned())),
-            )
+            .children(shown.told().map(|told| match told {
+                Told::Done(text) => InlineMessage::new(Severity::Success, text.clone()),
+                Told::Failed(text) => InlineMessage::new(Severity::Danger, text.clone()),
+            }))
             .child(div().flex().justify_end().gap_2().children(buttons)),
     )
 }

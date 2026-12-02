@@ -43,12 +43,19 @@ impl Action {
 const STARTING: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(200);
 
+/// How the last action ended, to tell the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Told {
+    Done(String),
+    Failed(String),
+}
+
 /// What the app knows about the readers, and what it is doing about them.
 #[derive(Default)]
 pub struct Elevation {
     status: Option<Status>,
     busy: Option<Action>,
-    error: Option<String>,
+    told: Option<Told>,
     work: Option<Task<()>>,
     /// How to look at the readers, instead of asking them; for pictures of a
     /// made-up computer.
@@ -70,8 +77,9 @@ impl Elevation {
         self.busy
     }
 
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+    /// How the last action ended, until the readers are looked at again.
+    pub fn told(&self) -> Option<&Told> {
+        self.told.as_ref()
     }
 
     /// Look again at which readers answer.
@@ -79,6 +87,7 @@ impl Elevation {
         if self.busy.is_some() {
             return;
         }
+        self.told = None;
         let look = self.look.unwrap_or(syswatch_reader::status);
         let looking = cx
             .background_executor()
@@ -98,7 +107,8 @@ impl Elevation {
             return;
         }
         self.busy = Some(action);
-        self.error = None;
+        self.told = None;
+        let again = self.status.is_some_and(|status| status.installed);
         cx.notify();
         let executor = cx.background_executor().clone();
         let doing = cx.background_executor().spawn(async move {
@@ -117,24 +127,30 @@ impl Elevation {
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 this.status = Some(status);
-                this.error = failure(action, outcome, status);
+                this.told = told(action, again, outcome, status);
                 cx.notify();
             });
         }));
     }
 }
 
-/// What to tell when `action` ended with `outcome` and `status`.
-fn failure(action: Action, outcome: Result<(), Refused>, status: Status) -> Option<String> {
+/// What to tell when `action`, done `again` over an installed helper, ended
+/// with `outcome` and `status`. Nothing when the password was not given.
+fn told(action: Action, again: bool, outcome: Result<(), Refused>, status: Status) -> Option<Told> {
     match outcome {
         Err(Refused::Canceled) => None,
-        Err(Refused::Failed(why)) => Some(why),
-        Ok(()) if action.done(status) => None,
-        Ok(()) => Some(match action {
+        Err(Refused::Failed(why)) => Some(Told::Failed(why)),
+        Ok(()) if action.done(status) => Some(Told::Done(match action {
+            Action::Install if again => "The helper was reinstalled and answers.".into(),
+            Action::Install => "The helper was installed and answers.".into(),
+            Action::Session => "The helper answers until SysWatch quits.".into(),
+            Action::Remove => "The helper was removed.".into(),
+        })),
+        Ok(()) => Some(Told::Failed(match action {
             Action::Install => "The helper was installed but does not answer.".into(),
             Action::Session => "The helper was started but does not answer.".into(),
             Action::Remove => "The helper is still installed.".into(),
-        }),
+        })),
     }
 }
 
@@ -332,26 +348,54 @@ mod tests {
     }
 
     #[test]
-    fn failures_say_what_did_not_happen() {
+    fn each_press_tells_what_happened() {
         let current = Status {
             installed: true,
             current: true,
             session: false,
         };
-        assert_eq!(failure(Action::Install, Ok(()), current), None);
-        assert_eq!(failure(Action::Install, Err(Refused::Canceled), NONE), None);
+        let session = Status {
+            session: true,
+            ..NONE
+        };
+        let done = |action, again, status| match told(action, again, Ok(()), status) {
+            Some(Told::Done(text)) => text,
+            other => panic!("{action:?}: {other:?}"),
+        };
         assert_eq!(
-            failure(Action::Install, Err(Refused::Failed("no".into())), NONE).as_deref(),
-            Some("no")
+            done(Action::Install, true, current),
+            "The helper was reinstalled and answers."
+        );
+        assert_eq!(
+            done(Action::Install, false, current),
+            "The helper was installed and answers."
+        );
+        assert!(done(Action::Session, false, session).contains("until SysWatch quits"));
+        assert_eq!(done(Action::Remove, true, NONE), "The helper was removed.");
+        // Closing the password dialog is no news.
+        assert_eq!(
+            told(Action::Install, true, Err(Refused::Canceled), NONE),
+            None
+        );
+        assert_eq!(
+            told(
+                Action::Install,
+                false,
+                Err(Refused::Failed("no".into())),
+                NONE
+            ),
+            Some(Told::Failed("no".into()))
         );
         for (action, status) in [
             (Action::Install, NONE),
             (Action::Session, NONE),
             (Action::Remove, current),
         ] {
-            assert!(failure(action, Ok(()), status).unwrap().contains("helper"));
+            match told(action, false, Ok(()), status) {
+                Some(Told::Failed(text)) => assert!(text.contains("helper"), "{text}"),
+                other => panic!("{action:?}: {other:?}"),
+            }
         }
-        assert_eq!(failure(Action::Remove, Ok(()), NONE), None);
     }
 
     #[test]

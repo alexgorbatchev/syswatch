@@ -603,6 +603,8 @@ in `/var/run`. SysWatch and `syswatch procs tree` ask the installed helper first
 then one started for the session, then `ps`. Once it is installed, the settings offer
 **Reinstall helper**, which puts in the copy that comes with this app, and
 **Remove helper**, which stops and deletes it. The installed copy belongs to root.
+After each of these the settings tell whether it worked, until they are opened again;
+closing the password dialog changes nothing and tells nothing.
 
 ## Architecture
 
