@@ -510,7 +510,7 @@ impl<'a> Work<'a> {
 
 fn share(totals: &Totals) -> Share {
     let (text, tone) = match totals.cpu_pct {
-        Some(pct) => (format!("{pct:.0}%"), Tone::cpu(pct)),
+        Some(pct) => (format!("{pct:.0}%"), Tone::cpu_whole(pct)),
         None => ("n/a".into(), Tone::Muted),
     };
     Share {

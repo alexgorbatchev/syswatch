@@ -46,7 +46,7 @@ impl Span {
 
 pub(crate) fn cpu_span(pct: Option<f32>) -> Span {
     pct.map_or(Span::new("n/a", Tone::Muted), |pct| {
-        Span::new(format!("{pct:.0}%"), Tone::cpu(pct))
+        Span::new(format!("{pct:.0}%"), Tone::cpu_whole(pct))
     })
 }
 

@@ -9,6 +9,11 @@ pub const LABEL_ACTIVE: f32 = 10.0;
 /// Pressure at or above this percentage means work is being held up.
 pub const PRESSURE_HIGH: f32 = 10.0;
 
+/// A share as it is printed in whole percent, which rounds ties to even.
+fn shown(pct: f32) -> f32 {
+    pct.round_ties_even()
+}
+
 const KIB: f64 = 1024.0;
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -39,9 +44,15 @@ impl Tone {
         }
     }
 
-    /// Process label, by the row's whole-machine CPU.
+    /// A whole-machine CPU readout printed in whole percent, toned as it reads.
+    pub fn cpu_whole(pct: f32) -> Self {
+        Self::cpu(shown(pct))
+    }
+
+    /// Process label, by the row's whole-machine CPU as it is printed, in whole
+    /// percent, so a label never recedes beside "10%".
     pub fn label(pct: Option<f32>) -> Self {
-        match pct {
+        match pct.map(shown) {
             Some(pct) if pct >= CPU_WARN => Self::Critical,
             Some(pct) if pct >= LABEL_ACTIVE => Self::Primary,
             _ => Self::Idle,
@@ -84,7 +95,14 @@ mod tests {
         assert_eq!(Tone::cpu(29.9), Tone::Good);
         assert_eq!(Tone::cpu(30.0), Tone::Warn);
         assert_eq!(Tone::cpu(70.0), Tone::Critical);
-        assert_eq!(Tone::label(Some(9.9)), Tone::Idle);
+        assert_eq!(Tone::label(Some(9.4)), Tone::Idle);
+        // Labels and whole-percent readouts follow what is printed.
+        assert_eq!(format!("{:.0}%", 9.6_f32), "10%");
+        assert_eq!(Tone::label(Some(9.6)), Tone::Primary);
+        assert_eq!(Tone::label(Some(29.6)), Tone::Critical);
+        assert_eq!(Tone::cpu_whole(29.6), Tone::Warn);
+        assert_eq!(Tone::cpu_whole(29.4), Tone::Good);
+        assert_eq!(Tone::cpu(29.6), Tone::Good);
         assert_eq!(Tone::label(Some(10.0)), Tone::Primary);
         assert_eq!(Tone::label(Some(30.0)), Tone::Critical);
         assert_eq!(Tone::label(None), Tone::Idle);
