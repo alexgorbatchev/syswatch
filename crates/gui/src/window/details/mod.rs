@@ -292,6 +292,13 @@ pub(super) fn with(
             column()
                 .gap_2()
                 .children(command)
+                .children(facts::sessions(&state.sessions, cx).map(|sessions| {
+                    div()
+                        .id("group-sessions")
+                        .max_h(px(96.))
+                        .overflow_y_scroll()
+                        .child(sessions)
+                }))
                 .child(tree.flex_1().min_h_0())
         }
     };

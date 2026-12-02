@@ -1,21 +1,26 @@
 //! Live sessions associated with a selected local process.
 
+use std::collections::HashMap;
 use std::io;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use gpui::{Context, Task};
 use serde::Deserialize;
-use syswatch_core::collect::scrubbed;
+use syswatch_core::collect::{scrubbed, ProcTick};
 use syswatch_core::process_tree::{application, RowKey};
-use syswatch_core::procs::Details;
+use syswatch_core::procs::{Details, Kind};
 
 use crate::monitor::Monitor;
 
 const HELPER: &str = "syswatch-agent-sessions";
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(crate) struct Query {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Query(Vec<Target>);
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Target {
     harness: &'static str,
     pid: u32,
     started: u64,
@@ -46,48 +51,81 @@ impl Query {
         if monitor.status().is_some() || monitor.look().is_some() {
             return None;
         }
-        let RowKey::Process(pid, Some(started)) = details.key.as_ref()? else {
-            return None;
-        };
-        let process = monitor
-            .latest()?
-            .procs
-            .iter()
-            .find(|p| p.pid == *pid && p.start_time == Some(*started))?;
-        let harness = match application(process).1.to_ascii_lowercase().as_str() {
-            "claude" => "claude-code",
-            "codex" => "codex",
-            "agy" | "antigravity" => "agy",
-            _ => return None,
-        };
-        let started = started
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .ok()?
-            .as_secs();
-        Some(Self {
-            harness,
-            pid: *pid,
-            started,
-        })
+        Self::selected(details, &monitor.latest()?.procs)
     }
 
-    fn read(self) -> io::Result<Vec<Session>> {
+    fn selected(details: &Details, processes: &[ProcTick]) -> Option<Self> {
+        let mut targets = Vec::new();
+        if let Some(RowKey::Process(pid, Some(start))) = details.key {
+            let process = processes
+                .iter()
+                .find(|process| process.pid == pid && process.start_time == Some(start))?;
+            targets.push(Target::of(process)?);
+        } else if details.kind == Kind::Application {
+            let processes: HashMap<_, _> = processes.iter().map(|p| (p.pid, p)).collect();
+            targets.extend(details.tree.iter().filter_map(|row| {
+                let RowKey::Process(pid, Some(start)) = row.key else {
+                    return None;
+                };
+                let process = processes.get(&pid)?;
+                (process.start_time == Some(start)).then(|| Target::of(process))?
+            }));
+            targets.sort_unstable();
+            targets.dedup();
+        }
+        (!targets.is_empty()).then_some(Self(targets))
+    }
+
+    fn read(&self) -> io::Result<Vec<Session>> {
         let sibling = std::env::current_exe()?.with_file_name(HELPER);
         let output = Command::new(if sibling.is_file() {
             sibling.as_os_str()
         } else {
             HELPER.as_ref()
         })
-        .args([
-            self.harness,
-            &self.pid.to_string(),
-            &self.started.to_string(),
-        ])
+        .args(self.0.iter().flat_map(|target| {
+            [
+                target.harness.to_owned(),
+                target.pid.to_string(),
+                target.started.to_string(),
+            ]
+        }))
         .output()?;
         if !output.status.success() {
             return Err(io::Error::other("agent session lookup failed"));
         }
         decode(&output.stdout)
+    }
+}
+
+impl Target {
+    fn of(process: &ProcTick) -> Option<Self> {
+        fn harness(name: &str) -> Option<&'static str> {
+            match name.to_ascii_lowercase().trim_end_matches(".exe") {
+                "claude" => Some("claude-code"),
+                "codex" => Some("codex"),
+                "agy" | "antigravity" => Some("agy"),
+                _ => None,
+            }
+        }
+        // A CLI inside an app bundle retains its own session identity.
+        let executable = process
+            .exe
+            .as_deref()
+            .and_then(|exe| Path::new(exe).file_name());
+        let harness = executable
+            .and_then(|name| name.to_str())
+            .and_then(harness)
+            .or_else(|| harness(&application(process).1))?;
+        Some(Self {
+            harness,
+            pid: process.pid,
+            started: process
+                .start_time?
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .ok()?
+                .as_secs(),
+        })
     }
 }
 
@@ -116,16 +154,17 @@ impl Lookup {
         if self.query == query {
             return;
         }
-        self.query = query;
-        self.result = query.map(|_| Result::Loading);
+        self.query.clone_from(&query);
+        self.result = query.as_ref().map(|_| Result::Loading);
         self.task = query.map(|query| {
             cx.spawn(async move |this, cx| {
                 let background = cx.background_executor();
                 background.timer(Duration::from_millis(150)).await;
-                let result = background.spawn(async move { query.read() }).await;
+                let request = query.clone();
+                let result = background.spawn(async move { request.read() }).await;
                 let _ = this.update(cx, |this, cx| {
                     let lookup = get(this);
-                    if lookup.query == Some(query) {
+                    if lookup.query.as_ref() == Some(&query) {
                         lookup.result = Some(result.map_or(Result::Failed, Result::Found));
                         cx.notify();
                     }
@@ -138,6 +177,69 @@ impl Lookup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn process(pid: u32, ppid: u32, exe: &str) -> ProcTick {
+        ProcTick {
+            pid,
+            ppid,
+            name: Path::new(exe).file_name().unwrap().to_str().unwrap().into(),
+            exe: Some(exe.into()),
+            start_time: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(100)),
+            ..ProcTick::default()
+        }
+    }
+
+    #[test]
+    fn embedded_codex_uses_its_executable_identity() {
+        let codex = process(
+            2,
+            1,
+            "/Applications/ChatGPT.app/Contents/Frameworks/CodexCLI.app/Contents/MacOS/codex",
+        );
+        let details = Details {
+            key: Some(RowKey::Process(codex.pid, codex.start_time)),
+            ..Details::default()
+        };
+        let query = Query::selected(&details, &[codex]).expect("embedded Codex can be queried");
+        assert_eq!(
+            query.0[0],
+            Target {
+                harness: "codex",
+                pid: 2,
+                started: 100
+            }
+        );
+    }
+
+    #[test]
+    fn application_details_query_matching_member_processes() {
+        use syswatch_core::collect::Snapshot;
+        use syswatch_core::process_tree::{Forest, TreeState};
+        use syswatch_core::procs::ProcessTable;
+        use syswatch_core::tiers::Tiers;
+
+        let mut snap = Snapshot {
+            procs: vec![process(2, 1, "/bin/claude"), process(3, 2, "/bin/helper")],
+            ..Snapshot::default()
+        };
+        snap.cpu.per_core = vec![0.];
+        let forest = Forest::new(&snap);
+        let table = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut TreeState::default());
+        assert_eq!(table.details.kind, Kind::Application);
+        let query =
+            Query::selected(&table.details, &snap.procs).expect("Claude group can be queried");
+        assert_eq!(
+            query.0,
+            [Target {
+                harness: "claude-code",
+                pid: 2,
+                started: 100
+            }]
+        );
+
+        snap.procs[0].start_time = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(101));
+        assert!(Query::selected(&table.details, &snap.procs).is_none());
+    }
 
     #[test]
     fn session_data_is_decoded_and_scrubbed() {

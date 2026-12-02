@@ -32,7 +32,8 @@ func TestLinksLivePIDAndRejectsStaleStart(t *testing.T) {
 	}
 	var output bytes.Buffer
 	args := []string{string(watcher.HarnessClaudeCode), fmt.Sprint(pid), fmt.Sprint(start / 1000)}
-	if err := run(args, &output); err != nil {
+	batch := append(append([]string{}, args...), string(watcher.HarnessCodex), fmt.Sprint(math.MaxInt32), "1")
+	if err := run(batch, &output); err != nil {
 		t.Fatal(err)
 	}
 	var linked []session
@@ -42,7 +43,7 @@ func TestLinksLivePIDAndRejectsStaleStart(t *testing.T) {
 	if len(linked) != 1 || linked[0].ID != "test-session" || linked[0].Name != "Review the build" {
 		t.Fatalf("expected the session for PID %d, got %v", pid, linked)
 	}
-	found, err := sessions(ctx, watcher.HarnessClaudeCode, pid, start/1000-1)
+	found, err := sessions(ctx, []target{{watcher.HarnessClaudeCode, pid, start/1000 - 1}})
 	if err != nil || len(found) != 0 {
 		t.Fatalf("stale process start matched %v, %v", found, err)
 	}

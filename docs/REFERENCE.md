@@ -491,7 +491,8 @@ selected row is and uses. What is shown stays where it is as use changes.
   sample. Paths use one line and shorten at the start where space is limited. Point at
   a path for a button that copies it whole. Selecting a local Claude Code, Codex
   or Antigravity process shows the live sessions associated with its PID, including
-  their names and states where available. Antigravity infers ownership from the
+  their names and states where available. An application group shows sessions
+  matched to its member processes. Antigravity infers ownership from the
   workspace and recent activity. Codex can infer ownership from the workspace
   and timing when the session cannot be matched directly. Point at a session ID to
   copy it. The desktop package includes the lookup helper. For a source build,

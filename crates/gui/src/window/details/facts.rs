@@ -49,13 +49,11 @@ pub(super) fn all_known(details: &Details, state: &State, cx: &App) -> Div {
         .child(thumb(bar, px(0.)))
 }
 
-fn sessions(lookup: &Lookup, cx: &App) -> Option<Div> {
+pub(super) fn sessions(lookup: &Lookup, cx: &App) -> Option<Div> {
     let content = match lookup.result()? {
         Result::Loading => quiet("Looking up sessions…", cx),
         Result::Failed => quiet("Could not read local agent sessions", cx),
-        Result::Found(sessions) if sessions.is_empty() => {
-            quiet("No live sessions for this PID", cx)
-        }
+        Result::Found(sessions) if sessions.is_empty() => quiet("No live sessions matched", cx),
         Result::Found(sessions) => {
             column()
                 .gap_2()
