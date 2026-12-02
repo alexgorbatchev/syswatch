@@ -9,7 +9,8 @@
 //!
 //! **macOS**: runs a single lazily-started streaming `nettop -P -L 0 -s 2`
 //! subprocess that reports true per-process byte counters from kernel `ntstat`
-//! (no sudo) without paying the per-poll respawn cost of `-L 1`. If `nettop`
+//! (no sudo) without paying the per-poll respawn cost of `-L 1`, writing into
+//! a pseudo-terminal so each sample arrives as it is taken. If `nettop`
 //! is unavailable, falls back to connection-count attribution via `lsof`
 //! (`estimated = true`).
 //!
@@ -285,7 +286,7 @@ fn macos_streaming_worker(
             ],
         );
 
-        let Ok(mut child) = spawned else {
+        let Ok((child, output)) = spawned else {
             // nettop missing or blocked: emit a fallback estimate and wait.
             let net = latest_net.lock().map(|g| g.clone()).unwrap_or_default();
             if result_tx.send((compute_approx(&net), true)).is_err() {
@@ -298,22 +299,13 @@ fn macos_streaming_worker(
             continue;
         };
 
-        let Some(stdout) = child.stdout.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
-            if wait_or_stop(&stop, backoff) {
-                return;
-            }
-            backoff = (backoff * 2).min(STREAM_BACKOFF_MAX);
-            continue;
-        };
-
         if let Ok(mut slot) = child_slot.lock() {
             *slot = Some(child);
         }
 
         let mut disconnected = false;
-        let batches = drive_nettop_stream(BufReader::new(stdout), |rates| {
+        let quiet = quiet_for(&output, SAMPLE_SETTLE);
+        let batches = drive_nettop_stream(BufReader::new(output), quiet, |rates| {
             if result_tx.send((rates, false)).is_err() {
                 disconnected = true;
                 false
@@ -350,7 +342,16 @@ fn macos_streaming_worker(
     }
 }
 
-/// Spawn a long-running child whose stdout is read as a stream.
+/// Spawn a long-running child whose stdout is read as a stream, returning the
+/// child and the reading end of its output.
+///
+/// Stdout is a pseudo-terminal in raw mode. Into a pipe `nettop` writes in
+/// blocks: ten samples taken 2 s apart reached the reader at once, the oldest
+/// 18 s late. Into a terminal its output is line-buffered and every sample
+/// arrives as it is taken, at the same CPU cost (about 1.6% of one core on an
+/// M4 Pro either way). Raw mode keeps the bytes as written, without `\r\n`.
+/// Reading ends once the child and every copy of the terminal are gone, at end
+/// of file or with `EIO`, as Linux reports it.
 ///
 /// Stdin is a pipe that the returned `Child` keeps open until it is dropped.
 /// `nettop` watches stdin for keystrokes even in logging mode: on `/dev/null`
@@ -358,15 +359,96 @@ fn macos_streaming_worker(
 /// it, measured at about 1.4 cores on an M4 Pro, against under 2% of one core
 /// with an open pipe and the same sample cadence and counters.
 #[cfg(any(target_os = "macos", test))]
-fn spawn_stream(program: &str, args: &[&str]) -> std::io::Result<std::process::Child> {
+fn spawn_stream(
+    program: &str,
+    args: &[&str],
+) -> std::io::Result<(std::process::Child, std::fs::File)> {
     use std::process::{Command, Stdio};
 
-    Command::new(program)
+    let (reader, terminal) = open_raw_pty()?;
+    let child = Command::new(program)
         .args(args)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(Stdio::from(terminal))
         .stderr(Stdio::null())
-        .spawn()
+        .spawn()?;
+    Ok((child, reader))
+}
+
+/// A pseudo-terminal's controller and raw-mode terminal side, both closed on
+/// `exec` so only the descriptor a child is given keeps the terminal open.
+#[cfg(any(target_os = "macos", test))]
+fn open_raw_pty() -> std::io::Result<(std::fs::File, std::os::fd::OwnedFd)> {
+    use std::io::Error;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let (mut controller, mut terminal) = (-1, -1);
+    // SAFETY: both out-pointers refer to live `c_int`s; the name, termios and
+    // window-size arguments may be null.
+    let rc = unsafe {
+        libc::openpty(
+            &mut controller,
+            &mut terminal,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if rc != 0 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: `openpty` succeeded, so both descriptors are open and owned
+    // by nothing else.
+    let (controller, terminal) = unsafe {
+        (
+            OwnedFd::from_raw_fd(controller),
+            OwnedFd::from_raw_fd(terminal),
+        )
+    };
+    for fd in [&controller, &terminal] {
+        // SAFETY: `fd` is an open descriptor this function owns.
+        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            return Err(Error::last_os_error());
+        }
+    }
+    // SAFETY: `termios` is plain data that `tcgetattr` fills in before it is
+    // read, and `terminal` is an open terminal descriptor.
+    unsafe {
+        let mut termios: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(terminal.as_raw_fd(), &mut termios) != 0 {
+            return Err(Error::last_os_error());
+        }
+        libc::cfmakeraw(&mut termios);
+        if libc::tcsetattr(terminal.as_raw_fd(), libc::TCSANOW, &termios) != 0 {
+            return Err(Error::last_os_error());
+        }
+    }
+    Ok((std::fs::File::from(controller), terminal))
+}
+
+/// How long `nettop`'s output stays silent before the sample being read is
+/// taken as whole. Its rows come microseconds apart, its samples seconds.
+#[cfg(target_os = "macos")]
+const SAMPLE_SETTLE: Duration = Duration::from_millis(100);
+
+/// A check that `output` has nothing to read for `settle`. An error or a
+/// closed descriptor counts as not quiet, so the next read reports it.
+#[cfg(any(target_os = "macos", test))]
+fn quiet_for(output: &std::fs::File, settle: Duration) -> impl FnMut() -> bool + use<> {
+    use std::os::fd::AsRawFd;
+
+    let fd = output.as_raw_fd();
+    let timeout = libc::c_int::try_from(settle.as_millis()).unwrap_or(libc::c_int::MAX);
+    move || {
+        let mut poll = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `poll` is one live `pollfd`. The reader that owns `fd` is
+        // alive for every call, which only happens while it reads.
+        unsafe { libc::poll(&mut poll, 1, timeout) == 0 }
+    }
 }
 
 /// pid → cumulative (bytes_in, bytes_out) as `nettop` reports them.
@@ -391,9 +473,9 @@ fn nettop_clock(text: &str) -> Option<f64> {
 /// into per-sample counter batches, each at the time `nettop` took it.
 ///
 /// `nettop -L 0` repeats its CSV header (`time,,bytes_in,bytes_out,`) before
-/// each sample; blank lines and EOF also flush any pending batch. Into a pipe
-/// it writes in blocks, so several samples arrive at once, many seconds after
-/// they were taken: only the times on its rows tell how far apart they are.
+/// each sample; blank lines and EOF also flush any pending batch. Samples can
+/// still reach the reader unevenly, as they do in blocks through a pipe: only
+/// the times on its rows tell how far apart they were taken.
 #[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 struct NettopBatchAccumulator {
@@ -423,6 +505,11 @@ impl NettopBatchAccumulator {
         None
     }
 
+    /// Whether rows have been read that no batch has taken yet.
+    fn is_pending(&self) -> bool {
+        !self.current.is_empty()
+    }
+
     fn finish(&mut self) -> Option<(NettopCounters, f64)> {
         if self.current.is_empty() {
             self.started_at = None;
@@ -442,77 +529,97 @@ struct NettopRateDelta {
     prev: Option<(NettopCounters, f64)>,
 }
 
+/// Batches taken closer together than this are parts of one `nettop` sample,
+/// split by a pause in its output; samples are `-s 2` seconds apart.
+#[cfg(any(target_os = "macos", test))]
+const ONE_SAMPLE: f64 = 1.;
+
 #[cfg(any(target_os = "macos", test))]
 impl NettopRateDelta {
-    fn update(&mut self, cur: NettopCounters, at: f64) -> HashMap<u32, (f64, f64)> {
-        let out = match self.prev.take() {
-            Some((prev, prev_at)) => {
-                // Past midnight the clock starts over.
-                let dt = match at - prev_at {
-                    dt if dt < 0. => dt + 86_400.,
-                    dt => dt,
-                };
-                if dt <= 0. {
-                    // Two batches at one time tell no rate.
-                    self.prev = Some((cur, at));
-                    return HashMap::new();
-                }
-                let rates: HashMap<u32, (f64, f64)> = cur
-                    .iter()
-                    .filter_map(|(pid, &(rx, tx))| {
-                        // PIDs without a previous sample wait a round;
-                        // saturating_sub absorbs pid-reuse counter resets.
-                        let &(prx, ptx) = prev.get(pid)?;
-                        Some((
-                            *pid,
-                            (
-                                rx.saturating_sub(prx) as f64 / dt,
-                                tx.saturating_sub(ptx) as f64 / dt,
-                            ),
-                        ))
-                    })
-                    .collect();
-                cap_top_rates(rates)
-            }
-            None => HashMap::new(),
+    /// Rates since the previous sample, or `None` when `cur` continues the
+    /// previous sample, whose counters it then completes.
+    fn update(&mut self, cur: NettopCounters, at: f64) -> Option<HashMap<u32, (f64, f64)>> {
+        let Some((mut prev, prev_at)) = self.prev.take() else {
+            self.prev = Some((cur, at));
+            return Some(HashMap::new());
         };
+        // Past midnight the clock starts over.
+        let dt = match at - prev_at {
+            dt if dt < 0. => dt + 86_400.,
+            dt => dt,
+        };
+        if dt < ONE_SAMPLE {
+            prev.extend(cur);
+            self.prev = Some((prev, prev_at));
+            return None;
+        }
+        let rates: HashMap<u32, (f64, f64)> = cur
+            .iter()
+            .filter_map(|(pid, &(rx, tx))| {
+                // PIDs without a previous sample wait a round;
+                // saturating_sub absorbs pid-reuse counter resets.
+                let &(prx, ptx) = prev.get(pid)?;
+                Some((
+                    *pid,
+                    (
+                        rx.saturating_sub(prx) as f64 / dt,
+                        tx.saturating_sub(ptx) as f64 / dt,
+                    ),
+                ))
+            })
+            .collect();
         self.prev = Some((cur, at));
-        out
+        Some(cap_top_rates(rates))
     }
 }
 
 /// Drive a streaming `nettop` CSV reader, invoking `on_rates` after every
-/// completed batch. Returning `false` from `on_rates` stops reading early.
+/// completed sample. Returning `false` from `on_rates` stops reading early.
 /// Returns the number of batches processed.
+///
+/// `nettop` ends a sample with nothing: only the next sample's header, a whole
+/// interval later, would close it. So when everything read so far is used up
+/// mid-batch, `quiet` is asked whether more output is coming; `true` (nothing
+/// arrived for a moment) closes the batch as soon as its rows are in.
 #[cfg(any(target_os = "macos", test))]
-fn drive_nettop_stream<R, FOut>(mut reader: R, mut on_rates: FOut) -> usize
+fn drive_nettop_stream<R, FQuiet, FOut>(
+    mut reader: std::io::BufReader<R>,
+    mut quiet: FQuiet,
+    mut on_rates: FOut,
+) -> usize
 where
-    R: BufRead,
+    R: std::io::Read,
+    FQuiet: FnMut() -> bool,
     FOut: FnMut(HashMap<u32, (f64, f64)>) -> bool,
 {
     let mut acc = NettopBatchAccumulator::default();
     let mut delta = NettopRateDelta::default();
     let mut line = String::new();
     let mut batches = 0usize;
+    let mut take = |(counters, at), batches: &mut usize| {
+        *batches += 1;
+        delta.update(counters, at).is_none_or(&mut on_rates)
+    };
 
     loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                if let Some((counters, at)) = acc.push_line(&line) {
-                    batches += 1;
-                    if !on_rates(delta.update(counters, at)) {
-                        return batches;
-                    }
-                }
+        let flushed = if reader.buffer().is_empty() && acc.is_pending() && quiet() {
+            acc.finish()
+        } else {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => acc.push_line(&line),
+            }
+        };
+        if let Some(batch) = flushed {
+            if !take(batch, &mut batches) {
+                return batches;
             }
         }
     }
 
-    if let Some((counters, at)) = acc.finish() {
-        batches += 1;
-        let _ = on_rates(delta.update(counters, at));
+    if let Some(batch) = acc.finish() {
+        take(batch, &mut batches);
     }
 
     batches
@@ -707,6 +814,10 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
+    fn never_quiet() -> bool {
+        false
+    }
+
     fn parse_nettop(text: &str) -> NettopCounters {
         let mut acc = NettopBatchAccumulator::default();
         for line in text.lines() {
@@ -762,14 +873,58 @@ mod tests {
         let script = "exec 3<&0; cat <&3 >/dev/null & c=$!; sleep 0.3; \
                       if kill -0 $c 2>/dev/null; then echo open; else echo closed; fi; \
                       kill $c 2>/dev/null";
-        let mut child = spawn_stream("sh", &["-c", script]).expect("spawn sh");
+        let (mut child, output) = spawn_stream("sh", &["-c", script]).expect("spawn sh");
         let mut line = String::new();
-        std::io::BufReader::new(child.stdout.take().expect("stdout"))
+        std::io::BufReader::new(output)
             .read_line(&mut line)
             .expect("read");
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(line.trim(), "open");
+    }
+
+    /// Reads every line of `output` until end of file or the `EIO` Linux
+    /// reports once no process holds the terminal.
+    fn read_until_closed(output: std::fs::File) -> Vec<u8> {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        let mut buf = [0u8; 256];
+        let mut output = output;
+        while let Ok(n @ 1..) = output.read(&mut buf) {
+            bytes.extend_from_slice(&buf[..n]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn stream_child_writes_to_a_raw_terminal() {
+        // nettop buffers whole blocks into a pipe; on a terminal it writes each
+        // line as it goes. Raw mode passes the bytes through without `\r\n`.
+        let (mut child, output) =
+            spawn_stream("sh", &["-c", "if [ -t 1 ]; then printf 'tty\\na\\n'; fi"])
+                .expect("spawn sh");
+        let bytes = read_until_closed(output);
+        let _ = child.wait();
+        assert_eq!(String::from_utf8_lossy(&bytes), "tty\na\n");
+    }
+
+    #[test]
+    fn stream_child_lines_arrive_while_it_still_runs() {
+        // Perl's stdout, like nettop's, is line-buffered only on a terminal: into
+        // a pipe this line would wait for the child to exit 30 s later.
+        let (mut child, output) =
+            spawn_stream("perl", &["-e", "print qq(ready\\n); sleep 30"]).expect("spawn perl");
+        let (tx, rx) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = std::io::BufReader::new(output).read_line(&mut line);
+            let _ = tx.send(line);
+        });
+        let line = rx.recv_timeout(Duration::from_secs(10));
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = reader.join();
+        assert_eq!(line.as_deref().map(str::trim), Ok("ready"));
     }
 
     // ── streaming nettop parser & rate delta ────────────────────────
@@ -835,10 +990,14 @@ time,,bytes_in,bytes_out,
         // The whole stream arrives at once, as nettop writes into a pipe in
         // blocks: the times on its rows put the batches 2 seconds apart.
         let mut emitted = Vec::new();
-        let batches = drive_nettop_stream(Cursor::new(stream.as_bytes()), |rates| {
-            emitted.push(rates);
-            true
-        });
+        let batches = drive_nettop_stream(
+            std::io::BufReader::new(Cursor::new(stream.as_bytes())),
+            never_quiet,
+            |rates| {
+                emitted.push(rates);
+                true
+            },
+        );
 
         assert_eq!(batches, 3);
         assert_eq!(emitted.len(), 3);
@@ -857,7 +1016,11 @@ time,,bytes_in,bytes_out,
         assert!((emitted[2][&300].1 - 500.0).abs() < 0.01);
 
         // Returning false from callback stops streaming immediately after batch 1.
-        let stopped_after = drive_nettop_stream(Cursor::new(stream.as_bytes()), |_| false);
+        let stopped_after = drive_nettop_stream(
+            std::io::BufReader::new(Cursor::new(stream.as_bytes())),
+            never_quiet,
+            |_| false,
+        );
         assert_eq!(stopped_after, 1);
     }
 
@@ -876,12 +1039,115 @@ time,,bytes_in,bytes_out,
     fn nettop_rates_span_midnight_and_need_time_to_pass() {
         let batch = |bytes: u64| HashMap::from([(7u32, (bytes, 0u64))]);
         let mut delta = NettopRateDelta::default();
-        assert!(delta.update(batch(0), 86_399.).is_empty());
+        assert_eq!(delta.update(batch(0), 86_399.), Some(HashMap::new()));
         // One second before midnight to one after: 2 seconds.
-        assert_eq!(delta.update(batch(4000), 1.)[&7], (2000., 0.));
+        assert_eq!(delta.update(batch(4000), 1.).unwrap()[&7], (2000., 0.));
         // A batch at the same time tells nothing, and the next is measured from it.
-        assert!(delta.update(batch(9000), 1.).is_empty());
-        assert_eq!(delta.update(batch(13_000), 3.)[&7], (2000., 0.));
+        assert_eq!(delta.update(batch(9000), 1.), None);
+        assert_eq!(delta.update(batch(13_000), 3.).unwrap()[&7], (2000., 0.));
+    }
+
+    #[test]
+    fn nettop_sample_split_by_a_pause_completes_the_previous_one() {
+        let mut delta = NettopRateDelta::default();
+        let _ = delta.update(HashMap::from([(1, (0, 0)), (2, (0, 0))]), 10.);
+        // A sample split in two, the second part a few microseconds later:
+        // only its first part is rated, the second completes its counters.
+        let first = delta.update(HashMap::from([(1, (2000, 0))]), 12.);
+        assert_eq!(first, Some(HashMap::from([(1, (1000., 0.))])));
+        assert_eq!(
+            delta.update(HashMap::from([(2, (4000, 0))]), 12.000_01),
+            None
+        );
+        // The next sample is measured from the whole of it.
+        let next = delta.update(HashMap::from([(1, (2000, 0)), (2, (6000, 0))]), 14.);
+        assert_eq!(next, Some(HashMap::from([(1, (0., 0.)), (2, (1000., 0.))])));
+    }
+
+    /// Hands out `stream` a line per read, counting the reads in `read`.
+    struct LineByLine {
+        lines: std::collections::VecDeque<String>,
+        read: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl std::io::Read for LineByLine {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some(line) = self.lines.pop_front() else {
+                return Ok(0);
+            };
+            self.read.set(self.read.get() + 1);
+            buf[..line.len()].copy_from_slice(line.as_bytes());
+            Ok(line.len())
+        }
+    }
+
+    type Rates = HashMap<u32, (f64, f64)>;
+
+    /// Drives `stream` with output that pauses after the given lines,
+    /// returning how many lines were read when each sample was rated.
+    fn rate_with_pauses(stream: &str, pauses: &[usize]) -> (usize, Vec<(usize, Rates)>) {
+        let read = std::rc::Rc::new(std::cell::Cell::new(0));
+        let reader = LineByLine {
+            lines: stream.split_inclusive('\n').map(String::from).collect(),
+            read: read.clone(),
+        };
+        let mut rated = Vec::new();
+        let batches = drive_nettop_stream(
+            std::io::BufReader::new(reader),
+            || pauses.contains(&read.get()),
+            |rates| {
+                rated.push((read.get(), rates));
+                true
+            },
+        );
+        (batches, rated)
+    }
+
+    #[test]
+    fn nettop_sample_is_rated_once_its_output_pauses() {
+        // nettop ends a sample with nothing, so without the pause each one would
+        // wait a whole interval for the next header.
+        let stream = "time,,bytes_in,bytes_out,\n10:00:00.1,curl.100,1000,0,\n\
+                      time,,bytes_in,bytes_out,\n10:00:02.1,curl.100,5000,0,\n\
+                      time,,bytes_in,bytes_out,\n";
+        let (batches, rated) = rate_with_pauses(stream, &[2, 4]);
+        assert_eq!(batches, 2);
+        assert_eq!(
+            rated,
+            [
+                (2, HashMap::new()),
+                (4, HashMap::from([(100, (2000., 0.))]))
+            ]
+        );
+    }
+
+    #[test]
+    fn nettop_sample_split_by_a_pause_is_rated_whole() {
+        // A pause between two rows of one sample: the next sample is measured
+        // against both of them.
+        let stream = "time,,bytes_in,bytes_out,\n10:00:00.1,curl.100,1000,0,\n\
+                      10:00:00.100001,ssh.200,0,0,\n\
+                      time,,bytes_in,bytes_out,\n10:00:02.1,curl.100,5000,0,\n\
+                      10:00:02.100001,ssh.200,400,0,\n";
+        let (batches, rated) = rate_with_pauses(stream, &[2]);
+        assert_eq!(batches, 3);
+        assert_eq!(
+            rated,
+            [
+                (2, HashMap::new()),
+                (6, HashMap::from([(100, (2000., 0.)), (200, (200., 0.))]))
+            ]
+        );
+    }
+
+    #[test]
+    fn quiet_output_is_one_with_nothing_to_read() {
+        let (reader, terminal) = open_raw_pty().expect("pty");
+        let mut quiet = quiet_for(&reader, Duration::from_millis(10));
+        assert!(quiet());
+        let mut terminal = std::fs::File::from(terminal);
+        std::io::Write::write_all(&mut terminal, b"row\n").expect("write");
+        assert!(!quiet());
     }
 
     #[test]
