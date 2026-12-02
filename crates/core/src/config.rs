@@ -78,10 +78,22 @@ impl Default for HistorySettings {
     }
 }
 
+/// Which appearance to use for the desktop app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    Light,
+    Dark,
+    #[default]
+    #[serde(other)]
+    System,
+}
+
 /// What people set.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub theme: ThemePreference,
     pub history: HistorySettings,
     /// How wide the details are beside a list, where that was changed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -155,6 +167,7 @@ mod tests {
         let file = SettingsFile::new(directory.path().join("new/settings.json"));
         assert_eq!(file.load().unwrap(), Settings::default());
         let settings = Settings {
+            theme: ThemePreference::Dark,
             history: HistorySettings {
                 every_secs: 10,
                 keep_secs: 900,
@@ -167,6 +180,8 @@ mod tests {
             },
         };
         file.save(&settings).unwrap();
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        assert!(text.contains(r#""theme": "dark""#));
         assert_eq!(file.load().unwrap(), settings);
         file.save(&Settings::default()).unwrap();
         let text = std::fs::read_to_string(file.path()).unwrap();
@@ -174,6 +189,10 @@ mod tests {
         assert_eq!(file.load().unwrap(), Settings::default());
         assert!(SettingsFile::of_user()
             .is_none_or(|file| file.path().ends_with("syswatch/settings.json")));
+        std::fs::write(file.path(), r#"{"theme":"future","details_width":480}"#).unwrap();
+        let settings = file.load().unwrap();
+        assert_eq!(settings.theme, ThemePreference::System);
+        assert_eq!(settings.details_width, Some(480));
     }
 
     #[test]
@@ -185,8 +204,12 @@ mod tests {
             r#"{"history":{"every_secs":0,"keep_secs":999999999},"other":1}"#,
         )
         .unwrap();
-        let history = file.load().unwrap().history;
-        assert_eq!((history.every_secs, history.keep_secs), (1, 3600));
+        let settings = file.load().unwrap();
+        assert_eq!(settings.theme, ThemePreference::System);
+        assert_eq!(
+            (settings.history.every_secs, settings.history.keep_secs),
+            (1, 3600)
+        );
         std::fs::write(file.path(), "{").unwrap();
         assert!(file.load().is_err());
         assert!(SettingsFile::new(directory.path()).load().is_err());

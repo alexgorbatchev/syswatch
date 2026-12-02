@@ -1,7 +1,8 @@
-//! Colours, from Ely's palette for the system's appearance.
+//! Colours from Ely's palette for the chosen appearance.
 
 use ely_core::theme::{ActiveTheme as _, Mix as _, Mode, Palette, Theme as Ely};
 use gpui::{App, Hsla, WindowAppearance};
+use syswatch_core::config::ThemePreference;
 use syswatch_core::tone::Tone;
 
 use crate::FONT;
@@ -108,6 +109,30 @@ pub fn init(cx: &mut App) {
 /// Match the system's light or dark appearance.
 pub fn follow(appearance: WindowAppearance, cx: &mut App) {
     Ely::set_mode_now(mode(appearance), cx);
+}
+
+/// Apply a saved choice to the app palette and the native window chrome.
+pub(crate) fn set_preference(preference: ThemePreference, cx: &mut App) {
+    let appearance = forced_appearance(preference);
+    cx.set_window_appearance(appearance);
+    follow(appearance.unwrap_or_else(|| cx.window_appearance()), cx);
+}
+
+/// On a platform appearance change, keep any explicit user choice.
+pub(crate) fn appearance_changed(
+    preference: ThemePreference,
+    appearance: WindowAppearance,
+    cx: &mut App,
+) {
+    follow(forced_appearance(preference).unwrap_or(appearance), cx);
+}
+
+fn forced_appearance(preference: ThemePreference) -> Option<WindowAppearance> {
+    match preference {
+        ThemePreference::Light => Some(WindowAppearance::Light),
+        ThemePreference::Dark => Some(WindowAppearance::Dark),
+        ThemePreference::System => None,
+    }
 }
 
 /// The palette shown.

@@ -3,11 +3,12 @@
 use std::time::Duration;
 
 use gpui::{px, Context, Pixels, Task};
-use syswatch_core::config::{HistorySettings, Settings, SettingsFile};
+use syswatch_core::config::{HistorySettings, Settings, SettingsFile, ThemePreference};
 use syswatch_core::order::{HostSort, Sort};
 use syswatch_core::process_tree::display_path;
 
 use crate::layout::SIDEBAR;
+use crate::theme;
 
 /// What is dragged is saved once it rests for so long.
 const REST: Duration = Duration::from_millis(500);
@@ -51,6 +52,17 @@ impl Preferences {
 
     pub fn history(&self) -> HistorySettings {
         self.settings.history
+    }
+
+    pub fn theme(&self) -> ThemePreference {
+        self.settings.theme
+    }
+
+    pub fn set_theme(&mut self, theme: ThemePreference, cx: &mut Context<Self>) {
+        self.settings.theme = theme;
+        self.save();
+        theme::set_preference(theme, cx);
+        cx.notify();
     }
 
     /// What is wrong with the file.

@@ -6,13 +6,42 @@ use ely_core::overlays::Dialog;
 use ely_core::primitives::Severity;
 use ely_core::theme::ControlSize;
 use gpui::{div, prelude::*, App, Entity, FontWeight, IntoElement};
-use syswatch_core::config::HistorySettings;
+use syswatch_core::config::{HistorySettings, ThemePreference};
 
 use super::MainWindow;
 use crate::components::message;
 use crate::preferences::Preferences;
 
 const MIB: u64 = 1024 * 1024;
+const THEMES: [(ThemePreference, &str, &str); 3] = [
+    (ThemePreference::System, "system", "System"),
+    (ThemePreference::Light, "light", "Light"),
+    (ThemePreference::Dark, "dark", "Dark"),
+];
+
+fn theme_choice(preferences: &Entity<Preferences>, cx: &App) -> SegmentedControl {
+    let chosen = preferences.read(cx).theme();
+    let selected = THEMES
+        .iter()
+        .find(|(theme, _, _)| *theme == chosen)
+        .unwrap()
+        .1;
+    let preferences = preferences.clone();
+    THEMES
+        .into_iter()
+        .fold(
+            SegmentedControl::new("theme", selected).size(ControlSize::Sm),
+            |control, (_, value, label)| control.segment(value, label, None),
+        )
+        .on_change(move |picked, _, cx| {
+            if let Some((theme, _, _)) = THEMES
+                .iter()
+                .find(|(_, value, _)| *value == picked.as_ref())
+            {
+                preferences.update(cx, |preferences, cx| preferences.set_theme(*theme, cx));
+            }
+        })
+}
 
 fn every(seconds: u64) -> String {
     format!("{seconds} s")
@@ -32,7 +61,7 @@ fn estimate(machines: &[(String, Option<u64>)]) -> String {
     let total = known.iter().sum::<u64>() / MIB + 1;
     match (machines, known.len()) {
         (_, 0) => "The memory this takes is known after the first sample.".into(),
-        ([(name, _)], _) => format!("Takes about {total} MB of memory for {name}."),
+        ([(name, _)], _) => format!("Uses about {total} MB for {name}."),
         (_, 1) => format!("Takes about {total} MB of memory for the computer measured so far."),
         (_, measured) => format!("Takes about {total} MB of memory for {measured} computers."),
     }
@@ -89,41 +118,48 @@ pub(super) fn dialog(
             .broken()
             .map(|error| InlineMessage::new(Severity::Danger, error.to_owned())),
     )
+    .child(row("Theme", theme_choice(preferences, cx)))
     .child(
         div()
-            .font_weight(FontWeight::BOLD)
-            .child("History for looking back"),
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child("History for looking back"),
+            )
+            .child(row(
+                "Record every",
+                choice(
+                    "history-every",
+                    &HistorySettings::EVERY,
+                    history.every_secs,
+                    every,
+                    |history, every_secs| HistorySettings {
+                        every_secs,
+                        ..history
+                    },
+                ),
+            ))
+            .child(row(
+                "Keep",
+                choice(
+                    "history-keep",
+                    &HistorySettings::KEEP,
+                    history.keep_secs,
+                    keep,
+                    |history, keep_secs| HistorySettings {
+                        keep_secs,
+                        ..history
+                    },
+                ),
+            ))
+            .child(message(
+                format!("{} Never written to disk.", estimate(machines)),
+                cx,
+            )),
     )
-    .child(row(
-        "Record every",
-        choice(
-            "history-every",
-            &HistorySettings::EVERY,
-            history.every_secs,
-            every,
-            |history, every_secs| HistorySettings {
-                every_secs,
-                ..history
-            },
-        ),
-    ))
-    .child(row(
-        "Keep",
-        choice(
-            "history-keep",
-            &HistorySettings::KEEP,
-            history.keep_secs,
-            keep,
-            |history, keep_secs| HistorySettings {
-                keep_secs,
-                ..history
-            },
-        ),
-    ))
-    .child(message(
-        format!("{} Never written to disk.", estimate(machines)),
-        cx,
-    ))
     .children(path.map(|path| message(format!("Settings are saved in {path}"), cx)))
     .action(|close| {
         Button::new("settings-done", "Done")
@@ -141,7 +177,7 @@ mod tests {
         let machine = |name: &str, bytes| (name.to_owned(), bytes);
         assert_eq!(
             estimate(&[machine("box", Some(24 * MIB))]),
-            "Takes about 25 MB of memory for box."
+            "Uses about 25 MB for box."
         );
         assert_eq!(
             estimate(&[machine("box", Some(24 * MIB)), machine("web", None)]),

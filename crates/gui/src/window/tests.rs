@@ -726,10 +726,65 @@ fn colours_follow_the_system(cx: &mut TestAppContext) {
         (WindowAppearance::Dark, Mode::Dark),
         (WindowAppearance::Light, Mode::Light),
     ] {
-        cx.update(|_, cx| theme::follow(appearance, cx));
+        cx.update(|_, cx| {
+            use syswatch_core::config::ThemePreference;
+            theme::appearance_changed(ThemePreference::System, appearance, cx)
+        });
         cx.run_until_parked();
         assert_eq!(cx.update(|_, cx| cx.theme().mode()), mode);
     }
+    cx.update(|_, cx| {
+        use syswatch_core::config::ThemePreference;
+        theme::appearance_changed(ThemePreference::Dark, WindowAppearance::Light, cx);
+    });
+    assert_eq!(cx.update(|_, cx| cx.theme().mode()), Mode::Dark);
+}
+
+#[gpui::test]
+fn theme_can_be_changed_from_settings(cx: &mut TestAppContext) {
+    use ely_core::theme::Mode;
+    use syswatch_core::config::{SettingsFile, ThemePreference};
+
+    fn open<'a>(
+        cx: &'a mut TestAppContext,
+        file: &SettingsFile,
+    ) -> (Entity<MainWindow>, &'a mut VisualTestContext) {
+        let hosts = cx.new(|_| no_hosts());
+        let monitor = cx.new(|_| Monitor::default());
+        let preferences = cx.new(|_| Preferences::new(Some(file.clone())));
+        cx.add_window_view(|window, cx| MainWindow::new(monitor, hosts, preferences, window, cx))
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let file = SettingsFile::new(folder.path().join("syswatch/settings.json"));
+    cx.update(|cx| crate::init(cx).unwrap());
+    let choose = |key, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(key).expect(key);
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.run_until_parked();
+    };
+    let settings = |view: &Entity<MainWindow>, cx: &mut VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.run(Command::Settings, window, cx)
+        });
+        cx.run_until_parked();
+    };
+
+    let (view, window) = open(cx, &file);
+    settings(&view, window);
+    choose("segment dark", window);
+    assert_eq!(window.update(|_, cx| cx.theme().mode()), Mode::Dark);
+    assert_eq!(file.load().unwrap().theme, ThemePreference::Dark);
+    window.update(|window, _| window.remove_window());
+
+    let (reopened, window) = open(cx, &file);
+    assert_eq!(window.update(|_, cx| cx.theme().mode()), Mode::Dark);
+    settings(&reopened, window);
+    choose("segment light", window);
+    assert_eq!(window.update(|_, cx| cx.theme().mode()), Mode::Light);
+    assert_eq!(file.load().unwrap().theme, ThemePreference::Light);
+    choose("segment system", window);
+    assert!(window.update(|_, cx| cx.theme().mode() == theme::mode(cx.window_appearance())));
+    assert_eq!(file.load().unwrap().theme, ThemePreference::System);
 }
 
 #[gpui::test]

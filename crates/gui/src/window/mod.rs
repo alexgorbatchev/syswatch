@@ -145,8 +145,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe_window_appearance(window, |_, window, cx| {
-            theme::follow(window.appearance(), cx);
+        theme::set_preference(preferences.read(cx).theme(), cx);
+        cx.observe_window_appearance(window, |this, window, cx| {
+            theme::appearance_changed(this.preferences.read(cx).theme(), window.appearance(), cx);
         })
         .detach();
         cx.observe(&hosts, |this, _, cx| {

@@ -167,9 +167,13 @@ fn main() -> anyhow::Result<()> {
             name if name.starts_with("all-hosts") => fleet.clone(),
             _ => hosts.clone(),
         };
-        // States share the settings, so this is not kept there.
-        let width_of_its_own = steps.iter().any(|step| matches!(step, Do::Width(_)));
-        let file = (!width_of_its_own).then(|| settings.clone());
+        let file = if steps.iter().any(|step| matches!(step, Do::Width(_))) {
+            None
+        } else if name.starts_with("settings-picked-") {
+            Some(SettingsFile::new(home.join(name).join("settings.json")))
+        } else {
+            Some(settings.clone())
+        };
         let preferences = cx.update(|cx| cx.new(|_| Preferences::new(file)));
         let set = preferences.clone();
         let root = if steps.iter().any(|step| matches!(step, Do::Past)) {
@@ -628,6 +632,18 @@ fn states() -> Vec<State> {
         ("shortcuts", dark, LARGE, vec![Run(Command::Shortcuts)]),
         ("settings", dark, LARGE, vec![Run(Command::Settings)]),
         ("settings-light", light, LARGE, vec![Run(Command::Settings)]),
+        (
+            "settings-picked-light",
+            dark,
+            LARGE,
+            vec![Run(Command::Settings), Pick(817., 344.)],
+        ),
+        (
+            "settings-picked-dark",
+            light,
+            LARGE,
+            vec![Run(Command::Settings), Pick(868., 344.)],
+        ),
         (
             "settings-smallest",
             dark,

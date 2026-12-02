@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 22:12
+last_modified: 2026-12-01 22:16
 status: current
 ---
 
@@ -275,6 +275,10 @@ samples taken while sampling is paused do not exist.
 
 ## Configuration
 
+In **Settings**, choose **System**, **Light**, or **Dark** under **Theme**.
+System follows the computer’s appearance and is the default. The choice takes effect
+immediately and is saved in `settings.json`.
+
 Configuration files are in `syswatch` in `$XDG_CONFIG_HOME`, which is `~/.config`
 unless set to an absolute path, on Linux and on macOS alike:
 
@@ -284,8 +288,8 @@ unless set to an absolute path, on Linux and on macOS alike:
 | `~/.config/syswatch/hosts.json` | Saved hosts; never a password or passphrase |
 
 Both are written only when you change something in the app, and are readable only by
-you. A file that cannot be read is never written over. A value in `settings.json` that
-is not offered counts as the nearest one that is:
+you. A file that cannot be read is never written over. History intervals in
+`settings.json` are rounded to the nearest offered choice.
 
 ```json
 {
