@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 21:12
+last_modified: 2026-12-01 21:25
 status: current
 ---
 
@@ -322,9 +322,10 @@ kind build on each other. The background fades over five seconds.
   amber from 30% and red from 70%.
 - **Memory** is resident memory summed over the row, gray below 1 GB (1024³ bytes).
   Units advance by 1024, through EB.
+- **Network** and **Disk**, in the app, show each row's combined transfer rate (download plus upload, or read plus write), gray below 1 KB/s, beside a two-colour mirrored line matching the Overview cards (download/read above, upload/write below). Clicking either header sorts every level by that rate without changing default CPU/memory tiers; exact per-direction numbers appear in details.
 - The lines beside CPU and memory are the past of every row, open or not, over the same
   time as [charts](#charts) and on a square-root scale of the machine. Idle rows and memory under 1 GB draw them in gray.
-  Windows too narrow for names and lines leave the lines out.
+  As a window narrows, bandwidth lines hide first, then CPU and memory lines, then bandwidth values so names stay readable.
 
 Point at the (i) beside any app column heading for its explanation. Thin vertical
 lines separate the measurements and continue through section headings. **Name** and

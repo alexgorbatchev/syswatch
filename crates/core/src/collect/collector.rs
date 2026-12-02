@@ -45,6 +45,7 @@ impl Probes {
     };
     /// Everything the app shows.
     pub const APP: Self = Self {
+        process_network: true,
         power: true,
         ..Self::PROCESSES
     };

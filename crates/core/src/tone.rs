@@ -9,6 +9,7 @@ pub const LABEL_ACTIVE: f32 = 10.0;
 /// Pressure at or above this percentage means work is being held up.
 pub const PRESSURE_HIGH: f32 = 10.0;
 
+const KIB: f64 = 1024.0;
 const GIB: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,6 +57,15 @@ impl Tone {
         }
     }
 
+    /// Transfer rates under 1 KiB/s recede.
+    pub fn rate(bytes_per_sec: f64) -> Self {
+        if bytes_per_sec < KIB {
+            Self::Muted
+        } else {
+            Self::Primary
+        }
+    }
+
     pub fn pressure(pct: f32) -> Self {
         if pct >= PRESSURE_HIGH {
             Self::Critical
@@ -80,6 +90,8 @@ mod tests {
         assert_eq!(Tone::label(None), Tone::Idle);
         assert_eq!(Tone::memory(GIB - 1), Tone::Muted);
         assert_eq!(Tone::memory(GIB), Tone::Memory);
+        assert_eq!(Tone::rate(KIB - 0.1), Tone::Muted);
+        assert_eq!(Tone::rate(KIB), Tone::Primary);
         assert_eq!(Tone::pressure(9.9), Tone::Primary);
         assert_eq!(Tone::pressure(10.0), Tone::Critical);
     }

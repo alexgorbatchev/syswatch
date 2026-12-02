@@ -58,6 +58,54 @@ impl Machine {
                 .checkout
                 .map(|checkout| format!("{checkout}/{within}")),
         };
+        let (net_rx, net_tx, disk_read, disk_write) = match name {
+            "firefox" => (
+                Some(f64::from(
+                    420_000. * (1. + wave(look, pid) * 0.5 + noise(look, pid).abs() * 0.6),
+                )),
+                Some(f64::from(95_000. * (1. + wave(look + 3, pid) * 0.4))),
+                f64::from(180_000. * (1. + noise(look, pid).abs())),
+                f64::from(90_000. * (1. + wave(look, pid) * 0.4).max(0.)),
+            ),
+            "Isolated Web Co" => (
+                Some(f64::from(65_000. * (1. + wave(look, pid) * 0.6).max(0.))),
+                Some(f64::from(18_000. * (1. + noise(look, pid).abs() * 0.5))),
+                0.,
+                f64::from(cpu) * 4_000.,
+            ),
+            "claude" | "codex" => (
+                Some(f64::from(140_000. * (1. + wave(look, pid) * 0.5).max(0.))),
+                Some(f64::from(48_000. * (1. + noise(look, pid).abs() * 0.8))),
+                f64::from(35_000. * (1. + wave(look, pid) * 0.5).max(0.)),
+                f64::from(12_000. * (1. + noise(look, pid).abs())),
+            ),
+            "python3" => (
+                Some(f64::from(24_000. * (1. + wave(look, pid) * 0.4).max(0.))),
+                Some(f64::from(8_000. * (1. + noise(look, pid).abs()))),
+                f64::from(cpu) * 140_000.,
+                f64::from(cpu) * 55_000.,
+            ),
+            "chrome-headless" | "bun" | "rustc" | "esbuild" | "vite" => (
+                Some(f64::from(cpu) * 2_200.),
+                Some(f64::from(cpu) * 900.),
+                f64::from(cpu) * 42_000.,
+                f64::from(cpu) * 95_000.,
+            ),
+            "postgres" | "redis-server" | "dockerd" => (
+                Some(f64::from(85_000. * (1. + wave(look, pid) * 0.45).max(0.))),
+                Some(f64::from(60_000. * (1. + noise(look, pid).abs() * 0.6))),
+                f64::from(cpu) * 65_000.,
+                f64::from(cpu) * 110_000.,
+            ),
+            "spotify" | "slack" | "caddy" => (
+                Some(f64::from(110_000. * (1. + wave(look, pid) * 0.35).max(0.))),
+                Some(f64::from(22_000. * (1. + noise(look, pid).abs() * 0.4))),
+                0.,
+                0.,
+            ),
+            "rg" => (None, None, f64::from(cpu) * 320_000., 0.),
+            _ => (None, None, 0., 0.),
+        };
         self.procs.push(ProcTick {
             pid,
             ppid: parent,
@@ -80,7 +128,10 @@ impl Machine {
             state: if cpu > 60. { 'R' } else { 'S' },
             // After what started it.
             start_time: Some(start() - since_began(self.procs.len())),
-            io_write_rate: f64::from(cpu) * 9_000.,
+            io_read_rate: disk_read,
+            io_write_rate: disk_write,
+            net_rx_rate: net_rx,
+            net_tx_rate: net_tx,
             ..ProcTick::default()
         });
         pid
@@ -150,6 +201,7 @@ pub fn at(second: u64) -> Snapshot {
     let mut snap = Snapshot {
         t: start() + Duration::from_secs(second),
         procs: machine.procs,
+        net_rates_estimated: false,
         ..Snapshot::default()
     };
     snap.host.hostname = "studio".into();

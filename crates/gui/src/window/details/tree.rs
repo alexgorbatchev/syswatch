@@ -107,13 +107,13 @@ fn tree_row(line: &Line) -> TreeRow {
     }
 }
 
-fn number(text: String, on: Tone, cx: &App) -> Div {
+fn number(text: impl Into<gpui::SharedString>, on: Tone, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .whitespace_nowrap()
         .text_size(theme.text_size(TextSize::Xs))
         .text_color(tone(on, &theme.colors))
-        .child(text)
+        .child(text.into())
 }
 
 fn age(row: &ProcessRow, cx: &App) -> Div {

@@ -113,7 +113,7 @@ impl Query {
     }
 
     fn matched(&self, text: &Text) -> Option<(By, u32, Vec<Span>, Vec<usize>)> {
-        let name: String = text.label.iter().map(|span| span.text.as_str()).collect();
+        let name: String = text.label.iter().map(Span::as_str).collect();
         let parts: Vec<&str> = text
             .within
             .iter()
@@ -307,10 +307,7 @@ fn is_not(word: &str) -> bool {
 }
 
 fn quiet(text: String) -> Span {
-    Span {
-        text,
-        tone: Tone::Muted,
-    }
+    Span::new(text, Tone::Muted)
 }
 
 /// The rows each of some is in, by their labels, from how deep each is.
@@ -336,14 +333,10 @@ pub fn marked(label: &[Span], marks: &[usize]) -> Vec<(Span, bool)> {
             let matched = marks.binary_search(&place).is_ok();
             place += 1;
             match parts.last_mut() {
-                Some((last, same)) if !new && *same == matched => last.text.push(character),
-                _ => parts.push((
-                    Span {
-                        text: character.into(),
-                        tone: span.tone,
-                    },
-                    matched,
-                )),
+                Some((last, same)) if !new && *same == matched => {
+                    last.text.to_mut().push(character)
+                }
+                _ => parts.push((Span::new(String::from(character), span.tone), matched)),
             }
             new = false;
         }
@@ -356,10 +349,7 @@ mod tests {
     use super::*;
 
     fn span(text: &str) -> Span {
-        Span {
-            text: text.into(),
-            tone: Tone::Idle,
-        }
+        Span::new(text.to_owned(), Tone::Idle)
     }
 
     fn row(within: &[&str], name: &str) -> Text {
@@ -382,7 +372,7 @@ mod tests {
         let parts = marked(label, marks).into_iter();
         let part = |(span, matched): (Span, bool)| match matched {
             true => format!("[{}]", span.text),
-            false => span.text,
+            false => span.text.into_owned(),
         };
         parts.map(part).collect()
     }
@@ -560,7 +550,7 @@ mod tests {
         let parts = marked(&label, &[1, 2, 4]);
         let parts: Vec<_> = parts
             .iter()
-            .map(|(span, matched)| (span.text.as_str(), span.tone, *matched))
+            .map(|(span, matched)| (span.as_str(), span.tone, *matched))
             .collect();
         assert_eq!(
             parts,

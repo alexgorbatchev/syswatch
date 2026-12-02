@@ -21,6 +21,8 @@ pub enum Sort {
     /// The most first.
     Cpu,
     Memory,
+    Network,
+    Disk,
     /// The oldest first.
     Age,
 }
@@ -31,6 +33,8 @@ impl From<String> for Sort {
         match name.as_str() {
             "cpu" => Self::Cpu,
             "memory" => Self::Memory,
+            "network" => Self::Network,
+            "disk" => Self::Disk,
             "age" => Self::Age,
             _ => Self::Tiers,
         }
@@ -43,6 +47,8 @@ impl From<Sort> for String {
             Sort::Tiers => "tiers",
             Sort::Cpu => "cpu",
             Sort::Memory => "memory",
+            Sort::Network => "network",
+            Sort::Disk => "disk",
             Sort::Age => "age",
         }
         .into()
@@ -104,6 +110,10 @@ impl<'a> Order<'a> {
         let used = Use {
             cpu: machine_pct(snap, process.cpu_pct).unwrap_or_default(),
             memory: process.mem_rss,
+            net_down: process.net_rx_rate.unwrap_or(0.).max(0.) as f32,
+            net_up: process.net_tx_rate.unwrap_or(0.).max(0.) as f32,
+            disk_read: process.io_read_rate.max(0.) as f32,
+            disk_write: process.io_write_rate.max(0.) as f32,
         };
         Weight {
             amount: self.amount(|| RowTotals::number(&key), used, process.age(snap)),
@@ -121,6 +131,8 @@ impl<'a> Order<'a> {
             // As it is told: rows that tell the same do not change places.
             Sort::Cpu => used().cpu.round() as u64,
             Sort::Memory => used().memory,
+            Sort::Network => used().net_total().round() as u64,
+            Sort::Disk => used().disk_total().round() as u64,
             // All grow older alike.
             Sort::Age => age.unwrap_or_default().as_secs(),
         }
@@ -131,6 +143,10 @@ fn used(totals: &Totals) -> Use {
     Use {
         cpu: totals.cpu_pct.unwrap_or_default(),
         memory: totals.mem_rss,
+        net_down: totals.net_rx_rate.unwrap_or(0.).max(0.) as f32,
+        net_up: totals.net_tx_rate.unwrap_or(0.).max(0.) as f32,
+        disk_read: totals.io_read_rate.max(0.) as f32,
+        disk_write: totals.io_write_rate.max(0.) as f32,
     }
 }
 
@@ -173,11 +189,18 @@ mod tests {
 
     #[test]
     fn any_name_is_read() {
-        for sort in [Sort::Tiers, Sort::Cpu, Sort::Memory, Sort::Age] {
+        for sort in [
+            Sort::Tiers,
+            Sort::Cpu,
+            Sort::Memory,
+            Sort::Network,
+            Sort::Disk,
+            Sort::Age,
+        ] {
             let text = serde_json::to_string(&sort).unwrap();
             assert_eq!(serde_json::from_str::<Sort>(&text).unwrap(), sort);
         }
-        let other: Sort = serde_json::from_str("\"disk\"").unwrap();
+        let other: Sort = serde_json::from_str("\"unknown\"").unwrap();
         assert_eq!(other, Sort::Tiers);
         let hosts: HostSort = serde_json::from_str("{\"by\":\"cpu\",\"host\":\"web\"}").unwrap();
         assert_eq!((hosts.by, hosts.host.as_deref()), (Sort::Cpu, Some("web")));

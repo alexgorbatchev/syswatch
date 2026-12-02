@@ -389,13 +389,58 @@ impl RowUse {
         Self::series(history, key, |used| used.memory as f64 / total)
     }
 
+    /// Its download and upload rates over time, sharing one ceiling.
+    pub fn network(history: &History, key: &RowKey) -> (Series, Series) {
+        Self::duplex(history, key, |used| {
+            (f64::from(used.net_down), f64::from(used.net_up))
+        })
+    }
+
+    /// Its disk read and write rates over time, sharing one ceiling.
+    pub fn disk(history: &History, key: &RowKey) -> (Series, Series) {
+        Self::duplex(history, key, |used| {
+            (f64::from(used.disk_read), f64::from(used.disk_write))
+        })
+    }
+
     fn series(history: &History, key: &RowKey, share: impl Fn(&Use) -> f64) -> Series {
-        let used = history.row(key);
-        let axis = history.axis();
-        let place = |t| axis.as_ref()?.place(t);
-        let points = used.iter().filter_map(|(t, used)| Some((place(*t)?, used)));
-        let points = points.map(|(place, used)| (place, perceptual(share(used))));
+        let Some(axis) = history.axis() else {
+            return Series::fixed([], 0.0, 1.0);
+        };
+        let points = history
+            .row_iter(key)
+            .filter_map(|(t, used)| Some((axis.place(t)?, perceptual(share(&used)))));
         Series::fixed(points, 0.0, 1.0)
+    }
+
+    fn duplex(
+        history: &History,
+        key: &RowKey,
+        pair: impl Fn(&Use) -> (f64, f64),
+    ) -> (Series, Series) {
+        let Some(axis) = history.axis() else {
+            return (Series::default(), Series::default());
+        };
+        if !history.row_iter(key).any(|(_, used)| {
+            let (a, b) = pair(&used);
+            a > 0.0 || b > 0.0
+        }) {
+            return (Series::default(), Series::default());
+        }
+        let mut up = Vec::new();
+        let mut down = Vec::new();
+        for (t, used) in history.row_iter(key) {
+            let Some(place) = axis.place(t) else {
+                continue;
+            };
+            let (a, b) = pair(&used);
+            up.push((place, a));
+            down.push((place, b));
+        }
+        let mut a = Series::rate(up, 0.0);
+        let mut b = Series::rate(down, 0.0);
+        Series::share_ceiling(&mut a, &mut b);
+        (a, b)
     }
 
     /// The memory of one row on several machines, each with its history, the row of its

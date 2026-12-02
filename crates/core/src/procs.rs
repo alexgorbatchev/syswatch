@@ -1,5 +1,6 @@
 //! The process table every frontend draws, as display-ready rows.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -26,16 +27,28 @@ const FOLDER_OPEN: char = '\u{f07c}';
 /// Text and how prominently to show it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
-    pub text: String,
+    pub text: Cow<'static, str>,
     pub tone: Tone,
 }
 
 impl Span {
-    fn new(text: impl Into<String>, tone: Tone) -> Self {
+    pub(crate) fn new(text: impl Into<Cow<'static, str>>, tone: Tone) -> Self {
         Self {
             text: text.into(),
             tone,
         }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
+pub(crate) fn rate_span(total: f64) -> Span {
+    if total < 0.5 {
+        Span::new("0 B/s", Tone::Muted)
+    } else {
+        Span::new(format::rate(total), Tone::rate(total))
     }
 }
 
@@ -57,6 +70,8 @@ pub struct ProcessRow {
     pub age: Option<Duration>,
     pub cpu: Span,
     pub memory: Span,
+    pub network: Span,
+    pub disk: Span,
     pub expandable: bool,
     pub expanded: bool,
     /// Set where it ranks apart from the top-level rows before it.
@@ -80,7 +95,7 @@ impl ProcessRow {
 
     /// The whole label as one string.
     pub fn text(&self) -> String {
-        self.label.iter().map(|span| span.text.as_str()).collect()
+        self.label.iter().map(Span::as_str).collect()
     }
 
     /// The label's main tone.
@@ -805,6 +820,16 @@ fn present(
                     format::bytes(row.totals.mem_rss),
                     Tone::memory(row.totals.mem_rss),
                 ),
+                network: {
+                    let total = row.totals.net_rx_rate.unwrap_or(0.0).max(0.0)
+                        + row.totals.net_tx_rate.unwrap_or(0.0).max(0.0);
+                    rate_span(total)
+                },
+                disk: {
+                    let total =
+                        row.totals.io_read_rate.max(0.0) + row.totals.io_write_rate.max(0.0);
+                    rate_span(total)
+                },
                 age: row.totals.age(tree.snap()),
                 expandable,
                 expanded,
@@ -830,22 +855,24 @@ fn section(tree: &Tree<'_, '_>, row: &TreeRow<'_>, before: &mut Option<Rank>) ->
 /// `[system]` receding at every CPU level.
 pub(crate) fn label(row: &TreeRow<'_>) -> Vec<Span> {
     let tone = Tone::label(row.totals.cpu_pct);
-    let quiet = |text: &str| Span::new(text, Tone::Muted);
     let mut spans =
         if let (RowKey::Container(_), Some((kind, id))) = (&row.key, row.label.split_once(' ')) {
-            vec![Span::new(format!("{kind} "), tone), quiet(id)]
+            vec![
+                Span::new(format!("{kind} "), tone),
+                Span::new(id.to_owned(), Tone::Muted),
+            ]
         } else if let Some((before, after)) = row.label.split_once("(deleted)") {
             vec![
-                Span::new(before, tone),
-                quiet("(deleted)"),
-                Span::new(after, tone),
+                Span::new(before.to_owned(), tone),
+                Span::new("(deleted)", Tone::Muted),
+                Span::new(after.to_owned(), tone),
             ]
         } else {
-            vec![Span::new(row.label.as_str(), tone)]
+            vec![Span::new(row.label.clone(), tone)]
         };
     spans.retain(|span| !span.text.is_empty());
     if system_only(&row.members) {
-        spans.push(quiet(" [system]"));
+        spans.push(Span::new(" [system]", Tone::Muted));
     }
     spans
 }
@@ -888,7 +915,6 @@ fn percent(pct: f32) -> String {
 }
 
 fn usage(details: &mut Details, totals: &Totals, snap: &Snapshot) {
-    let rate = |rate: f64| format!("{}/s", format::bytes(rate.max(0.) as u64));
     let load = |pct: f32| match Tone::cpu(pct) {
         Tone::Good => Tone::Primary,
         on => on,
@@ -918,8 +944,10 @@ fn usage(details: &mut Details, totals: &Totals, snap: &Snapshot) {
         "GPU",
         gpu.map(|pct| format!("{pct:.0}%")).unwrap_or_default(),
     );
-    details.add("Reading", rate(totals.io_read_rate));
-    details.add("Writing", rate(totals.io_write_rate));
+    details.add("Download", format::rate(totals.net_rx_rate.unwrap_or(0.)));
+    details.add("Upload", format::rate(totals.net_tx_rate.unwrap_or(0.)));
+    details.add("Reading", format::rate(totals.io_read_rate));
+    details.add("Writing", format::rate(totals.io_write_rate));
 }
 
 /// Whether a directory is a checkout, rather than a folder that some are in.

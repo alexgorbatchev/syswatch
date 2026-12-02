@@ -235,10 +235,7 @@ impl Folded {
     }
 
     fn pieces(&self, named: Named) -> Vec<Piece> {
-        let quiet = |text: &str| Span {
-            text: text.into(),
-            tone: Tone::Muted,
-        };
+        let quiet = |text: &str| Span::new(text.to_owned(), Tone::Muted);
         let mut pieces = Vec::new();
         let mut names = Vec::new();
         let mut left_out = 0;
@@ -246,7 +243,8 @@ impl Folded {
             if *left_out > 0 {
                 // What stands for them has space of its own around it.
                 if let Some(last) = names.last_mut() {
-                    last.text.truncate(last.text.trim_end().len());
+                    let trimmed = last.text.trim_end().len();
+                    last.text.to_mut().truncate(trimmed);
                 }
                 if !names.is_empty() {
                     pieces.push(Piece::Names(std::mem::take(names)));
@@ -272,13 +270,13 @@ impl Folded {
                 continue;
             }
             leave_out(&mut left_out, &mut names);
-            names.push(Span {
-                text: link.group.text(),
-                tone: match busy {
+            names.push(Span::new(
+                link.group.text(),
+                match busy {
                     true => link.own.tone(),
                     false => Tone::Muted,
                 },
-            });
+            ));
             names.push(quiet(THEN));
         }
         leave_out(&mut left_out, &mut names);
@@ -379,7 +377,7 @@ mod tests {
 
     fn label(shown: &Folded, room: usize) -> String {
         let text = |piece: &Piece| match piece {
-            Piece::Names(spans) => spans.iter().map(|span| span.text.as_str()).collect(),
+            Piece::Names(spans) => spans.iter().map(Span::as_str).collect(),
             Piece::LeftOut(count) => format!("[+{count}]"),
         };
         shown.label(room).iter().map(text).collect()

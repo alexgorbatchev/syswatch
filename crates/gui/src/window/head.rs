@@ -24,11 +24,16 @@ pub(super) const BUSIEST: &str =
     "The computer where this row uses the highest share of CPU capacity, and that percentage.";
 pub(super) const MEMORY: &str =
     "Combined resident memory of the processes in this row. The line shows recent usage.";
+pub(super) const NETWORK: &str =
+    "Combined network download and upload rate of the processes in this row. The mirrored line shows download above and upload below.";
+pub(super) const DISK: &str =
+    "Combined disk read and write rate of the processes in this row. The mirrored line shows reads above and writes below.";
 pub(super) const RULE: Pixels = px(7.);
 pub(super) const CPU_WITH_CHART: Pixels = px(38.);
 // The divided cell gains 2 px, giving nine 13 px Maple Mono characters room
 // beside 5 px of border and padding.
 pub(super) const MEMORY_WITH_CHART: Pixels = px(74.);
+pub(super) const RATE_WITH_CHART: Pixels = px(82.);
 pub(super) const CHART_END: Rems = rems(0.375);
 const RULE_INSET: Pixels = px(5.);
 

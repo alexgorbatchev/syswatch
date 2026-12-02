@@ -302,19 +302,22 @@ impl History {
         sum / count.max(1) as f64
     }
 
-    /// What a row used, oldest first.
-    pub fn row(&self, key: &RowKey) -> Vec<(SystemTime, Use)> {
+    /// What a row used, oldest first, without allocating.
+    pub fn row_iter<'a>(&'a self, key: &RowKey) -> impl Iterator<Item = (SystemTime, Use)> + 'a {
         let number = RowTotals::number(key);
         let steps = self.older_rows.iter().chain(&self.recent_rows);
-        let steps = steps.map(|looks| {
+        let steps = steps.map(move |looks| {
             let used = looks.sum.get_number(number);
             (middle(looks.from, looks.last), used.over(looks.count))
         });
         // It is used until processes are looked at again.
         let now = self.newest().zip(self.rows.as_ref());
-        steps
-            .chain(now.map(|(t, (_, rows))| (t, rows.get_number(number))))
-            .collect()
+        steps.chain(now.map(move |(t, (_, rows))| (t, rows.get_number(number))))
+    }
+
+    /// What a row used, oldest first.
+    pub fn row(&self, key: &RowKey) -> Vec<(SystemTime, Use)> {
+        self.row_iter(key).collect()
     }
 
     /// How much each row takes now.
@@ -545,7 +548,8 @@ mod tests {
                 time(999),
                 Use {
                     cpu: 166.5,
-                    memory: 100
+                    memory: 100,
+                    ..Use::default()
                 }
             ))
         );

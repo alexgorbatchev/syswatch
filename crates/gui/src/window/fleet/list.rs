@@ -241,7 +241,7 @@ impl Painter {
                 Some(age) => text(format::short_age(age), Tone::Muted),
                 None => nothing(),
             },
-            Cell::Memory => text(row.memory.text.clone(), row.memory.tone),
+            Cell::Memory => text(row.memory.text.clone().into_owned(), row.memory.tone),
             Cell::Last => nothing(),
         }
     }

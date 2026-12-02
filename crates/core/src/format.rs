@@ -2,19 +2,36 @@
 
 use std::time::Duration;
 
-/// `34.9 GB`, in 1024-based units, at most nine characters.
-pub fn bytes(value: u64) -> String {
-    const UNITS: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+const UNITS: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+
+fn scaled(value: u64) -> (f64, usize) {
     let mut scaled = value as f64;
     let mut unit = 0;
     while scaled >= 1024.0 && unit + 1 < UNITS.len() {
         scaled /= 1024.0;
         unit += 1;
     }
+    (scaled, unit)
+}
+
+/// `34.9 GB`, in 1024-based units, at most nine characters.
+pub fn bytes(value: u64) -> String {
+    let (scaled, unit) = scaled(value);
     if unit == 0 {
         format!("{value} B")
     } else {
         format!("{scaled:.1} {}", UNITS[unit])
+    }
+}
+
+/// `1.4 MB/s`, in 1024-based units.
+pub fn rate(bytes_per_sec: f64) -> String {
+    let value = bytes_per_sec.max(0.0).round() as u64;
+    let (scaled, unit) = scaled(value);
+    if unit == 0 {
+        format!("{value} B/s")
+    } else {
+        format!("{scaled:.1} {}/s", UNITS[unit])
     }
 }
 
@@ -131,6 +148,9 @@ mod tests {
         assert_eq!(bytes(eib - (eib >> 16)), "1024.0 PB");
         assert_eq!(bytes(eib), "1.0 EB");
         assert_eq!(bytes(u64::MAX), "16.0 EB");
+        assert_eq!(rate(-5.0), "0 B/s");
+        assert_eq!(rate(0.0), "0 B/s");
+        assert_eq!(rate(1536.0), "1.5 KB/s");
     }
 
     #[test]

@@ -19,7 +19,7 @@ use crate::process_tree::{
     display_path, name_order, system_only, Forest, GroupKey, GroupMode, RowKey, Step, Totals, Tree,
     TreeGroup, TreeRow, TreeState,
 };
-use crate::procs::{self, Details, Items, Kind, Part, ProcessRow, Span, Used};
+use crate::procs::{self, rate_span, Details, Items, Kind, Part, ProcessRow, Span, Used};
 use crate::row_history::RowTotals;
 use crate::signal::Target;
 use crate::tiers::{Tier, Tiers};
@@ -138,7 +138,7 @@ impl Row {
 
     /// The whole label as one string.
     pub fn text(&self) -> String {
-        self.label.iter().map(|span| span.text.as_str()).collect()
+        self.label.iter().map(Span::as_str).collect()
     }
 
     /// The label's main tone.
@@ -483,10 +483,7 @@ fn share(totals: &Totals) -> Share {
 }
 
 fn memory(bytes: u64) -> Span {
-    Span {
-        text: format::bytes(bytes),
-        tone: Tone::memory(bytes),
-    }
+    Span::new(format::bytes(bytes), Tone::memory(bytes))
 }
 
 impl Drawn<'_> {
@@ -536,15 +533,9 @@ impl Table {
             }
             let key = Key::Work(work.key.clone());
             let expanded = query.is_some() || state.is_expanded(&key);
-            let mut label = vec![Span {
-                text: work.label.clone(),
-                tone: Tone::label(work.busiest()),
-            }];
+            let mut label = vec![Span::new(work.label.clone(), Tone::label(work.busiest()))];
             if work.system() {
-                label.push(Span {
-                    text: " [system]".into(),
-                    tone: Tone::Muted,
-                });
+                label.push(Span::new(" [system]", Tone::Muted));
             }
             rows.push(Drawn {
                 row: Row {
@@ -622,7 +613,9 @@ fn amount(
 ) -> Option<u64> {
     match (sort.by, &sort.host) {
         (Sort::Tiers, _) => None,
-        (Sort::Memory, _) => of.map(|(_, amount)| amount).reduce(|a, b| a + b),
+        (Sort::Memory | Sort::Network | Sort::Disk, _) => {
+            of.map(|(_, amount)| amount).reduce(|a, b| a + b)
+        }
         (Sort::Cpu, Some(host)) if machines.iter().any(|machine| machine.id == host) => {
             let mut of = of.filter(|(at, _)| machines[*at].id == host);
             of.next().map(|(_, amount)| amount)
@@ -749,14 +742,13 @@ fn on_machine<'a>(
     };
     let key = Key::Host(work.key.clone(), machine.id.to_owned());
     let expanded = state.is_none_or(|state| state.is_expanded(&key));
-    let mut label = vec![Span {
-        text: machine.name.to_owned(),
-        tone: Tone::label(group.totals.cpu_pct),
-    }];
-    label.extend(whereabouts(group, machine.snap).map(|place| Span {
-        text: format!("  {place}"),
-        tone: Tone::Muted,
-    }));
+    let mut label = vec![Span::new(
+        machine.name.to_owned(),
+        Tone::label(group.totals.cpu_pct),
+    )];
+    label.extend(
+        whereabouts(group, machine.snap).map(|place| Span::new(format!("  {place}"), Tone::Muted)),
+    );
     let (cpu, own) = only(&group.totals, &RowKey::Group(group.key.clone()));
     rows.push(Drawn {
         row: Row {
@@ -886,18 +878,24 @@ fn part(
             group: group.key.clone(),
             depth: 0,
             icon: HOST,
-            label: vec![Span {
-                text: machines[at].name.to_owned(),
-                tone: Tone::label(totals.cpu_pct),
-            }],
+            label: vec![Span::new(
+                machines[at].name.to_owned(),
+                Tone::label(totals.cpu_pct),
+            )],
             count,
             pid: None,
-            cpu: Span {
-                text: share.text,
-                tone: share.tone,
-            },
+            cpu: Span::new(share.text, share.tone),
             age: totals.age(machines[at].snap),
             memory: memory(totals.mem_rss),
+            network: {
+                let total = totals.net_rx_rate.unwrap_or(0.0).max(0.0)
+                    + totals.net_tx_rate.unwrap_or(0.0).max(0.0);
+                rate_span(total)
+            },
+            disk: {
+                let total = totals.io_read_rate.max(0.0) + totals.io_write_rate.max(0.0);
+                rate_span(total)
+            },
             // One process has nothing in it.
             expandable: count > 1,
             expanded: false,
@@ -974,7 +972,7 @@ fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>], trees: &[Tree<'_, '_>]) 
         if let Some(part) = details.busiest().map(|at| &details.machines[at]) {
             let cpu = Used {
                 label: "CPU",
-                value: part.row.cpu.text.clone(),
+                value: part.row.cpu.text.clone().into_owned(),
                 of: part.name.clone(),
                 tone: part.row.cpu.tone,
             };

@@ -203,6 +203,7 @@ mod tests {
                 let used = Use {
                     cpu: *cpu,
                     memory: *memory,
+                    ..Use::default()
                 };
                 (RowTotals::number(&key(*pid)), used)
             })

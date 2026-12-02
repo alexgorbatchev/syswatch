@@ -237,6 +237,46 @@ fn rows_are_perceptually_scaled() {
 }
 
 #[test]
+fn row_network_and_disk_share_ceilings_and_stay_empty_when_silent() {
+    let empty = History::default();
+    let key = RowKey::Process(7, None);
+    assert!(RowUse::network(&empty, &key).0.values.is_empty());
+    assert!(RowUse::disk(&empty, &key).0.values.is_empty());
+
+    let mut history = History::default();
+    for (second, rx, tx, write) in [(0, 4_000.0, 1_000.0, 20_000.0), (15, 8_000.0, 2_000.0, 0.0)] {
+        let mut snap = snap(second);
+        snap.procs = vec![
+            ProcTick {
+                pid: 7,
+                name: "curl".into(),
+                net_rx_rate: Some(rx),
+                net_tx_rate: Some(tx),
+                io_read_rate: 1_000.0,
+                io_write_rate: write,
+                ..ProcTick::default()
+            },
+            ProcTick {
+                pid: 8,
+                name: "idle".into(),
+                ..ProcTick::default()
+            },
+        ];
+        history.push(&snap);
+    }
+    let (down, up) = RowUse::network(&history, &key);
+    assert_eq!(down.ceiling, up.ceiling);
+    assert!(down.peak > up.peak && up.peak > 0.0);
+    let (read, write) = RowUse::disk(&history, &key);
+    assert_eq!(read.ceiling, write.ceiling);
+    assert!(write.peak > read.peak && read.peak > 0.0);
+
+    let silent = RowKey::Process(8, None);
+    assert!(RowUse::network(&history, &silent).0.values.is_empty());
+    assert!(RowUse::disk(&history, &silent).0.values.is_empty());
+}
+
+#[test]
 fn memory_of_several_machines_is_that_of_each_by_how_long_ago_it_was() {
     let machine = |from: u64, seconds: &[u64], memory: u64| {
         let mut history = History::default();

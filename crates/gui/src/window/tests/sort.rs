@@ -69,9 +69,13 @@ fn charted_readouts_are_right_aligned(cx: &mut TestAppContext) {
     snap.procs[0].cpu_pct = 3200.;
     // This rounds to "1024.0 GB", a nine-character reading.
     snap.procs[0].mem_rss = 1024 * GIB - 1;
+    snap.procs[0].net_rx_rate = Some(1_500_000.);
+    snap.procs[0].io_write_rate = 2_400_000.;
     let (_, _, cx) = open(cx, Some(snap));
     right_aligned("process-rule-Cpu-0", "process-value-Cpu-0", cx);
     right_aligned("process-rule-Memory-0", "process-value-Memory-0", cx);
+    right_aligned("process-rule-Network-0", "process-value-Network-0", cx);
+    right_aligned("process-rule-Disk-0", "process-value-Disk-0", cx);
     let memory = cx.debug_bounds("process-rule-Memory-0").unwrap();
     assert_eq!(memory.size.width, px(76.));
 }
@@ -84,19 +88,23 @@ fn every_process_column_has_information_that_leaves_sorting_alone(cx: &mut TestA
     let cpu_from_age = |cx: &mut VisualTestContext| {
         column("head-info-CPU", cx).right() - column("head-info-Age", cx).right()
     };
-    assert!(cpu_from_age(cx) > px(140.), "CPU heads the chart");
+    assert!(cpu_from_age(cx) > px(110.), "CPU heads the chart");
     let panel = column("panel-Processes", cx);
-    let memory = column("head-info-Memory", cx);
+    let disk = column("head-info-Disk", cx);
     assert!(
-        panel.right() - memory.right() < px(48.),
-        "Memory heads the chart"
+        panel.right() - disk.right() < px(48.),
+        "Disk heads the rightmost chart"
     );
+    assert!(column("head-info-Memory", cx).right() < column("head-info-Network", cx).left());
+    assert!(column("head-info-Network", cx).right() < disk.left());
     for id in [
         "head-info-Name",
         "head-info-# procs",
         "head-info-Age",
         "head-info-CPU",
         "head-info-Memory",
+        "head-info-Network",
+        "head-info-Disk",
     ] {
         let info = cx.debug_bounds(id).expect(id);
         cx.simulate_click(info.center(), Modifiers::none());
@@ -346,4 +354,52 @@ fn all_hosts_are_sorted_by_any_of_them(cx: &mut TestAppContext) {
         host: None,
     };
     assert_eq!(kept(&file), busiest);
+}
+
+#[gpui::test]
+fn network_and_disk_columns_sort_and_hide_on_narrow_windows(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let file = SettingsFile::new(home.path().join("settings.json"));
+    let mut snap = uneven();
+    // procs[0..2] = repo00, procs[2..4] = repo01, procs[4..6] = repo02.
+    snap.procs[0].net_rx_rate = Some(10_000.0);
+    snap.procs[2].net_rx_rate = Some(500_000.0);
+    snap.procs[2].net_tx_rate = Some(100_000.0);
+    snap.procs[4].net_rx_rate = Some(100_000.0);
+    snap.procs[0].io_write_rate = 900_000.0;
+    snap.procs[2].io_read_rate = 50_000.0;
+    snap.procs[4].io_read_rate = 200_000.0;
+
+    let (view, monitor, cx) = open(cx, Some(snap.clone()));
+    keep_in(&file, &view, cx);
+    // Push a second sample so bandwidth history lines have two points to draw.
+    snap.t += std::time::Duration::from_secs(15);
+    monitor.update(cx, |monitor, cx| monitor.push(snap, cx));
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("head-Network").is_some());
+    assert!(cx.debug_bounds("head-Disk").is_some());
+
+    press("head-Network", cx);
+    assert_eq!(file.load().unwrap().sort, Sort::Network);
+    assert_eq!(
+        names(&view, cx),
+        ["owner/repo01", "owner/repo02", "owner/repo00"]
+    );
+
+    press("head-Disk", cx);
+    assert_eq!(file.load().unwrap().sort, Sort::Disk);
+    assert_eq!(
+        names(&view, cx),
+        ["owner/repo00", "owner/repo02", "owner/repo01"]
+    );
+
+    press("head-Disk", cx);
+    assert_eq!(file.load().unwrap().sort, Sort::Tiers);
+
+    // Narrow below ROOM_FOR_IO hides Network and Disk readouts cleanly.
+    cx.simulate_resize(size(px(560.), px(900.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("head-Network").is_none());
+    assert!(cx.debug_bounds("head-Disk").is_none());
 }

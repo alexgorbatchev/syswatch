@@ -282,6 +282,8 @@ fn group_details_tell_what_it_is_made_of() {
         facts(&found),
         [
             "Processes: 3",
+            "Download: 0 B/s",
+            "Upload: 0 B/s",
             "Reading: 0 B/s",
             "Writing: 4.0 KB/s",
             "Users: alex, root",
@@ -345,6 +347,8 @@ fn process_details_tell_everything_known() {
             "User: alex",
             "State: Sleeping",
             "GPU: 12%",
+            "Download: 0 B/s",
+            "Upload: 0 B/s",
             "Reading: 0 B/s",
             "Writing: 0 B/s",
             "Threads: 7",
@@ -377,6 +381,8 @@ fn process_details_tell_everything_known() {
         facts(&found),
         [
             "PID: 20",
+            "Download: 0 B/s",
+            "Upload: 0 B/s",
             "Reading: 0 B/s",
             "Writing: 0 B/s",
             "Container: abcdef123456789"
@@ -387,6 +393,41 @@ fn process_details_tell_everything_known() {
         (Some("n/a"), Some("0 B"))
     );
     assert_eq!(found.lists, []);
+}
+
+#[test]
+fn network_and_disk_sort_on_request_without_changing_default_tiers() {
+    let mut snap = machine();
+    // pid 10+11+12 are in owner/repo, pid 20 is Docker, pid 30 is sshd.
+    snap.procs[0].net_rx_rate = Some(2_000.0);
+    snap.procs[0].net_tx_rate = Some(500.0);
+    snap.procs[3].net_rx_rate = Some(50_000.0);
+    snap.procs[3].net_tx_rate = Some(10_000.0);
+    snap.procs[3].io_read_rate = 1_000.0;
+    snap.procs[4].io_read_rate = 90_000.0;
+    snap.procs[4].io_write_rate = 10_000.0;
+
+    let forest = Forest::new(&snap);
+    let mut state = TreeState::default();
+    let default_first =
+        ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state).rows[0].text();
+
+    state.sorting.sort = Sort::Network;
+    let by_net = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
+    assert_eq!(by_net.rows[0].text(), "Docker");
+    assert_eq!(by_net.rows[0].network.text, "58.6 KB/s");
+    assert_eq!(by_net.rows[0].network.tone, Tone::Primary);
+
+    state.sorting.sort = Sort::Disk;
+    let by_disk = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
+    assert!(by_disk.rows[0].text().starts_with("sshd"));
+    assert_eq!(by_disk.rows[0].disk.text, "97.7 KB/s");
+    assert_eq!(by_disk.rows[0].disk.tone, Tone::Primary);
+
+    // Returning to Tiers restores default CPU/memory tier ranking.
+    state.sorting.sort = Sort::Tiers;
+    let restored = ProcessTable::navigable(&snap, &forest, &Tiers::NOW, &mut state);
+    assert_eq!(restored.rows[0].text(), default_first);
 }
 
 #[test]
@@ -876,7 +917,7 @@ fn checkouts_are_in_the_folders_they_share() {
     let labels: Vec<_> = rows
         .iter()
         .filter(|row| matches!(row.key, RowKey::Directory(..)))
-        .map(|row| (row.depth, row.text(), row.cpu.text.clone()))
+        .map(|row| (row.depth, row.text(), row.cpu.text.clone().into_owned()))
         .collect();
     assert_eq!(
         labels,

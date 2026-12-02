@@ -14,16 +14,35 @@ pub struct Use {
     pub cpu: f32,
     /// Resident memory in bytes.
     pub memory: u64,
+    /// Network download and upload rates, bytes/sec.
+    pub net_down: f32,
+    pub net_up: f32,
+    /// Disk read and write rates, bytes/sec.
+    pub disk_read: f32,
+    pub disk_write: f32,
 }
 
 impl Use {
     /// An even part of it.
     pub fn over(self, parts: u32) -> Self {
         let parts = parts.max(1);
+        let divisor = parts as f32;
         Self {
-            cpu: self.cpu / parts as f32,
+            cpu: self.cpu / divisor,
             memory: self.memory / u64::from(parts),
+            net_down: self.net_down / divisor,
+            net_up: self.net_up / divisor,
+            disk_read: self.disk_read / divisor,
+            disk_write: self.disk_write / divisor,
         }
+    }
+
+    pub fn net_total(self) -> f64 {
+        f64::from(self.net_down) + f64::from(self.net_up)
+    }
+
+    pub fn disk_total(self) -> f64 {
+        f64::from(self.disk_read) + f64::from(self.disk_write)
     }
 }
 
@@ -95,6 +114,10 @@ impl RowTotals {
             let sum = self.0.entry(number).or_default();
             sum.cpu += used.cpu;
             sum.memory += used.memory;
+            sum.net_down += used.net_down;
+            sum.net_up += used.net_up;
+            sum.disk_read += used.disk_read;
+            sum.disk_write += used.disk_write;
         }
     }
 }
@@ -196,6 +219,10 @@ impl Rows {
                 let used = Use {
                     cpu: machine_pct(snap, process.cpu_pct.max(0.)).unwrap_or(0.),
                     memory: process.mem_rss,
+                    net_down: process.net_rx_rate.unwrap_or(0.).max(0.) as f32,
+                    net_up: process.net_tx_rate.unwrap_or(0.).max(0.) as f32,
+                    disk_read: process.io_read_rate.max(0.) as f32,
+                    disk_write: process.io_write_rate.max(0.) as f32,
                 };
                 (process.pid, used)
             })
@@ -207,6 +234,10 @@ impl Rows {
             for used in pids.iter().filter_map(|pid| used.get(pid)) {
                 all.cpu += used.cpu;
                 all.memory += used.memory;
+                all.net_down += used.net_down;
+                all.net_up += used.net_up;
+                all.disk_read += used.disk_read;
+                all.disk_write += used.disk_write;
             }
             totals.insert(*number, all);
         }
@@ -224,6 +255,10 @@ pub fn look(snap: &Snapshot) -> u64 {
         process.start_time.hash(&mut hasher);
         process.cpu_pct.to_bits().hash(&mut hasher);
         process.mem_rss.hash(&mut hasher);
+        process.io_read_rate.to_bits().hash(&mut hasher);
+        process.io_write_rate.to_bits().hash(&mut hasher);
+        process.net_rx_rate.map(f64::to_bits).hash(&mut hasher);
+        process.net_tx_rate.map(f64::to_bits).hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -337,14 +372,16 @@ mod tests {
             used(1),
             Use {
                 cpu: 15.,
-                memory: 100
+                memory: 100,
+                ..Use::default()
             }
         );
         assert_eq!(
             used(2),
             Use {
                 cpu: 2.5,
-                memory: 50
+                memory: 50,
+                ..Use::default()
             },
             "it was there half the time"
         );

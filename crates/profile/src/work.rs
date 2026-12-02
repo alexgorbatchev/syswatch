@@ -136,7 +136,8 @@ fn drawing(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
             View::Overview,
             Budget {
                 time: Duration::from_millis(25),
-                allocations: Some(50_200),
+                // Includes Network and Disk readouts and mirrored lines beside CPU and Memory.
+                allocations: Some(51_600),
             },
         ),
         (

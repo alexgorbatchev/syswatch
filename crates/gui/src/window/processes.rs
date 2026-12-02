@@ -48,8 +48,10 @@ const ICON_GAP: Pixels = px(6.);
 const BESIDE_NAME: Pixels = px(77.);
 /// How wide the font's characters are, as a share of its size.
 pub(super) const ADVANCE: f32 = 0.6;
-/// Narrower lists leave out the lines.
+/// Narrower lists leave out the bandwidth lines first, then all lines, then bandwidth readouts.
+const ROOM_FOR_ALL_LINES: Pixels = px(960.);
 const ROOM_FOR_LINES: Pixels = px(828.);
+const ROOM_FOR_IO: Pixels = px(620.);
 
 /// As wide as its title where rows are sorted by it.
 pub(super) const AGE: f32 = 52.;
@@ -63,6 +65,10 @@ enum Cell {
     CpuLine,
     Memory,
     MemoryLine,
+    Network,
+    NetworkLine,
+    Disk,
+    DiskLine,
     /// Clear of the scrollbar.
     End,
 }
@@ -107,7 +113,8 @@ impl Held {
         forests: &ForestCache,
         sort: Sort,
     ) -> Self {
-        let snap = snap.filter(|_| matches!(sort, Sort::Cpu | Sort::Memory));
+        let snap =
+            snap.filter(|_| matches!(sort, Sort::Cpu | Sort::Memory | Sort::Network | Sort::Disk));
         let used = snap.map(|snap| RowTotals::of(snap, &forests.get(snap)));
         Self {
             tiers: tiers.clone(),
@@ -599,19 +606,31 @@ impl Processes {
         let bar = section::bar(&headers);
         let colors = cx.theme().colors.clone();
         let quiet = colors.fg_subtle;
-        let [name, age, cpu, memory] = [
+        let [name, age, cpu, memory, network, disk] = [
             self.head(Sort::Tiers, "Name", cx),
             self.head(Sort::Age, "Age", cx),
             self.head(Sort::Cpu, "CPU", cx),
             self.head(Sort::Memory, "Memory", cx),
+            self.head(Sort::Network, "Network", cx),
+            self.head(Sort::Disk, "Disk", cx),
         ];
+        let all_charts = width >= ROOM_FOR_ALL_LINES;
         let charts = width >= ROOM_FOR_LINES;
-        let mut columns = columns(charts, &colors);
+        let io = width >= ROOM_FOR_IO;
+        let mut columns = columns(width, &colors);
         for (cell, _, column) in &mut columns {
-            let (head, measurement) = match (*cell, charts) {
-                (Cell::Age, _) => (age.clone(), head::AGE),
-                (Cell::Cpu, false) | (Cell::CpuLine, true) => (cpu.clone(), head::CPU),
-                (Cell::Memory, false) | (Cell::MemoryLine, true) => (memory.clone(), head::MEMORY),
+            let (head, measurement) = match (*cell, charts, all_charts) {
+                (Cell::Age, _, _) => (age.clone(), head::AGE),
+                (Cell::Cpu, false, _) | (Cell::CpuLine, true, _) => (cpu.clone(), head::CPU),
+                (Cell::Memory, false, _) | (Cell::MemoryLine, true, _) => {
+                    (memory.clone(), head::MEMORY)
+                }
+                (Cell::Network, _, false) | (Cell::NetworkLine, _, true) if io => {
+                    (network.clone(), head::NETWORK)
+                }
+                (Cell::Disk, _, false) | (Cell::DiskLine, _, true) if io => {
+                    (disk.clone(), head::DISK)
+                }
                 _ => continue,
             };
             *column = column.clone().head(move |_, cx| head.draw(measurement, cx));
@@ -635,6 +654,7 @@ impl Processes {
                 .map(|(cell, width, _)| (*cell, *width))
                 .collect(),
             charts,
+            all_charts,
             colors: colors.clone(),
             activity,
         });
@@ -826,7 +846,7 @@ fn run(parts: Vec<(&Span, Hsla, bool)>) -> Div {
             strikethrough: None,
         })
         .collect();
-    let text: String = parts.iter().map(|(span, ..)| span.text.as_str()).collect();
+    let text: String = parts.iter().map(|(span, ..)| span.as_str()).collect();
     div()
         .whitespace_nowrap()
         .child(StyledText::new(SharedString::from(text)).with_runs(runs))
@@ -848,19 +868,27 @@ pub(super) fn key_menu_place(
 
 impl Cell {
     fn divided(self) -> bool {
-        matches!(self, Self::Age | Self::Cpu | Self::Memory)
+        matches!(
+            self,
+            Self::Age | Self::Cpu | Self::Memory | Self::Network | Self::Disk
+        )
     }
 
     /// What is written there.
-    fn text(self, row: &ProcessRow) -> Option<(String, Tone)> {
+    fn text(self, row: &ProcessRow) -> Option<(SharedString, Tone)> {
+        let share = |span: &Span| (SharedString::from(span.text.clone()), span.tone);
         Some(match self {
-            Self::Count => (row.count.to_string(), Tone::Muted),
-            Self::Age => (row.age.map(format::short_age)?, Tone::Muted),
+            Self::Count => (row.count.to_string().into(), Tone::Muted),
+            Self::Age => (row.age.map(format::short_age)?.into(), Tone::Muted),
             // Only load worth noticing is coloured.
-            Self::Cpu if row.cpu.tone == Tone::Good => (row.cpu.text.clone(), row.tone()),
-            Self::Cpu => (row.cpu.text.clone(), row.cpu.tone),
-            Self::Memory => (row.memory.text.clone(), row.memory.tone),
-            Self::CpuLine | Self::MemoryLine | Self::End => return None,
+            Self::Cpu if row.cpu.tone == Tone::Good => (row.cpu.text.clone().into(), row.tone()),
+            Self::Cpu => share(&row.cpu),
+            Self::Memory => share(&row.memory),
+            Self::Network => share(&row.network),
+            Self::Disk => share(&row.disk),
+            Self::CpuLine | Self::MemoryLine | Self::NetworkLine | Self::DiskLine | Self::End => {
+                return None
+            }
         })
     }
 }
@@ -873,6 +901,7 @@ struct Painter {
     monitor: Entity<Monitor>,
     cells: Vec<(Cell, Pixels)>,
     charts: bool,
+    all_charts: bool,
     colors: Palette,
     activity: Option<Tint>,
 }
@@ -925,7 +954,11 @@ impl Painter {
             None => return self.line(at, cell, cx),
         };
         if cell.divided() {
-            let charted = self.charts && matches!(cell, Cell::Cpu | Cell::Memory);
+            let charted = match cell {
+                Cell::Cpu | Cell::Memory => self.charts,
+                Cell::Network | Cell::Disk => self.all_charts,
+                _ => false,
+            };
             head::readout(body, width, self.colors.border, charted)
                 .debug_selector(|| format!("process-rule-{cell:?}-{at}"))
                 .into_any_element()
@@ -939,20 +972,33 @@ impl Painter {
         let row = &self.table.rows[at];
         let monitor = self.monitor.read(cx);
         let history = monitor.charts();
-        let (series, on, hue) = match cell {
-            Cell::MemoryLine => {
-                let total = monitor.shown().map_or(0, |snap| snap.mem.total_bytes);
-                let series = RowUse::memory(history, &row.key, total);
-                (series, row.memory.tone, Hue::Memory)
-            }
-            _ => (RowUse::cpu(history, &row.key), row.tone(), Hue::Cpu),
-        };
         let emphasis = if self.table.chosen.contains(&at) {
             1.
         } else {
             self.activity(at, cx).abs()
         };
-        row_line(series, on, hue, emphasis, &self.colors)
+        match cell {
+            Cell::NetworkLine => {
+                let (down, up) = RowUse::network(history, &row.key);
+                row_duplex(down, up, Hue::Down, Hue::Up, emphasis, &self.colors)
+            }
+            Cell::DiskLine => {
+                let (read, write) = RowUse::disk(history, &row.key);
+                row_duplex(read, write, Hue::Read, Hue::Write, emphasis, &self.colors)
+            }
+            Cell::MemoryLine => {
+                let total = monitor.shown().map_or(0, |snap| snap.mem.total_bytes);
+                let series = RowUse::memory(history, &row.key, total);
+                row_line(series, row.memory.tone, Hue::Memory, emphasis, &self.colors)
+            }
+            _ => row_line(
+                RowUse::cpu(history, &row.key),
+                row.tone(),
+                Hue::Cpu,
+                emphasis,
+                &self.colors,
+            ),
+        }
     }
 }
 
@@ -980,6 +1026,49 @@ pub(super) fn row_line(
         .into_any_element()
 }
 
+/// Two directions of a flow (download/upload or read/write) mirrored on one line.
+fn row_duplex(
+    up: Series,
+    down: Series,
+    up_hue: Hue,
+    down_hue: Hue,
+    emphasis: f32,
+    colors: &Palette,
+) -> AnyElement {
+    let quiet = colors
+        .border_strong
+        .blend(colors.fg_subtle.opacity(emphasis));
+    if up.values.is_empty() && down.values.is_empty() {
+        return div()
+            .flex_1()
+            .ml_1p5()
+            .mr(head::CHART_END)
+            .h(px(1.))
+            .bg(quiet)
+            .into_any_element();
+    }
+    let up_color = if up.peak > 0.0 {
+        up_hue.color(colors)
+    } else {
+        quiet
+    };
+    let down_color = if down.peak > 0.0 {
+        down_hue.color(colors)
+    } else {
+        quiet
+    };
+    div()
+        .w_full()
+        .pl_1p5()
+        .pr(head::CHART_END)
+        .h(ROW - px(12.))
+        .child(chart(
+            [Trace::up(up, up_color), Trace::down(down, down_color)],
+            None,
+        ))
+        .into_any_element()
+}
+
 fn tree_row(row: &ProcessRow) -> TreeRow {
     let key = format!("{:?}", row.key);
     if row.expandable {
@@ -990,7 +1079,7 @@ fn tree_row(row: &ProcessRow) -> TreeRow {
 }
 
 /// The columns after the tree, and what they show.
-fn columns(lines: bool, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
+fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
     let readout = |cell: Cell, width: Pixels| {
         let divided = cell.divided();
         let width = width + if divided { head::RULE } else { px(0.) };
@@ -1004,12 +1093,21 @@ fn columns(lines: bool, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
         };
         (cell, width, column)
     };
-    let line = |cell| (cell, px(116.), head::chart(px(116.), colors.fg_subtle));
-    let (cell, count, heading) = readout(Cell::Count, px(84.));
+    let all_lines = width >= ROOM_FOR_ALL_LINES;
+    let lines = width >= ROOM_FOR_LINES;
+    let io = width >= ROOM_FOR_IO;
+    let line_width = if all_lines { px(82.) } else { px(116.) };
+    let line = |cell| (cell, line_width, head::chart(line_width, colors.fg_subtle));
+    let (cell, count, heading) = readout(Cell::Count, px(78.));
     let (cpu, memory) = if lines {
         (head::CPU_WITH_CHART, head::MEMORY_WITH_CHART)
     } else {
         (px(64.), px(96.))
+    };
+    let rate_width = if all_lines {
+        head::RATE_WITH_CHART
+    } else {
+        px(96.)
     };
     let mut columns = vec![
         (cell, count, heading.head(|_, cx| head::count(cx))),
@@ -1019,6 +1117,12 @@ fn columns(lines: bool, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
     columns.extend(lines.then(|| line(Cell::CpuLine)));
     columns.push(readout(Cell::Memory, memory));
     columns.extend(lines.then(|| line(Cell::MemoryLine)));
+    if io {
+        columns.push(readout(Cell::Network, rate_width));
+        columns.extend(all_lines.then(|| line(Cell::NetworkLine)));
+        columns.push(readout(Cell::Disk, rate_width));
+        columns.extend(all_lines.then(|| line(Cell::DiskLine)));
+    }
     columns.push(readout(Cell::End, px(10.)));
     columns
 }
