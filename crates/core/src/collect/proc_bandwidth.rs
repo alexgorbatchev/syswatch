@@ -262,7 +262,6 @@ fn macos_streaming_worker(
     child_slot: Arc<Mutex<Option<std::process::Child>>>,
 ) {
     use std::io::BufReader;
-    use std::process::{Command, Stdio};
 
     let mut backoff = STREAM_BACKOFF_INITIAL;
 
@@ -270,8 +269,9 @@ fn macos_streaming_worker(
         // -L 0 streams CSV snapshots indefinitely every `-s 2` seconds.
         // -t external keeps loopback traffic out of the counters so the
         // numbers describe the wire, matching the host-level KPIs.
-        let spawned = Command::new("nettop")
-            .args([
+        let spawned = spawn_stream(
+            "nettop",
+            &[
                 "-P",
                 "-J",
                 "bytes_in,bytes_out",
@@ -282,11 +282,8 @@ fn macos_streaming_worker(
                 "0",
                 "-s",
                 "2",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
+            ],
+        );
 
         let Ok(mut child) = spawned else {
             // nettop missing or blocked: emit a fallback estimate and wait.
@@ -351,6 +348,25 @@ fn macos_streaming_worker(
         }
         backoff = (backoff * 2).min(STREAM_BACKOFF_MAX);
     }
+}
+
+/// Spawn a long-running child whose stdout is read as a stream.
+///
+/// Stdin is a pipe that the returned `Child` keeps open until it is dropped.
+/// `nettop` watches stdin for keystrokes even in logging mode: on `/dev/null`
+/// the descriptor is permanently readable at end of file and nettop spins on
+/// it, measured at about 1.4 cores on an M4 Pro, against under 2% of one core
+/// with an open pipe and the same sample cadence and counters.
+#[cfg(any(target_os = "macos", test))]
+fn spawn_stream(program: &str, args: &[&str]) -> std::io::Result<std::process::Child> {
+    use std::process::{Command, Stdio};
+
+    Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
 }
 
 /// pid → cumulative (bytes_in, bytes_out) as `nettop` reports them.
@@ -711,6 +727,26 @@ mod tests {
             !estimated,
             "Linux collector must report measured (not estimated) rates via sock_diag"
         );
+    }
+
+    // ── streaming child process ─────────────────────────────────────
+
+    #[test]
+    fn stream_child_stdin_stays_open_while_child_runs() {
+        // A reader of stdin that has not hit end of file after a pause proves
+        // the descriptor is a pipe held open, not `/dev/null`, which nettop
+        // would poll in a busy loop.
+        let script = "cat <&0 >/dev/null & c=$!; sleep 0.3; \
+                      if kill -0 $c 2>/dev/null; then echo open; else echo closed; fi; \
+                      kill $c 2>/dev/null";
+        let mut child = spawn_stream("sh", &["-c", script]).expect("spawn sh");
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().expect("stdout"))
+            .read_line(&mut line)
+            .expect("read");
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(line.trim(), "open");
     }
 
     // ── streaming nettop parser & rate delta ────────────────────────
