@@ -624,7 +624,7 @@ for command; do :; done
 case "$command" in
     *'root='*)
         test -n "$SSH_ASKPASS" || exit 255
-        printf '%s\n' scan >>"$here/scans"
+        printf '%s\n' "$SYSWATCH_ASKPASS" >>"$here/scans"
         printf '%s\n' "$SYSWATCH_ASKPASS" >"$here/socket.tmp"
         mv "$here/socket.tmp" "$here/socket"
         for attempt in $(seq 100); do
@@ -722,13 +722,14 @@ exec "$here/collector-ssh" "$@"
         cx.debug_bounds("space-scan-error").is_some(),
         "parent was interrupted"
     );
-    assert_eq!(
-        fs::read_to_string(lab.path("scans"))
-            .unwrap()
-            .lines()
-            .count(),
-        5
-    );
+    let sockets = fs::read_to_string(lab.path("scans")).unwrap();
+    assert_eq!(sockets.lines().count(), 5);
+    // Let the interrupted fixture finish, then wait for its worker to release SSH.
+    fs::write(lab.path("release"), "").unwrap();
+    view.update(cx, |view, cx| view.disconnect(cx));
+    wait("scan sockets to close", cx, |_| {
+        sockets.lines().all(|socket| !Path::new(socket).exists())
+    });
 }
 
 #[gpui::test]
