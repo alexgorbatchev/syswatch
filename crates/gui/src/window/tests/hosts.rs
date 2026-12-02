@@ -586,6 +586,65 @@ fn what_ssh_asks_is_answered_in_the_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn disk_space_uses_the_remote_home_after_an_ssh_prompt(cx: &mut TestAppContext) {
+    let lab = Lab::new(CONFIG);
+    fs::rename(lab.path("ssh"), lab.path("collector-ssh")).unwrap();
+    fs::create_dir(lab.path("home/remote-folder")).unwrap();
+    lab.write(
+        "ssh",
+        r#"#!/bin/sh
+here=$(dirname "$0")
+for command; do :; done
+case "$command" in
+    *'root='*)
+        test -n "$SSH_ASKPASS" || exit 255
+        printf '%s\n' "$SYSWATCH_ASKPASS" >"$here/socket.tmp"
+        mv "$here/socket.tmp" "$here/socket"
+        for attempt in $(seq 100); do
+            test ! -f "$here/accepted" || HOME="$here/home" exec sh -c "$command"
+            sleep 0.05
+        done
+        exit 255 ;;
+esac
+exec "$here/collector-ssh" "$@"
+"#,
+    );
+    let (view, hosts, cx) = lab.open(cx);
+    hosts.update(cx, |hosts, cx| {
+        hosts.ask_with(lab.path("askpass"));
+        hosts.add(vec![Host::alias("web")], cx).unwrap();
+    });
+    view.update(cx, |view, cx| view.show_host("web", cx));
+    wait("remote sample", cx, |cx| {
+        view.read_with(cx, |view, cx| view.monitor().read(cx).latest().is_some())
+    });
+    cx.simulate_keystrokes("5");
+    cx.run_until_parked();
+    press("analyze-space", cx);
+    press("space-action", cx);
+    wait("scan askpass socket", cx, |_| lab.path("socket").exists());
+    let socket = fs::read_to_string(lab.path("socket")).unwrap();
+    let accepted = lab.path("accepted");
+    let answer = std::thread::spawn(move || {
+        assert_eq!(
+            askpass::ask(Path::new(socket.trim()), "Password:", None)
+                .unwrap()
+                .as_deref(),
+            Some("test answer")
+        );
+        fs::write(accepted, "").unwrap();
+    });
+    wait("scan password prompt", cx, |cx| covered(&view, cx));
+    cx.simulate_input("test answer");
+    press("prompt-ok", cx);
+    answer.join().unwrap();
+    wait("remote disk usage", cx, |cx| {
+        cx.debug_bounds("space-directory").is_some()
+    });
+    assert!(!covered(&view, cx));
+}
+
+#[gpui::test]
 fn narrow_windows_keep_the_machine_menu(cx: &mut TestAppContext) {
     let lab = Lab::new(CONFIG);
     let (_, _, cx) = lab.open(cx);

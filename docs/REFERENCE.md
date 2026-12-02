@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 22:25
+last_modified: 2026-12-01 22:49
 status: current
 ---
 
@@ -20,7 +20,7 @@ chart also shows its view, and every view is in the View menu on macOS.
 | CPU | Use over time, load, temperature, fan, power, pressure and every core |
 | Memory | Use over time, used, free and swap, and pressure |
 | Network | Download and upload over time, with peaks and averages |
-| Disk | Reads and writes over time, and every volume |
+| Disk | Reads and writes over time, volume capacity, and [folder usage](#disk-space-analysis) |
 | Processes | The process tree alone |
 
 Hover over the percentage in the overview CPU card to see how it measures busy
@@ -216,6 +216,27 @@ each row, its CPU on every computer and its memory on all of them. Computers tha
 left out of the list. A row's menu shows its computer and ends its processes, on every
 computer it is on. Where a signal asks first, the dialog says how many processes are
 on each computer.
+
+## Disk space analysis
+
+Open **Disk → Analyze space** on a local or SSH host and press **Scan**.
+The folder starts at `~`, the home directory of the account running the scan.
+Enter an absolute path or a path beginning with `~/` to inspect another
+folder. Click a folder in the map or list to drill into it. **Up** goes back
+one level, and **Disk activity** returns to the charts.
+
+The map sizes tiles by allocated bytes. The list includes smaller entries
+that share an **Other usage** tile with the folder's own allocation.
+Scans count each hard-linked inode once, leave nested mounts and symlink
+targets outside the scan, and label results as partial if entries cannot be
+read. Shared filesystem extents and snapshots can make actual reclaimable
+space differ from a scan's totals.
+
+Scans run on demand and can be cancelled while monitoring continues. Each scan
+can hold up to two million entries. For a larger tree, scan its folders separately.
+The SSH scan uses the selected host's system SSH configuration and built-in tools.
+If SSH asks for a password or key confirmation, the app shows its SSH prompt.
+The scan reads metadata and keeps results in memory.
 
 ## Charts
 

@@ -1,18 +1,22 @@
 //! The charts: the overview's cards, or one subsystem's page.
 
+use ely_core::buttons::{Button, ButtonVariant};
+use ely_core::theme::ControlSize;
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, EventEmitter, Pixels, Render, ScrollHandle,
-    Window,
+    StyleRefinement, Window,
 };
 use syswatch_core::collect::Snapshot;
 use syswatch_core::history::History;
 use syswatch_core::panels::{CoresPanel, CpuPanel, DiskPanel, MemPanel, NetPanel};
+use syswatch_core::remote::{Host, Ssh};
 use syswatch_core::series::EasedCeiling;
 
 use super::cursor::Cursor;
+use super::disk_space::{Analysis, Back};
 use super::{cards, pages};
 use crate::command::{Show, View};
-use crate::components::{quiet, scrolled};
+use crate::components::{marked, quiet, scrolled};
 use crate::layout::{cards_across, CARD, CARD_DETAIL, GAP, PAGE_DETAIL};
 use crate::monitor::Monitor;
 
@@ -21,6 +25,10 @@ pub(super) type OnShow = Box<dyn Fn(&mut App)>;
 
 pub(super) struct Dashboard {
     monitor: Entity<Monitor>,
+    host: Option<Host>,
+    ssh: Ssh,
+    analysis: Option<Entity<Analysis>>,
+    analyzing: bool,
     view: View,
     /// Where charts are pointed at, as a share from their start.
     pointed: Option<f32>,
@@ -35,7 +43,20 @@ pub(super) struct Dashboard {
 impl EventEmitter<Show> for Dashboard {}
 
 impl Dashboard {
-    pub fn new(monitor: Entity<Monitor>, cx: &mut Context<Self>) -> Self {
+    pub fn editing_space(&self, window: &Window, cx: &App) -> bool {
+        self.analyzing
+            && self
+                .analysis
+                .as_ref()
+                .is_some_and(|analysis| analysis.read(cx).editing(window, cx))
+    }
+
+    pub fn new(
+        monitor: Entity<Monitor>,
+        host: Option<Host>,
+        ssh: Ssh,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&monitor, |this, _, cx| {
             this.sampled = true;
             cx.notify();
@@ -43,6 +64,10 @@ impl Dashboard {
         .detach();
         Self {
             monitor,
+            host,
+            ssh,
+            analysis: None,
+            analyzing: false,
             view: View::default(),
             pointed: None,
             scroll: ScrollHandle::new(),
@@ -50,6 +75,28 @@ impl Dashboard {
             disk_ceiling: EasedCeiling::default(),
             sampled: true,
         }
+    }
+
+    fn analyze(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.analysis.is_none() {
+            let analysis = cx.new(|cx| {
+                Analysis::new(
+                    self.host.clone(),
+                    self.ssh.clone(),
+                    self.monitor.clone(),
+                    window,
+                    cx,
+                )
+            });
+            cx.subscribe(&analysis, |this, _, _: &Back, cx| {
+                this.analyzing = false;
+                cx.notify();
+            })
+            .detach();
+            self.analysis = Some(analysis);
+        }
+        self.analyzing = true;
+        cx.notify();
     }
 
     pub fn show(&mut self, view: View, cx: &mut Context<Self>) {
@@ -154,6 +201,14 @@ fn ease(ceiling: &mut EasedCeiling, target: f64, sampled: bool) -> f64 {
 
 impl Render for Dashboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.view == View::Disk && self.analyzing {
+            if let Some(analysis) = &self.analysis {
+                return analysis
+                    .clone()
+                    .cached(StyleRefinement::default().size_full())
+                    .into_any_element();
+            }
+        }
         let (this, monitor) = (cx.entity(), self.monitor.clone());
         let app: &App = cx;
         let detail = self.detail();
@@ -188,7 +243,20 @@ impl Render for Dashboard {
             }
             View::Disk => {
                 let disk = self.disk(&snap, history);
-                pages::disk(&disk, cursor, width, app).into_any_element()
+                let analyze = Button::new("analyze-space", "Analyze space")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Sm)
+                    .on_click(move |_, window, cx| {
+                        this.update(cx, |this, cx| this.analyze(window, cx))
+                    });
+                pages::disk(
+                    &disk,
+                    cursor,
+                    width,
+                    marked("analyze-space").child(analyze),
+                    app,
+                )
+                .into_any_element()
             }
             View::Overview | View::Processes | View::AllHosts => {
                 self.overview(&snap, history, cursor, width, &this, app)

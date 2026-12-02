@@ -10,6 +10,7 @@ mod cursor;
 mod dashboard;
 mod desktop;
 mod details;
+mod disk_space;
 mod ending;
 mod finder;
 mod fleet;
@@ -200,7 +201,7 @@ impl MainWindow {
         cx.observe(&toaster, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let here = Self::machine(None, monitor, &preferences, cx);
+        let here = Self::machine(None, monitor, &preferences, &hosts, cx);
         let self_use = here.monitor.read(cx).self_use().cloned();
         Self {
             machines: vec![here],
@@ -223,11 +224,13 @@ impl MainWindow {
         host: Option<Host>,
         monitor: Entity<Monitor>,
         preferences: &Entity<Preferences>,
+        hosts: &Entity<Hosts>,
         cx: &mut Context<Self>,
     ) -> Machine {
         let history = preferences.read(cx).history();
         monitor.update(cx, |monitor, cx| monitor.keep(history, cx));
-        let dashboard = cx.new(|cx| Dashboard::new(monitor.clone(), cx));
+        let ssh = hosts.read(cx).ssh().clone();
+        let dashboard = cx.new(|cx| Dashboard::new(monitor.clone(), host.clone(), ssh, cx));
         let processes = {
             let preferences = preferences.clone();
             cx.new(|cx| Processes::new(monitor.clone(), preferences, cx))
@@ -343,7 +346,7 @@ impl MainWindow {
 
     fn add_machine(&mut self, host: Host, cx: &mut Context<Self>) -> usize {
         let monitor = cx.new(|_| Monitor::default());
-        let machine = Self::machine(Some(host), monitor, &self.preferences, cx);
+        let machine = Self::machine(Some(host), monitor, &self.preferences, &self.hosts, cx);
         let view = self.view;
         machine
             .dashboard
@@ -363,7 +366,13 @@ impl MainWindow {
             return;
         }
         // What is looked for is typed.
-        if self.finding(window, cx) {
+        if self.finding(window, cx)
+            || (self.view == View::Disk
+                && self.machines[self.shown]
+                    .dashboard
+                    .read(cx)
+                    .editing_space(window, cx))
+        {
             return;
         }
         cx.stop_propagation();

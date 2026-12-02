@@ -571,3 +571,21 @@ fn containers(machine: &mut Machine, init: u32) {
         load(3., 48 * MIB),
     );
 }
+pub fn disk_usage(root: &std::path::Path) -> std::io::Result<()> {
+    for (name, kib) in [
+        ("Projects/workbench/build-cache", 960),
+        ("Projects/scratch/datasets", 256),
+        ("Downloads/sdk.tar", 480),
+        ("Library/Caches/toolchain", 320),
+        ("Movies/demo.mov", 256),
+        ("Documents/notes.txt", 32),
+        (".config/preferences.json", 8),
+    ] {
+        let path = root.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, vec![1; kib * 1024])?;
+    }
+    Ok(())
+}

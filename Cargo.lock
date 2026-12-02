@@ -5799,6 +5799,7 @@ name = "syswatch-gui"
 version = "0.15.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "dirs 5.0.1",
  "ely-core",
  "gpui-components",

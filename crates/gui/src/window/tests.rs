@@ -158,6 +158,34 @@ fn click_on(selector: &'static str, cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+fn disk_space_scans_a_folder_and_drills_at_narrow_width(cx: &mut TestAppContext) {
+    let fixture = tempfile::tempdir().unwrap();
+    let folder = fixture.path().join("Projects");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("archive"), vec![1; 8192]).unwrap();
+    cx.executor().allow_parking();
+    let (_, _, cx) = open(cx, Some(machine(1)));
+    cx.simulate_resize(size(px(700.), px(800.)));
+    cx.simulate_keystrokes("5");
+    let press = |id, cx: &mut VisualTestContext| {
+        let center = cx.debug_bounds(id).expect(id).center();
+        cx.simulate_click(center, Modifiers::none());
+        cx.run_until_parked();
+    };
+    press("analyze-space", cx);
+    press("space-input", cx);
+    cx.simulate_keystrokes("end backspace");
+    cx.simulate_input(fixture.path().to_str().unwrap());
+    press("space-action", cx);
+    menu::wait("allocated-space results", cx, |cx| {
+        cx.debug_bounds("panel-Allocated space").is_some()
+    });
+    press("space-directory", cx);
+    press("space-up", cx);
+    assert!(cx.debug_bounds("space-directory").is_some());
+}
+
+#[gpui::test]
 fn it_waits_for_the_first_sample_then_lists_projects(cx: &mut TestAppContext) {
     let (view, monitor, cx) = open(cx, None);
     assert_eq!(row_count(&view, cx), 0);

@@ -54,6 +54,10 @@ impl Hosts {
         &self.saved
     }
 
+    pub fn ssh(&self) -> &Ssh {
+        &self.ssh
+    }
+
     pub fn broken(&self) -> Option<&str> {
         self.broken.as_deref()
     }

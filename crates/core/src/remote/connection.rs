@@ -190,11 +190,11 @@ fn listen(ssh: &Ssh, events: &Sender<Event>) -> io::Result<Option<Listener>> {
     .map(Some)
 }
 
-fn spawn(ssh: &Ssh, host: &Host, listener: Option<&Listener>) -> io::Result<Child> {
+fn command(program: &std::path::Path, host: &Host) -> io::Result<Command> {
     if let Some((_, problem)) = host.problems().into_iter().next() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, problem));
     }
-    let mut command = Command::new(&ssh.program);
+    let mut command = Command::new(program);
     command.args(["-T", "-C"]);
     for option in [
         "ConnectTimeout=20",
@@ -213,6 +213,15 @@ fn spawn(ssh: &Ssh, host: &Host, listener: Option<&Listener>) -> io::Result<Chil
     ] {
         command.args(["-o", option]);
     }
+    Ok(command)
+}
+
+pub(crate) fn authenticated_command(
+    ssh: &Ssh,
+    host: &Host,
+    listener: Option<&Listener>,
+) -> io::Result<Command> {
+    let mut command = command(&ssh.program, host)?;
     match (&ssh.askpass, listener) {
         (Some(askpass), Some(listener)) => {
             command
@@ -224,8 +233,12 @@ fn spawn(ssh: &Ssh, host: &Host, listener: Option<&Listener>) -> io::Result<Chil
             command.args(["-o", "BatchMode=yes"]);
         }
     }
-    command
-        .args(host.arguments())
+    command.args(host.arguments());
+    Ok(command)
+}
+
+fn spawn(ssh: &Ssh, host: &Host, listener: Option<&Listener>) -> io::Result<Child> {
+    authenticated_command(ssh, host, listener)?
         .arg(BOOTSTRAP)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -239,7 +252,7 @@ fn spawn(ssh: &Ssh, host: &Host, listener: Option<&Listener>) -> io::Result<Chil
 const BOOTSTRAP: &str = r#"exec sh -c 'read -r n && s=$(head -c "$n") && eval "$s"'"#;
 
 /// Something no process of the other machine can know.
-fn token() -> String {
+pub(crate) fn token() -> String {
     let mut bytes = [0; 16];
     // Without it, a line cannot be told from one a process made up.
     std::fs::File::open("/dev/urandom")

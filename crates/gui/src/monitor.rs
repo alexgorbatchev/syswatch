@@ -323,8 +323,8 @@ impl Monitor {
             }
             Event::NotInstalled => cx.emit(NotInstalled),
             Event::Prompt(prompt) => {
-                self.asked += 1;
-                self.prompts.push_back((self.asked, prompt));
+                self.queue_prompt(prompt, cx);
+                return;
             }
             Event::Signalled {
                 signal,
@@ -381,6 +381,20 @@ impl Monitor {
     pub fn question(&self) -> Option<(u64, &Question)> {
         let (number, prompt) = self.prompts.front()?;
         Some((*number, &prompt.question))
+    }
+
+    pub(crate) fn queue_prompt(&mut self, prompt: Prompt, cx: &mut Context<Self>) -> u64 {
+        self.asked += 1;
+        self.prompts.push_back((self.asked, prompt));
+        cx.notify();
+        self.asked
+    }
+
+    pub(crate) fn clear_prompts(&mut self, ids: &[u64], cx: &mut Context<Self>) {
+        if !ids.is_empty() {
+            self.prompts.retain(|(id, _)| !ids.contains(id));
+            cx.notify();
+        }
     }
 
     /// Answer what `ssh` asks now, or decline to.

@@ -35,6 +35,7 @@ enum Do {
     Press(&'static str),
     /// Type into what has the keys.
     Type(&'static str),
+    ScanDemo,
     /// Show a host whose connection stands so, measured before or not.
     Host(&'static str, Status, bool),
     /// Have `ssh` ask something about the host shown.
@@ -220,18 +221,22 @@ fn main() -> anyhow::Result<()> {
                         press(key, handle, &mut cx)?;
                     }
                 }
-                Do::Type(text) => cx.update(|cx| {
-                    handle.update(cx, |_, window, cx| {
-                        for character in text.chars() {
-                            let key = Keystroke {
-                                key: character.to_string(),
-                                key_char: Some(character.to_string()),
-                                ..Keystroke::default()
-                            };
-                            window.dispatch_keystroke(key, cx);
-                        }
-                    })
-                })?,
+                Do::Type(text) => {
+                    cx.update(|cx| handle.update(cx, |_, window, cx| type_into(text, window, cx)))?
+                }
+                Do::ScanDemo => {
+                    let fixture = home.join("disk-fixture");
+                    demo::disk_usage(&fixture)?;
+                    point_at((250., 113.), 1, false, handle, &mut cx)?;
+                    press("end", handle, &mut cx)?;
+                    press("backspace", handle, &mut cx)?;
+                    cx.update(|cx| {
+                        handle.update(cx, |_, window, cx| {
+                            type_into(&fixture.to_string_lossy(), window, cx)
+                        })
+                    })?;
+                    press("enter", handle, &mut cx)?;
+                }
                 Do::Past => {}
                 Do::Width(width) => cx.update(|cx| {
                     set.update(cx, |set, cx| set.set_details_width(px(width), cx));
@@ -391,6 +396,12 @@ fn states() -> Vec<State> {
         ("memory", dark, LARGE, show(View::Memory)),
         ("network", light, LARGE, show(View::Network)),
         ("disk", dark, LARGE, show(View::Disk)),
+        (
+            "disk-analysis",
+            dark,
+            LARGE,
+            vec![Run(Command::Show(View::Disk)), Pick(1320., 81.), Do::ScanDemo],
+        ),
         (
             "find",
             dark,
@@ -995,6 +1006,19 @@ fn example_minute(
     }
     let live = Measure::Shell { installable: false };
     monitor.take(Event::Status(Status::Live(live)), cx);
+}
+
+fn type_into(text: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
+    for character in text.chars() {
+        window.dispatch_keystroke(
+            Keystroke {
+                key: character.to_string(),
+                key_char: Some(character.to_string()),
+                ..Keystroke::default()
+            },
+            cx,
+        );
+    }
 }
 
 fn point_at(

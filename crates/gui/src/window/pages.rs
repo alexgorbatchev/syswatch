@@ -271,13 +271,20 @@ pub(super) fn network(data: &NetPanel, cursor: &Cursor, cx: &App) -> impl IntoEl
         ])))
 }
 
-pub(super) fn disk(data: &DiskPanel, cursor: &Cursor, width: Pixels, cx: &App) -> impl IntoElement {
+pub(super) fn disk(
+    data: &DiskPanel,
+    cursor: &Cursor,
+    width: Pixels,
+    analyze: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
     let colors = &cx.theme().colors;
     let (read, write) = (Hue::Read.color(colors), Hue::Write.color(colors));
     page()
         .child(
             main(View::Disk, read)
                 .note(data.device.clone())
+                .trailing(analyze)
                 .child(duplex(
                     [("Read", &data.read, read), ("Write", &data.write, write)],
                     cx,

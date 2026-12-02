@@ -15,6 +15,7 @@
 pub mod axis;
 pub mod collect;
 pub mod config;
+pub mod disk_space;
 pub mod finder;
 pub mod fleet;
 pub mod folds;

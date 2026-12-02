@@ -13,7 +13,7 @@
 
 pub mod askpass;
 mod config;
-mod connection;
+pub(crate) mod connection;
 mod helper;
 mod host;
 mod protocol;
