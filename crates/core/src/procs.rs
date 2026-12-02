@@ -475,10 +475,9 @@ impl ProcessTable {
             row.expandable = false;
             row.section = None;
         }
-        Self {
-            of: Some(snap.procs.len()),
-            ..Self::of(&tree, &groups, (&rows, &outer), shown, state, snap)
-        }
+        let mut table = Self::of(&tree, &groups, (&rows, &outer), shown, state, snap);
+        table.of = Some(table.pids);
+        table
     }
 
     /// `shown` stand for `rows`, each of which is in the group with its number in

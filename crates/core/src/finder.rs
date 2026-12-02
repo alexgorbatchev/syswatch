@@ -155,8 +155,7 @@ impl Query {
         }
         let command = text.command.as_deref().filter(|text| !text.is_empty())?;
         let (score, marks) = self.score(&self.written, command)?;
-        // Its start would push the name out of sight.
-        let mut label = text.label.clone();
+        let mut label = joined(within, &text.label);
         let (command, marks) = excerpt(command, &marks);
         let marks = beside(&mut label, command, marks);
         Some((By::Command, score, label, marks))
@@ -245,12 +244,12 @@ pub fn fitted(label: &[Span], marks: &[usize], room: usize) -> (Vec<Span>, Vec<u
         ));
         begin = end + apart;
     }
-    let long = |parts: &[(Cow<'_, str>, Vec<usize>)]| {
+    let excess = |parts: &[(Cow<'_, str>, Vec<usize>)]| {
         let parts = parts.iter().map(|(part, _)| part.chars().count() + apart);
-        parts.sum::<usize>() + own_length > room
+        (parts.sum::<usize>() + own_length).saturating_sub(room)
     };
     let mut at = 0;
-    while at < parts.len() && long(&parts) {
+    while at < parts.len() && excess(&parts) > 0 {
         match parts[at].1.is_empty() {
             false => at += 1,
             // One mark stands for several.
@@ -263,20 +262,38 @@ pub fn fitted(label: &[Span], marks: &[usize], room: usize) -> (Vec<Span>, Vec<u
             }
         }
     }
-    if long(&parts) {
-        parts.retain(|(_, marks)| !marks.is_empty());
+    while excess(&parts) > 0 {
+        let Some(at) = parts.iter().position(|(_, marks)| marks.is_empty()) else {
+            break;
+        };
+        parts.remove(at);
     }
-    if long(&parts) {
-        for (part, marks) in &mut parts {
-            let first = marks[0];
-            let end = marks[marks.len() - 1] + 1;
-            let leading = if first > 0 { REST } else { "" };
-            let trailing = if end < part.chars().count() { REST } else { "" };
-            let middle: String = part.chars().skip(first).take(end - first).collect();
-            *part = Cow::Owned(format!("{leading}{middle}{trailing}"));
-            for mark in marks {
-                *mark = *mark - first + leading.chars().count();
-            }
+    let mut missing = excess(&parts);
+    for (part, marks) in &mut parts {
+        if missing == 0 {
+            break;
+        }
+        let length = part.chars().count();
+        let trim = |outside: usize, missing: &mut usize| {
+            let saved = outside.saturating_sub(1).min(*missing);
+            *missing -= saved;
+            saved + usize::from(saved > 0)
+        };
+        let right = trim(length - marks[marks.len() - 1] - 1, &mut missing);
+        let left = trim(marks[0], &mut missing);
+        if left + right == 0 {
+            continue;
+        }
+        let leading = if left > 0 { REST } else { "" };
+        let trailing = if right > 0 { REST } else { "" };
+        let middle: String = part
+            .chars()
+            .skip(left)
+            .take(length - left - right)
+            .collect();
+        *part = Cow::Owned(format!("{leading}{middle}{trailing}"));
+        for mark in marks {
+            *mark = *mark - left + leading.chars().count();
         }
     }
     let own_marks = marks.iter().filter(|mark| **mark >= begin);
@@ -453,7 +470,7 @@ mod tests {
             [
                 "acme/web › [vite]",
                 "tools/[vite] › zsh",
-                "node  /usr/bin/node [vite] --port 3000",
+                "acme/api › node  /usr/bin/node [vite] --port 3000",
             ]
         );
         // Letters alone are in most commands.
@@ -487,7 +504,7 @@ mod tests {
             ("check", 54, "… › ~/code › [check]out-flow › claude › bun"),
             ("check", 40, "… › [check]out-flow › claude › bun"),
             ("check", 31, "… › [check]out-flow › … › bun"),
-            ("check", 13, "[check]… › bun"),
+            ("check", 13, "[check]o… › bun"),
             ("acme bun", 30, "[acme]/storefront › … › [bun]"),
             ("bun", 10, "… › [bun]"),
         ] {
@@ -510,7 +527,7 @@ mod tests {
         }];
         let found = found("needle", &rows);
         assert_eq!(found.len(), 1);
-        assert!(found[0].starts_with("node  …xxx"), "{found:?}");
+        assert!(found[0].starts_with("acme › node  …xxx"), "{found:?}");
         assert!(found[0].contains("x [needle] y"), "{found:?}");
         assert!(found[0].ends_with("y…"), "{found:?}");
         assert!(found[0].chars().count() < 70);

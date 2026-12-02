@@ -556,6 +556,12 @@ fn rows_are_found_whether_their_branches_are_open_or_not() {
     let none = find("qqqq", &mut state);
     assert!(none.rows.is_empty() && none.selected.is_none());
     assert_eq!(none.details, Details::default());
+
+    assert_eq!(find("sshd", &mut state).rows[0].pid, Some(30));
+    state.hide_system = true;
+    let hidden = find("sshd", &mut state);
+    assert!(hidden.rows.is_empty());
+    assert_eq!(hidden.of, Some(4));
 }
 
 #[test]
