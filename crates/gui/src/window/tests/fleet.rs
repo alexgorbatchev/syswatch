@@ -565,7 +565,7 @@ fn processes_of_several_hosts_are_ended_together(cx: &mut TestAppContext) {
     cx.run_until_parked();
     kill("4 Processes", "Force Quit", cx);
     view.read_with(cx, |view, cx| {
-        let Some(Dialog::End(ending)) = &view.dialog else {
+        let Some(Dialog::End(ending, _)) = &view.dialog else {
             panic!("no question");
         };
         assert_eq!(ending.label, "owner/repo00");
@@ -592,7 +592,7 @@ fn processes_of_several_hosts_are_ended_together(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.update(cx, |view, cx| view.end_on(Signal::Kill, &subject, cx));
     view.read_with(cx, |view, _| {
-        let Some(Dialog::End(ending)) = &view.dialog else {
+        let Some(Dialog::End(ending, _)) = &view.dialog else {
             panic!("no question");
         };
         assert_eq!(ending.on.len(), 1);

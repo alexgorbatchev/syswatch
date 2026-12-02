@@ -126,7 +126,8 @@ enum Dialog {
     Phone(Entity<PhoneDialog>),
     /// Install the copy that comes with the app on the host shown.
     Install,
-    End(Ending),
+    /// Signal processes; the confirming button holds this focus, so Enter presses it.
+    End(Ending, FocusHandle),
 }
 
 /// What the toolbar says about the machines.
@@ -764,7 +765,7 @@ impl MainWindow {
         if ending.signal == Signal::Terminate {
             ending.send(cx);
         } else {
-            self.open(Dialog::End(ending), cx);
+            self.open(Dialog::End(ending, cx.focus_handle()), cx);
         }
     }
 
@@ -897,7 +898,7 @@ impl MainWindow {
                 let name = self.machines[self.shown].name();
                 connection::install(name, &main, cx)
             }
-            Dialog::End(ending) => ending::dialog(ending, &main, cx),
+            Dialog::End(ending, confirm) => ending::dialog(ending, confirm, &main, cx),
         })
     }
 

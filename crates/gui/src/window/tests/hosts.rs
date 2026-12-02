@@ -292,7 +292,7 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     assert!(item("Copy Name", cx).is_some());
     assert!(item("Open Folder", cx).is_none());
     kill("2 Processes", "Force Quit", cx);
-    type_keys("tab tab enter", cx);
+    type_keys("enter", cx);
     cx.simulate_keystrokes("p");
     wait("requests", cx, |_| {
         let asked = fs::read_to_string(lab.path("home/asked")).unwrap_or_default();

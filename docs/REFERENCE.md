@@ -119,7 +119,8 @@ on the signal.
 | User Signal 1, User Signal 2 (`SIGUSR1`, `SIGUSR2`) | Does what the program has them for, or ends it |
 
 Terminate sends SIGTERM immediately. Other signals ask first, say what they do, and
-name how many processes they go to and where. The process tree shows Terminating
+name how many processes they go to and where, in bold. Enter sends the signal; Tab
+moves to Cancel, and Escape closes the question. The process tree shows Terminating
 while it waits for an exit. Point at the info icon for the reason a signal was refused
 or to see that the process was still running after six seconds. Closed groups show
 the status of their processes.

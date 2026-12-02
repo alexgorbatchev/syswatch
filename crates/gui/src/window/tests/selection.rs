@@ -90,7 +90,7 @@ fn several_rows_are_ended_together(cx: &mut TestAppContext) {
     assert!(item("Expand", cx).is_none() && item("Copy Names", cx).is_some());
     kill("4 Processes", "Force Quit", cx);
     view.read_with(cx, |view, _| {
-        let Some(Dialog::End(ending)) = &view.dialog else {
+        let Some(Dialog::End(ending, _)) = &view.dialog else {
             panic!("no question");
         };
         assert_eq!((ending.rows, ending.on.len()), (2, 1));
@@ -124,7 +124,7 @@ fn every_chosen_process_is_signalled(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("home shift-end shift-f10");
     cx.run_until_parked();
     kill("2 Processes", "Force Quit", cx);
-    type_keys("tab tab enter", cx);
+    type_keys("enter", cx);
     wait("ends", cx, |_| {
         sleepers
             .iter_mut()

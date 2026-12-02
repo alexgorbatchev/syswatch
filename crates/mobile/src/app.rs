@@ -675,7 +675,7 @@ impl Phones {
                 let monitor = self.hosts.read(cx).get(host)?.monitor.clone();
                 let subject = list.read(cx).table().subject.as_ref();
                 let label = subject.map(|subject| subject.label.clone());
-                let (title, what) = ending::question(&ending::Ending {
+                let (title, target, effect) = ending::question(&ending::Ending {
                     signal: *signal,
                     label: label.unwrap_or_default(),
                     rows: 1,
@@ -692,7 +692,7 @@ impl Phones {
                 };
                 div()
                     .child(heading(title, cx))
-                    .child(text(what, cx))
+                    .child(text(format!("{target} {effect}"), cx))
                     .child(button(
                         "signal-confirm",
                         ending::button(signal),

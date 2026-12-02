@@ -15,7 +15,7 @@ pub use bars::bars;
 pub use chart::{chart, Growth, Trace};
 pub use glyph::glyph;
 pub use marked::marked;
-pub use message::message;
+pub use message::{marked_message, message};
 pub use meter::meter;
 pub use panel::Panel;
 pub use plot::{plot, Marks, OnPlace, OnPoint};

@@ -4,13 +4,13 @@ use ely_core::buttons::{Button, ButtonVariant};
 use ely_core::overlays::Dialog;
 use ely_core::primitives::{Icon, IconName, Tooltip};
 use ely_core::theme::{ActiveTheme as _, IconSize, TextSize};
-use gpui::{div, prelude::*, AnyElement, App, Div, Entity, Hsla};
+use gpui::{div, prelude::*, AnyElement, App, Div, Entity, FocusHandle, Hsla};
 use gpui_components::{Menu, MenuItem};
 use syswatch_core::signal::{Signal, Target};
 use syswatch_core::tone::Tone;
 
 use super::MainWindow;
-use crate::components::message;
+use crate::components::marked_message;
 use crate::monitor::{Monitor, Termination};
 
 /// Processes named one by one.
@@ -277,8 +277,8 @@ pub(super) fn item<'a>(
         .disabled(!allowed)
 }
 
-/// What is asked, and what would happen.
-pub fn question(ending: &Ending) -> (String, String) {
+/// What is asked, which processes on which machines, and what would happen to them.
+pub fn question(ending: &Ending) -> (String, String, &'static str) {
     let Words { asking, effect, .. } = words(ending.signal);
     let targets = || ending.on.iter().flat_map(|on| &on.targets);
     let count = targets().count();
@@ -306,7 +306,7 @@ pub fn question(ending: &Ending) -> (String, String) {
             )
         }
     };
-    (title, format!("{who} {effect}"))
+    (title, who, effect)
 }
 
 /// The first names, each once, and how many processes have others.
@@ -337,8 +337,15 @@ fn named<'a>(targets: impl Iterator<Item = &'a Target>) -> String {
     }
 }
 
-pub(super) fn dialog(ending: &Ending, main: &Entity<MainWindow>, cx: &App) -> AnyElement {
-    let (title, what) = question(ending);
+/// Asks before a signal is sent. `confirm` is the confirming button's focus: it takes focus
+/// when the dialog opens, so Enter sends the signal and Tab reaches Cancel.
+pub(super) fn dialog(
+    ending: &Ending,
+    confirm: &FocusHandle,
+    main: &Entity<MainWindow>,
+    cx: &App,
+) -> AnyElement {
+    let (title, target, effect) = question(ending);
     let signal = ending.signal;
     let verb = button(signal);
     let variant = match signal {
@@ -347,10 +354,12 @@ pub(super) fn dialog(ending: &Ending, main: &Entity<MainWindow>, cx: &App) -> An
     };
     let ending = ending.clone();
     let main = main.clone();
+    let confirm = confirm.clone();
     Dialog::new("end", title, move |_, cx| {
         main.update(cx, |main, cx| main.close_dialog(cx));
     })
-    .child(message(what, cx))
+    .focus_first(confirm.clone())
+    .child(marked_message(target, effect, cx))
     .action(|close| {
         Button::new("end-cancel", "Cancel")
             .variant(ButtonVariant::Ghost)
@@ -359,6 +368,7 @@ pub(super) fn dialog(ending: &Ending, main: &Entity<MainWindow>, cx: &App) -> An
     .action(move |close| {
         Button::new("end-confirm", verb)
             .variant(variant)
+            .focus_handle(&confirm)
             .on_click(move |_, window, cx| {
                 close(window, cx);
                 ending.send(cx);
@@ -439,15 +449,16 @@ mod tests {
             asked(Signal::Terminate, 1, &[("box", &["zed"])]),
             (
                 "Terminate zed?".into(),
-                "Process 7 on box will be asked to exit. Unsaved work may be lost.".into()
+                "Process 7 on box".into(),
+                "will be asked to exit. Unsaved work may be lost."
             )
         );
         assert_eq!(
             asked(Signal::Kill, 1, &[("box", &["zed", "helper"])]),
             (
                 "Force quit 2 processes?".into(),
-                "Every process in owner/repo on box will end at once, without saving anything."
-                    .into()
+                "Every process in owner/repo on box".into(),
+                "will end at once, without saving anything."
             )
         );
         assert_eq!(
@@ -458,24 +469,24 @@ mod tests {
             ),
             (
                 "Force quit 4 processes?".into(),
-                "zed ×2 and node ×2 on box (3), web (1) will end at once, without saving anything."
-                    .into()
+                "zed ×2 and node ×2 on box (3), web (1)".into(),
+                "will end at once, without saving anything."
             )
         );
         assert_eq!(
             asked(Signal::HangUp, 1, &[("box", &["caddy"])]),
             (
                 "Send SIGHUP to caddy?".into(),
-                "Process 7 on box will be told that the terminal closed. Many services reload \
+                "Process 7 on box".into(),
+                "will be told that the terminal closed. Many services reload \
                  their configuration. Other programs exit."
-                    .into()
             )
         );
-        let (_, many) = asked(
+        let (_, many, _) = asked(
             Signal::Kill,
             6,
             &[("box", &["a", "b", "c", "d", "e", "f", "f"])],
         );
-        assert!(many.starts_with("a, b, c, d and 3 more on box "), "{many}");
+        assert_eq!(many, "a, b, c, d and 3 more on box");
     }
 }

@@ -452,8 +452,16 @@ fn ending_a_process_asks_first(cx: &mut TestAppContext) {
 
     press(0, &view, cx);
     kill("zed", "Force Quit", cx);
-    // Cancel, then the confirming button.
-    type_keys("tab tab enter", cx);
+    // Tab leaves the confirming button for Cancel.
+    type_keys("tab enter", cx);
+    assert!(!view.read_with(cx, |view, _| view.covered));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(sleeper.0.try_wait().unwrap().is_none(), "Cancel ended it");
+
+    press(0, &view, cx);
+    kill("zed", "Force Quit", cx);
+    // Enter presses the confirming button, which holds focus.
+    type_keys("enter", cx);
     assert!(!view.read_with(cx, |view, _| view.covered));
     wait("end", cx, |_| sleeper.0.try_wait().unwrap().is_some());
     wait("message", cx, |cx| !toasts(&view, cx).is_empty());
@@ -480,7 +488,7 @@ fn a_process_is_paused_and_resumed(cx: &mut TestAppContext) {
     ] {
         press(0, &view, cx);
         kill("zed", signal, cx);
-        type_keys("tab tab enter", cx);
+        type_keys("enter", cx);
         wait("change", cx, |_| halted() == halts);
         wait("message", cx, |cx| {
             toasts(&view, cx).last().is_some_and(|last| last == said)
