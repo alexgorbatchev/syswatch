@@ -664,10 +664,12 @@ exec "$here/collector-ssh" "$@"
     });
     assert!(cx.debug_bounds("space-cancel").is_some());
     assert!(!covered(&view, cx));
+    let row = cx.debug_bounds("space-directory").unwrap();
     fs::write(lab.path("release"), "").unwrap();
     wait("completed disk scan", cx, |cx| {
         cx.debug_bounds("space-cancel").is_none()
     });
+    assert_eq!(cx.debug_bounds("space-directory"), Some(row));
 
     fs::remove_file(lab.path("release")).unwrap();
     press("space-action", cx);

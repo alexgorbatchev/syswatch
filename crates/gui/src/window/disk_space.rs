@@ -398,14 +398,12 @@ impl Render for Analysis {
                     cx.notify();
                 })),
         };
-        let status = self.error.as_deref().or_else(|| {
-            self.pending.as_ref().map(|pending| {
-                if pending.stop.load(Ordering::Relaxed) {
-                    "Cancelling scan…"
-                } else {
-                    "Scanning folder…"
-                }
-            })
+        let status = self.pending.as_ref().map(|pending| {
+            if pending.stop.load(Ordering::Relaxed) {
+                "Cancelling scan…"
+            } else {
+                "Scanning folder…"
+            }
         });
         let input = self.input.read(cx).text();
         let input = if input.is_empty() { "~" } else { input };
@@ -414,6 +412,7 @@ impl Render for Analysis {
             .last()
             .filter(|scope| self.scopes.len() > 1 || scope.as_path() != Path::new(input));
         let header = Panel::new("Disk space")
+            .when_some(status, |panel, status| panel.note(status))
             .trailing(button("space-back", "Disk activity").on_click(cx.listener(
                 |this, _, _, cx| {
                     this.cancel();
@@ -459,7 +458,7 @@ impl Render for Analysis {
                         .child(label(scrubbed(scope.to_string_lossy().into_owned()))),
                 )
             })
-            .children(status.map(|status| quiet(status.to_owned(), cx)));
+            .children(self.error.as_ref().map(|error| quiet(error.clone(), cx)));
         let results = self
             .usage
             .as_ref()
