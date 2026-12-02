@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 20:12
+last_modified: 2026-12-01 20:21
 status: current
 ---
 
@@ -324,9 +324,9 @@ kind build on each other. The background fades over five seconds.
 
 Point at the (i) beside any app column heading for its explanation. Thin vertical
 lines separate the measurements and continue through section headings. **Name** and
-**# procs** share one section. When charts are visible, CPU and memory headings
-align with the right ends of their charts. Each value starts just to the right
-of its vertical divider.
+**# procs** share one section. CPU and memory values are right-aligned in their
+cells. When charts are visible, their headings align with the right ends of
+their charts.
 
 Labels are light gray below 10% CPU, normal from 10% and red from 30%. Container IDs,
 `(deleted)` and `[system]` stay gray. `(deleted)` means the running executable

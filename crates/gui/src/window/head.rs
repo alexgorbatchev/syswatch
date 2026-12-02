@@ -119,7 +119,7 @@ pub(super) fn divided<T: Styled>(cell: T, width: Pixels, color: Hsla) -> T {
 }
 
 pub(super) fn readout(cell: Div, width: Pixels, color: Hsla, charted: bool) -> Div {
-    divided(cell, width, color).when(charted, |cell| cell.justify_start().pl_1())
+    divided(cell, width, color).when(charted, |cell| cell.pl_1())
 }
 
 /// Where the rules continue through a section heading. The names stretch, so

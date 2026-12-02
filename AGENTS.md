@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-01 20:12
+last_modified: 2026-12-01 20:21
 status: current
 ---
 
@@ -135,8 +135,8 @@ over SSH, with their own commands or with a copy of the CLI.
 - Show every row's process count, also of one. In the app, put **# procs** beside
   **Name** without a divider. Run the other vertical column dividers through section
   headers and leave space between them and the charts to their left. Where charts fit,
-  align metric headings with their charts' right edges and start values just to the
-  right of their left dividers. Give each heading an (i) tooltip explaining what the
+  align metric headings with their charts' right edges and right-align values in
+  their cells. Give each heading an (i) tooltip explaining what the
   column shows. Never cut a host's name in a column header. The app shows PIDs in
   details and when the finder matches a PID. The command shows PIDs on leaves, in a
   column after the count.
