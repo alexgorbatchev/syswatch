@@ -81,6 +81,7 @@ pub fn scrub_snapshot(snap: &mut Snapshot) {
         scrub(&mut d.mount_point);
         scrub(&mut d.device);
         scrub(&mut d.fs_type);
+        scrub(&mut d.store);
     }
 
     for n in &mut snap.net {
@@ -190,6 +191,7 @@ mod tests {
                 mount_point: evil.into(),
                 device: evil.into(),
                 fs_type: evil.into(),
+                store: evil.into(),
                 ..Default::default()
             }],
             net: vec![InterfaceTick {

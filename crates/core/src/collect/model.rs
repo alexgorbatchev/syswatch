@@ -69,6 +69,30 @@ pub struct DiskUsageTick {
     /// keeps older snapshots deserializing.
     #[serde(default)]
     pub read_only: bool,
+    /// The storage this volume shares its space with other volumes in, such
+    /// as an APFS container (`disk3`): every volume of one container tells
+    /// the container's size and free space. Empty where a volume has its own.
+    #[serde(default)]
+    pub store: String,
+}
+
+impl DiskUsageTick {
+    /// The APFS container of a volume mounted from `device`, as `mount` tells
+    /// it (`/dev/disk3s1s1` is of `disk3`); empty for other filesystems.
+    pub fn apfs_container(device: &str, fs_type: &str) -> String {
+        if fs_type != "apfs" {
+            return String::new();
+        }
+        let name = device.strip_prefix("/dev/").unwrap_or(device);
+        let Some(number) = name.strip_prefix("disk") else {
+            return String::new();
+        };
+        let digits = number.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return String::new();
+        }
+        format!("disk{}", &number[..digits])
+    }
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

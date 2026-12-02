@@ -112,6 +112,25 @@ pub fn collect_block_io() -> Option<(u64, u64)> {
     }
 }
 
+/// The device a filesystem is mounted from (`/dev/disk3s5`), as `mount`
+/// tells it. None when the mount point is gone.
+pub fn mounted_from(mount_point: &std::path::Path) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(mount_point.as_os_str().as_bytes()).ok()?;
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `path` is NUL-terminated and `stat` is a valid out-pointer
+    // that `statfs` fills completely when it returns 0.
+    let stat = unsafe {
+        if libc::statfs(path.as_ptr(), stat.as_mut_ptr()) != 0 {
+            return None;
+        }
+        stat.assume_init()
+    };
+    // SAFETY: the kernel NUL-terminates `f_mntfromname` within its length.
+    let from = unsafe { std::ffi::CStr::from_ptr(stat.f_mntfromname.as_ptr()) };
+    Some(from.to_string_lossy().into_owned())
+}
+
 unsafe fn cfstr(s: *const c_char) -> CFStringRef {
     CFStringCreateWithCString(std::ptr::null(), s, KCF_STRING_ENCODING_UTF8)
 }
@@ -149,5 +168,12 @@ mod tests {
         let (r2, w2) = collect_block_io().expect("second read");
         assert!(r2 >= r1);
         assert!(w2 >= w1);
+    }
+
+    #[test]
+    fn the_root_is_mounted_from_a_device() {
+        let root = mounted_from(std::path::Path::new("/")).expect("the root");
+        assert!(root.starts_with("/dev/disk"), "{root}");
+        assert_eq!(mounted_from(std::path::Path::new("/no/such/mount")), None);
     }
 }

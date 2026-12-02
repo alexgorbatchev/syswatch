@@ -402,5 +402,10 @@ mod tests {
             (found[1].fs_type.as_str(), found[1].used_bytes),
             ("apfs", 512_000)
         );
+        // Volumes tell the APFS container whose space they share.
+        assert_eq!(
+            [found[0].store.as_str(), found[1].store.as_str()],
+            ["disk3", "disk4"]
+        );
     }
 }

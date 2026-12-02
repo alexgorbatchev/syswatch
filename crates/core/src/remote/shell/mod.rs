@@ -387,5 +387,6 @@ fn disk(
             used as f32 / total as f32 * 100.
         },
         read_only,
+        store: DiskUsageTick::apfs_container(device, fs_type),
     }
 }

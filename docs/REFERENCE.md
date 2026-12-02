@@ -304,6 +304,10 @@ activity stays visible.
 A colour identifies what a chart shows. Cores turn amber from 80%. Memory bars turn
 amber from 80% and red from 95%, volumes from 85% and 95%. Free memory never does.
 Volumes mounted over each other at one path count once.
+On macOS the volumes of one APFS container share its space, so the container counts
+once, under the mount point nearest the root: `/` stands for the system and its data
+volume. There the Disk panel is named after the startup disk, the volume at `/`;
+elsewhere after the largest volume. Reads and writes are of every drive.
 
 Pressure is Linux pressure stall information averaged over ten seconds: time at
 least some tasks waited, not a percentage of slowdown. It turns red at 10% and is

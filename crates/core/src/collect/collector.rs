@@ -477,10 +477,20 @@ impl Collector {
             } else {
                 0.0
             };
+            let fs_type = d.file_system().to_string_lossy().into_owned();
+            // sysinfo names a macOS volume by its label, not by the device
+            // that tells its container.
+            #[cfg(target_os = "macos")]
+            let store = super::disk_macos::mounted_from(d.mount_point())
+                .map(|device| DiskUsageTick::apfs_container(&device, &fs_type))
+                .unwrap_or_default();
+            #[cfg(not(target_os = "macos"))]
+            let store = String::new();
             out.push(DiskUsageTick {
                 mount_point: d.mount_point().to_string_lossy().into_owned(),
                 device: d.name().to_string_lossy().into_owned(),
-                fs_type: d.file_system().to_string_lossy().into_owned(),
+                fs_type,
+                store,
                 total_bytes: total,
                 used_bytes: used,
                 available_bytes: avail,

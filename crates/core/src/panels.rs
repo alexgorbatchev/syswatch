@@ -4,7 +4,7 @@
 //! it its frontend draws. The process panel lives in
 //! [`crate::procs`], which the CLI shares.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use crate::collect::{MemPressureLevel, PowerTick, PressureTick, Snapshot};
@@ -298,30 +298,55 @@ impl DiskPanel {
         Series::share_ceiling(&mut read, &mut write);
         read.current = snap.disk_io.read_rate;
         write.current = snap.disk_io.write_rate;
-        // A mount can cover another at the same path, as a filesystem covers
-        // its automount; both report the one that shows.
-        let mut mounts = BTreeSet::new();
+        // Where the root shares its container, as on macOS, the machine is
+        // named by its startup disk; elsewhere by its largest.
+        let startup = snap
+            .disks
+            .iter()
+            .find(|d| d.mount_point == "/" && !d.store.is_empty());
         Self {
-            device: snap
-                .disks
-                .iter()
-                .max_by_key(|d| d.total_bytes)
+            device: startup
+                .or_else(|| snap.disks.iter().max_by_key(|d| d.total_bytes))
                 .map_or_else(|| "disk".into(), |d| d.device.clone()),
             read,
             write,
             span: span(history),
-            volumes: snap
-                .disks
-                .iter()
-                .filter(|d| d.total_bytes > 0 && mounts.insert(&d.mount_point))
-                .map(|d| Volume {
-                    mount: d.mount_point.clone(),
-                    used: d.used_bytes,
-                    total: d.total_bytes,
-                    usage: d.usage_pct,
-                })
-                .collect(),
+            volumes: Self::volumes(snap),
         }
+    }
+
+    /// One a mount point, and one a container whose volumes share its space,
+    /// under the mount point nearest the root.
+    fn volumes(snap: &Snapshot) -> Vec<Volume> {
+        // A mount can cover another at the same path, as a filesystem covers
+        // its automount; both report the one that shows.
+        let mut mounts = BTreeSet::new();
+        let mut stores = HashMap::new();
+        let mut volumes: Vec<Volume> = Vec::new();
+        for d in snap
+            .disks
+            .iter()
+            .filter(|d| d.total_bytes > 0 && mounts.insert(&d.mount_point))
+        {
+            let volume = Volume {
+                mount: d.mount_point.clone(),
+                used: d.used_bytes,
+                total: d.total_bytes,
+                usage: d.usage_pct,
+            };
+            if !d.store.is_empty() {
+                if let Some(&at) = stores.get(&d.store) {
+                    let shown: &mut Volume = &mut volumes[at];
+                    if volume.mount.len() < shown.mount.len() {
+                        *shown = volume;
+                    }
+                    continue;
+                }
+                stores.insert(&d.store, volumes.len());
+            }
+            volumes.push(volume);
+        }
+        volumes
     }
 }
 

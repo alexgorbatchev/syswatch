@@ -184,6 +184,46 @@ fn disk_hides_empty_filesystems_and_names_the_largest_device() {
 }
 
 #[test]
+fn an_apfs_container_is_one_volume_and_the_startup_disk_names_the_panel() {
+    let disk = |mount: &str, device: &str, store: &str, total| DiskUsageTick {
+        mount_point: mount.into(),
+        device: device.into(),
+        store: store.into(),
+        total_bytes: total,
+        used_bytes: total / 2,
+        ..Default::default()
+    };
+    // A Mac: the system and data volumes share their container's space, and
+    // an external drive is larger than both.
+    let mut snap = snap(9);
+    snap.disks = vec![
+        disk("/System/Volumes/Data", "Macintosh HD - Data", "disk3", 500),
+        disk("/", "Macintosh HD", "disk3", 500),
+        disk("/Volumes/4TB", "4TB", "", 4000),
+        disk("/Volumes/Backup", "Backup", "disk7", 900),
+        disk("/Volumes/Backup/Snapshots", "Snapshots", "disk7", 900),
+    ];
+    let panel = DiskPanel::new(&snap, &history(3), 300);
+    assert_eq!(panel.device, "Macintosh HD");
+    let mounts: Vec<_> = panel.volumes.iter().map(|v| v.mount.as_str()).collect();
+    assert_eq!(mounts, ["/", "/Volumes/4TB", "/Volumes/Backup"]);
+    assert_eq!((panel.volumes[0].used, panel.volumes[0].total), (250, 500));
+    // Without a container at the root, the largest disk still names it.
+    snap.disks.retain(|d| d.mount_point != "/");
+    assert_eq!(DiskPanel::new(&snap, &history(3), 300).device, "4TB");
+}
+
+#[test]
+fn volumes_tell_their_apfs_container() {
+    let container = DiskUsageTick::apfs_container;
+    assert_eq!(container("/dev/disk3s1s1", "apfs"), "disk3");
+    assert_eq!(container("disk12s5", "apfs"), "disk12");
+    assert_eq!(container("/dev/disk5s2", "exfat"), "");
+    assert_eq!(container("Macintosh HD", "apfs"), "");
+    assert_eq!(container("/dev/diskless", "apfs"), "");
+}
+
+#[test]
 fn a_mount_point_is_one_volume() {
     let disk = |mount: &str, device: &str| DiskUsageTick {
         mount_point: mount.into(),
