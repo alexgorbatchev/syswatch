@@ -203,7 +203,7 @@ impl State {
 type Recent = Rc<dyn Fn(Option<&str>, &RowKey, &App) -> Option<RowUse>>;
 type About = Rc<dyn Fn(Option<&str>, &RowKey, &App) -> Option<Details>>;
 type Inside = Rc<dyn Fn(&str, &RowKey, &App) -> Vec<ProcessRow>>;
-type Change = Rc<dyn Fn(&dyn Fn(&mut State), &mut App)>;
+type Change = Rc<dyn Fn(&dyn Fn(&mut State, &Details, &App), &mut App)>;
 type Drill = Rc<dyn Fn(Option<&str>, bool, &RowKey, &mut Window, &mut App)>;
 type Back = Rc<dyn Fn(&mut Window, &mut App)>;
 

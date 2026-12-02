@@ -401,11 +401,12 @@ impl Fleet {
             .item(ending::item(targets, true, ask))
             .separator();
         if row.expandable && subject.rows == 1 {
-            let (view, key, expanded) = (this.clone(), row.key.clone(), row.expanded);
-            let label = if expanded { "Collapse" } else { "Expand" };
-            menu = menu.item(MenuItem::new(label).on_click(move |_, cx| {
-                view.update(cx, |view, cx| view.expand(&key, !expanded, cx));
-            }));
+            menu = row_menu::branch_items(menu, row.expanded, cx, |expanded, all| {
+                let (view, key) = (this.clone(), row.key.clone());
+                move |_: &mut Window, cx: &mut App| {
+                    view.update(cx, |view, cx| view.expand(&key, expanded, all, cx));
+                }
+            });
         }
         // All of it is on one machine.
         if let [on] = subject.on.as_slice() {
@@ -611,7 +612,10 @@ impl Fleet {
                 let press = Press::of(window, cx);
                 select.update(cx, |this, cx| this.select(row, press, cx));
             })
-            .on_toggle(move |row, _, _, cx| toggle.update(cx, |this, cx| this.toggle(row, cx)))
+            .on_toggle(move |row, expanded, window, cx| {
+                let all = window.modifiers().secondary(cx);
+                toggle.update(cx, |this, cx| this.toggle(row, expanded, all, cx));
+            })
             .on_secondary(move |row, at, _, cx| {
                 menu.update(cx, |this, cx| this.open_menu(row, at, cx));
             })

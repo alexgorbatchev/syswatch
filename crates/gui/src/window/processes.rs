@@ -393,6 +393,13 @@ impl Processes {
             Command::Expand if self.selected().is_some_and(|row| row.expanded) => return,
             Command::Collapse if !self.selected().is_some_and(|row| row.expanded) => return,
             Command::Expand | Command::Collapse => Step::Toggle,
+            Command::ExpandBranch(expanded) => {
+                if let Some(row) = self.selected().filter(|row| row.expandable) {
+                    self.expand(&row.key.clone(), expanded, true, cx);
+                    self.reveal();
+                }
+                return;
+            }
             Command::Menu => return self.open_menu_by_key(cx),
             _ => return,
         };
@@ -433,9 +440,12 @@ impl Processes {
         self.rebuild(cx);
     }
 
-    fn toggle(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.select(row, Press::Alone, cx);
-        self.step(Step::Toggle, cx);
+    fn toggle(&mut self, row: usize, expanded: bool, all: bool, cx: &mut Context<Self>) {
+        if let Some(row) = self.table.rows.get(row) {
+            let key = row.key.clone();
+            self.tree.choose(key.clone());
+            self.expand(&key, expanded, all, cx);
+        }
     }
 
     /// Open or close a branch, or it and every branch under it.
@@ -505,7 +515,7 @@ impl Processes {
             // What was there then may be something else now.
             end: monitor.is_live() && monitor.look().is_none(),
         };
-        row_menu::menu(&menu.subject, &menu.offer, allowed, &cx.entity())
+        row_menu::menu(&menu.subject, &menu.offer, allowed, &cx.entity(), cx)
     }
 
     fn visible_rows(&self) -> usize {
@@ -528,7 +538,7 @@ impl Processes {
             inside: Rc::new(|_, _, _| Vec::new()),
             change: Rc::new(move |change, cx| {
                 this.update(cx, |this, cx| {
-                    change(&mut this.details);
+                    change(&mut this.details, &this.table.details, cx);
                     cx.notify();
                 });
             }),
@@ -618,6 +628,22 @@ impl Processes {
         let charts = width >= ROOM_FOR_LINES;
         let io = width >= ROOM_FOR_IO;
         let mut columns = columns(width, &colors);
+        let theme = cx.theme();
+        let size = theme.text_size(TextSize::Sm).to_pixels(window.rem_size());
+        let mut depth = 0;
+        let rows: Vec<TreeRow> = self
+            .table
+            .rows
+            .iter()
+            .map(|row| {
+                depth = depth.max(row.depth);
+                tree_row(row)
+            })
+            .collect();
+        let indent = theme.tree_indent().to_pixels(window.rem_size()) * depth as f32;
+        if charts {
+            fit_charts(&mut columns, width, indent, size, &colors);
+        }
         for (cell, _, column) in &mut columns {
             let (head, measurement) = match (*cell, charts, all_charts) {
                 (Cell::Age, _, _) => (age.clone(), head::AGE),
@@ -635,11 +661,7 @@ impl Processes {
             };
             *column = column.clone().head(move |_, cx| head.draw(measurement, cx));
         }
-        let room = {
-            let size = cx.theme().text_size(TextSize::Sm);
-            let size = size.to_pixels(window.rem_size());
-            characters(width, columns.iter().map(|(_, width, _)| *width), size)
-        };
+        let room = characters(width, columns.iter().map(|(_, width, _)| *width), size);
         let rules = Rc::new(head::ColumnRules::new(
             columns
                 .iter()
@@ -658,7 +680,6 @@ impl Processes {
             colors: colors.clone(),
             activity,
         });
-        let rows: Vec<TreeRow> = self.table.rows.iter().map(tree_row).collect();
         let small = cx.theme().text_size(TextSize::Xs);
         let (labels, backgrounds, cells) = (painter.clone(), painter.clone(), painter);
         let (select, toggle, menu) = (cx.entity(), cx.entity(), cx.entity());
@@ -718,7 +739,10 @@ impl Processes {
                 let press = Press::of(window, cx);
                 select.update(cx, |this, cx| this.select(row, press, cx));
             })
-            .on_toggle(move |row, _, _, cx| toggle.update(cx, |this, cx| this.toggle(row, cx)))
+            .on_toggle(move |row, expanded, window, cx| {
+                let all = window.modifiers().secondary(cx);
+                toggle.update(cx, |this, cx| this.toggle(row, expanded, all, cx));
+            })
             .on_secondary(move |row, at, _, cx| {
                 menu.update(cx, |this, cx| this.open_menu(row, at, cx));
             })
@@ -1127,6 +1151,43 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
     columns
 }
 
+/// Give a deep row space for its name by narrowing the charts and keeping the readouts.
+fn fit_charts(
+    columns: &mut [(Cell, Pixels, Column)],
+    width: Pixels,
+    indent: Pixels,
+    size: Pixels,
+    colors: &Palette,
+) {
+    let room = characters(width, columns.iter().map(|(_, width, _)| *width), size);
+    let missing = indent + (size * ADVANCE) * (12. - room as f32);
+    if missing <= px(0.) {
+        return;
+    }
+    let reserve = columns
+        .iter()
+        .filter_map(|(cell, width, _)| Some(*width - minimum_chart_width(*cell)?))
+        .fold(px(0.), |total, width| total + width);
+    let share = (missing / reserve).min(1.);
+    for (cell, width, column) in columns {
+        if let Some(minimum) = minimum_chart_width(*cell) {
+            *width -= (*width - minimum) * share;
+            *column = head::chart(*width, colors.fg_subtle);
+        }
+    }
+}
+
+/// The metric title, information icon and sort arrow still fit above the line.
+fn minimum_chart_width(cell: Cell) -> Option<Pixels> {
+    match cell {
+        Cell::CpuLine => Some(px(58.)),
+        Cell::MemoryLine => Some(px(72.)),
+        Cell::NetworkLine => Some(px(74.)),
+        Cell::DiskLine => Some(px(52.)),
+        _ => None,
+    }
+}
+
 impl Render for Processes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hold(window, cx);
@@ -1210,6 +1271,29 @@ mod tests {
     use syswatch_core::collect::{ProcTick, Snapshot};
 
     use super::*;
+
+    #[test]
+    fn deep_rows_gain_name_space_without_losing_readouts_or_charts() {
+        let width = px(1000.);
+        let size = px(13.);
+        let colors = Palette::dark(false);
+        let mut adjusted = columns(width, &colors);
+        let name_room = |columns: &[(Cell, Pixels, Column)]| {
+            characters(width, columns.iter().map(|c| c.1), size)
+        };
+        let shallow = name_room(&adjusted);
+
+        fit_charts(&mut adjusted, width, px(128.), size, &colors);
+
+        assert!(name_room(&adjusted) >= shallow + 9);
+        for ((cell, before, _), (_, after, _)) in columns(width, &colors).iter().zip(&adjusted) {
+            if let Some(minimum) = minimum_chart_width(*cell) {
+                assert!(minimum <= *after && after < before);
+            } else {
+                assert_eq!(after, before);
+            }
+        }
+    }
 
     #[test]
     fn rows_tell_how_many_processes_they_are_and_their_age() {

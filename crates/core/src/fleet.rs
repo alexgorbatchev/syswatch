@@ -230,6 +230,44 @@ impl State {
         }
     }
 
+    /// Open or close a branch and its descendants, including those hidden by a closed host.
+    pub fn expand_branch(&mut self, machines: &[Machine<'_>], key: &Key, expanded: bool) {
+        self.set_expanded(key, expanded);
+        for machine in machines {
+            if key.machine().is_some_and(|id| machine.id != id) {
+                continue;
+            }
+            match key {
+                Key::Row(_, row) => {
+                    let below = procs::branches_below(machine.snap, machine.forest, row);
+                    self.trees
+                        .entry(machine.id.to_owned())
+                        .or_default()
+                        .set_expanded(row, below, expanded);
+                }
+                Key::Work(work) | Key::Host(work, _) => {
+                    let tree = Tree::new(machine.snap, machine.forest, GroupMode::Project);
+                    for group in tree
+                        .groups(None)
+                        .into_iter()
+                        .filter(|group| &same(group, machine.snap.host.home.as_deref()) == work)
+                    {
+                        self.set_expanded(
+                            &Key::Host(work.clone(), machine.id.to_owned()),
+                            expanded,
+                        );
+                        let state = self.trees.entry(machine.id.to_owned()).or_default();
+                        for row in tree.expanded_rows(std::slice::from_ref(&group)) {
+                            if row.depth > 0 && row.process.is_none() {
+                                state.set_expanded(&row.key, Vec::new(), expanded);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn choice(&mut self) -> Choice<'_, Key> {
         Choice {
             selected: &mut self.selected,

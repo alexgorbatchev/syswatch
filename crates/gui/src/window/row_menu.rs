@@ -3,13 +3,14 @@
 use std::path::PathBuf;
 
 use ely_core::primitives::IconName;
-use gpui::{App, ClipboardItem, Entity, Window};
+use gpui::{App, ClipboardItem, Entity, Keystroke, Window};
 use gpui_components::{Menu, MenuItem};
 use syswatch_core::procs::{Offer, Subject};
 use syswatch_core::signal::Signal;
 
 use super::ending;
 use super::processes::Processes;
+use crate::command::{COLLAPSE_ALL_KEYS, EXPAND_ALL_KEYS};
 
 /// What a process row's menu asks of the window.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +46,7 @@ pub(super) fn menu(
     offer: &Offer,
     allowed: Allowed,
     view: &Entity<Processes>,
+    cx: &App,
 ) -> Menu {
     let ask = {
         let (view, subject) = (view.clone(), subject.clone());
@@ -61,20 +63,13 @@ pub(super) fn menu(
         return copies(menu, &offer.copies);
     }
     if let Some(open) = subject.open {
-        let item = |label: &'static str, expanded: bool, all: bool| {
+        menu = branch_items(menu, open, cx, |expanded, all| {
             let (view, key) = (view.clone(), subject.key.clone());
-            MenuItem::new(label).on_click(move |_, cx| {
+            move |_: &mut Window, cx: &mut App| {
                 view.update(cx, |view, cx| view.expand(&key, expanded, all, cx));
-            })
-        };
-        menu = menu
-            .item(match open {
-                true => item("Collapse", false, false),
-                false => item("Expand", true, false),
-            })
-            .item(item("Expand All", true, true))
-            .item(item("Collapse All", false, true))
-            .separator();
+            }
+        })
+        .separator();
     }
     menu = copies(menu, &offer.copies).separator();
     let find = {
@@ -116,6 +111,35 @@ pub(super) fn menu(
                 Asked::Reveal(program.into()),
             ));
         }
+    }
+    menu
+}
+
+pub(super) fn branch_items<F>(
+    mut menu: Menu,
+    open: bool,
+    cx: &App,
+    handler: impl Fn(bool, bool) -> F,
+) -> Menu
+where
+    F: Fn(&mut Window, &mut App) + 'static,
+{
+    let (label, key) = if open {
+        ("Collapse", "left")
+    } else {
+        ("Expand", "right")
+    };
+    for (label, key, expanded, all) in [
+        (label, key, !open, false),
+        ("Expand All", EXPAND_ALL_KEYS, true, true),
+        ("Collapse All", COLLAPSE_ALL_KEYS, false, true),
+    ] {
+        let item = MenuItem::new(label).on_click(handler(expanded, all));
+        let item = match Keystroke::parse(key) {
+            Ok(key) => item.trailing(key.display(cx.platform_info().os).to_string()),
+            Err(_) => item,
+        };
+        menu = menu.item(item);
     }
     menu
 }

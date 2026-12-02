@@ -128,6 +128,42 @@ fn the_menu_key_waits_for_processes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_modified_chevron_toggles_every_branch(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(4)));
+    let at = drawn("column-tree-chevron-", 1, "", &view, cx)
+        .unwrap()
+        .center();
+    let modifier = super::selection::command_key();
+    cx.simulate_click(at, modifier);
+    assert_eq!(row_count(&view, cx), 8);
+    assert_eq!(selected(&view, cx), "owner/repo01");
+    cx.simulate_click(at, modifier);
+    assert_eq!(row_count(&view, cx), 4);
+    cx.simulate_click(at, Modifiers::none());
+    assert_eq!(row_count(&view, cx), 5, "descendants were also closed");
+}
+
+#[gpui::test]
+fn tree_menu_shows_working_branch_shortcuts(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(4)));
+    press(1, &view, cx);
+    let os = cx.update(|_, cx| cx.platform_info().os);
+    for key in ["right", "alt-right", "alt-left"] {
+        let key = gpui::Keystroke::parse(key).unwrap();
+        let label = key.display(os);
+        assert!(
+            cx.debug_bounds(format!("menu-trailing-{label}").leak())
+                .is_some(),
+            "{label} has a shortcut"
+        );
+    }
+    cx.simulate_keystrokes("escape alt-right");
+    assert_eq!(row_count(&view, cx), 8);
+    cx.simulate_keystrokes("alt-left right");
+    assert_eq!(row_count(&view, cx), 5);
+}
+
+#[gpui::test]
 fn branches_open_and_close_from_the_menu(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(4)));
     press(1, &view, cx);

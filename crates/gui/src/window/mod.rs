@@ -411,6 +411,7 @@ impl MainWindow {
             | Command::Page(_)
             | Command::Expand
             | Command::Collapse
+            | Command::ExpandBranch(_)
             | Command::Menu
                 if self.view == View::AllHosts =>
             {
@@ -421,6 +422,7 @@ impl MainWindow {
             | Command::Page(_)
             | Command::Expand
             | Command::Collapse
+            | Command::ExpandBranch(_)
             | Command::Menu => self
                 .processes()
                 .clone()

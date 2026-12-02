@@ -371,6 +371,13 @@ impl Fleet {
             Command::Page(size) => size.step(page),
             Command::Expand if !expanded => Step::Toggle,
             Command::Collapse if expanded => Step::Toggle,
+            Command::ExpandBranch(expanded) => {
+                if let Some(row) = row.filter(|row| row.expandable) {
+                    self.expand(&row.key.clone(), expanded, true, cx);
+                    self.reveal();
+                }
+                return;
+            }
             Command::Menu => return self.open_menu_by_key(cx),
             _ => return,
         };
@@ -424,7 +431,7 @@ impl Fleet {
             }),
             change: Rc::new(move |change, cx| {
                 this.update(cx, |this, cx| {
-                    change(&mut this.details);
+                    change(&mut this.details, &this.table.details, cx);
                     cx.notify();
                 });
             }),
@@ -477,13 +484,22 @@ impl Fleet {
         self.rebuild(cx);
     }
 
-    fn toggle(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.select(row, Press::Alone, cx);
-        self.step(Step::Toggle, cx);
+    fn toggle(&mut self, row: usize, expanded: bool, all: bool, cx: &mut Context<Self>) {
+        if let Some(row) = self.table.rows.get(row) {
+            let key = row.key.clone();
+            self.state.choose(key.clone());
+            self.expand(&key, expanded, all, cx);
+        }
     }
 
-    fn expand(&mut self, key: &Key, expanded: bool, cx: &mut Context<Self>) {
-        self.state.set_expanded(key, expanded);
+    fn expand(&mut self, key: &Key, expanded: bool, all: bool, cx: &mut Context<Self>) {
+        if all {
+            self.with_machines(cx, |machines, this| {
+                this.state.expand_branch(machines, key, expanded)
+            });
+        } else {
+            self.state.set_expanded(key, expanded);
+        }
         self.rebuild(cx);
     }
 

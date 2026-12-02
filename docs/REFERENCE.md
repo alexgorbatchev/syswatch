@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 21:51
+last_modified: 2026-12-01 22:12
 status: current
 ---
 
@@ -64,6 +64,7 @@ the uptime, and windows under 760 pixels wide leave out the self-usage readout.
 | `Home` / `gg`, `End` / `G` | Select the first or last row |
 | `Enter` or `Space` | Expand or collapse the row |
 | `→` / `l`, `←` / `h` | Expand or collapse the row |
+| `Option`/`Alt` with `→` or `←` | Expand or collapse the row and every branch beneath it |
 | `Shift` with `F10`, or the menu key | Open the row's menu |
 | `Ctrl`/`Cmd` with `N` | Add a host |
 | `Ctrl`/`Cmd` with `,` | Show the settings |
@@ -73,14 +74,16 @@ the uptime, and windows under 760 pixels wide leave out the self-usage readout.
 
 Click a row to select it and double-click it to expand it. `Shift` with a click
 selects every row from the last one clicked, and `Ctrl`/`Cmd` with a click adds a row or
-leaves it out. [Details](#details) of what is selected are always open beside the list,
+leaves it out. Hold `Cmd` on macOS or `Ctrl` elsewhere and click the chevron
+to expand or collapse the entire branch in the process list, All Hosts, or the details tree.
+[Details](#details) of what is selected are always open beside the list,
 or under it in windows less than 960 pixels wide. The first row is selected at first.
 
 ## Row menu
 
 Right-click a row to select it and open its menu. Right-click one of several selected
 rows for a menu of them all, which copies their names and PIDs and signals their
-processes.
+processes. Branch actions show their keyboard shortcuts beside the labels.
 
 | Item | Does |
 | :--- | :--- |

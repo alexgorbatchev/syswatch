@@ -191,7 +191,10 @@ pub(super) fn tree(
         })
         .row_height(ROW)
         .track_scroll(&state.tree)
-        .on_toggle(move |at, _, _, cx| toggle.toggle(&toggled[at], cx))
+        .on_toggle(move |at, expanded, window, cx| {
+            let all = window.modifiers().secondary(cx);
+            toggle.toggle(&toggled[at], expanded, all, cx);
+        })
         .activates_branches(true)
         .on_activate(move |at, window, cx| drill.drill(&drilled[at], window, cx))
         .size_full();
@@ -216,17 +219,37 @@ struct Labels {
 
 impl Labels {
     /// Open or close a row: a computer's tree, or a branch of one.
-    fn toggle(&self, line: &Line, cx: &mut App) {
+    fn toggle(&self, line: &Line, expanded: bool, all: bool, cx: &mut App) {
         let (machine, key) = (line.machine.clone(), line.folded.row.key.clone());
-        match (&line.computer, machine) {
-            (Some(_), Some(id)) => {
-                (self.source.change)(&move |state| state.open_computer(id.clone()), cx)
-            }
-            (_, machine) => (self.source.change)(
-                &move |state| state.folds_mut(machine.clone()).toggle(key.clone()),
-                cx,
-            ),
-        }
+        let computer = line.computer.is_some();
+        (self.source.change)(
+            &|state, details, cx| {
+                if computer {
+                    if let Some(id) = machine.as_ref() {
+                        state.open_computer(id.clone());
+                    }
+                } else if !all {
+                    state.folds_mut(machine.clone()).toggle(key.clone());
+                }
+                if all {
+                    let root = (!computer).then_some(&key);
+                    let remote;
+                    let tree = if let Some(id) = machine.as_ref() {
+                        let Some(part) = details.machines.iter().find(|part| &part.id == id) else {
+                            return;
+                        };
+                        remote = (self.source.inside)(id, &part.row.key, cx);
+                        &remote
+                    } else {
+                        &details.tree
+                    };
+                    state
+                        .folds_mut(machine.clone())
+                        .expand_branch(tree, root, expanded);
+                }
+            },
+            cx,
+        );
     }
 
     /// Show the row instead of the one it is in.
@@ -245,7 +268,7 @@ impl Labels {
             // Its own press, not the row's.
             cx.stop_propagation();
             change(
-                &|state| state.folds_mut(machine.clone()).unfold(first.clone()),
+                &|state, _, _| state.folds_mut(machine.clone()).unfold(first.clone()),
                 cx,
             );
         }

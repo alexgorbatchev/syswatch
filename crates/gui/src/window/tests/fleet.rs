@@ -171,6 +171,32 @@ fn a_tile_shows_its_machine(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn recursive_expansion_spans_hosts_and_can_close_one_host(cx: &mut TestAppContext) {
+    let (view, cx) = open_all(cx);
+    let root = table(&view, cx).rows[0].key.clone();
+    let root = format!("column-tree-chevron-{root:?}");
+    let at = cx.debug_bounds(root.leak()).unwrap().center();
+    cx.simulate_click(at, super::selection::command_key());
+    let open = table(&view, cx);
+    assert_eq!(open.rows.len(), 12);
+    assert!(open.rows.iter().any(|row| row.depth == 4));
+    assert_eq!(open.selected, Some(0));
+
+    cx.simulate_keystrokes("down alt-left right");
+    let one = table(&view, cx);
+    assert!(one.rows.len() < open.rows.len());
+    assert!(one.rows[2].expandable && !one.rows[2].expanded);
+    assert!(
+        one.rows.iter().any(|row| row.depth == 4),
+        "the other host stays open"
+    );
+    cx.simulate_keystrokes("home alt-left right");
+    let closed = table(&view, cx);
+    assert_eq!(closed.rows.len(), 4);
+    assert!(closed.rows[1..3].iter().all(|host| !host.expanded));
+}
+
+#[gpui::test]
 fn keys_move_through_the_work_and_open_it(cx: &mut TestAppContext) {
     let (view, cx) = open_all(cx);
     cx.simulate_keystrokes("right down");

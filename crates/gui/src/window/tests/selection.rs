@@ -8,7 +8,7 @@ use super::menu::{item, kill, toasts, type_keys, wait};
 use super::*;
 
 /// What a window's command key is.
-fn command_key() -> Modifiers {
+pub(super) fn command_key() -> Modifiers {
     Modifiers {
         control: cfg!(not(target_os = "macos")),
         platform: cfg!(target_os = "macos"),
@@ -269,6 +269,25 @@ fn inside(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<String> 
         cx.debug_bounds(row).is_some()
     };
     keys.into_iter().filter(drawn).collect()
+}
+
+#[gpui::test]
+fn details_chevron_recursively_toggles_branches_and_workers(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(chain()));
+    let shown = inside(&view, cx);
+    let root = format!("column-tree-chevron-inside {}", shown[0]);
+    let at = cx.debug_bounds(root.leak()).unwrap().center();
+    cx.simulate_click(at, command_key());
+    assert_eq!(inside(&view, cx).len(), 1);
+    cx.simulate_click(at, Modifiers::none());
+    assert_eq!(inside(&view, cx).len(), 2, "descendants stay closed");
+    cx.simulate_click(at, command_key());
+    cx.simulate_click(at, command_key());
+    assert_eq!(
+        inside(&view, cx).len(),
+        7,
+        "workers expand while chains stay folded"
+    );
 }
 
 #[gpui::test]

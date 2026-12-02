@@ -51,6 +51,8 @@ enum Do {
     Point(f32, f32),
     /// Press it there.
     Pick(f32, f32),
+    /// Press it with the platform's command modifier.
+    CommandClick(f32, f32),
     /// Press it there twice.
     Twice(f32, f32),
     /// Rest until tooltips show.
@@ -230,9 +232,10 @@ fn main() -> anyhow::Result<()> {
                 Do::Width(width) => cx.update(|cx| {
                     set.update(cx, |set, cx| set.set_details_width(px(width), cx));
                 }),
-                Do::Point(x, y) => point_at((x, y), 0, handle, &mut cx)?,
-                Do::Pick(x, y) => point_at((x, y), 1, handle, &mut cx)?,
-                Do::Twice(x, y) => point_at((x, y), 2, handle, &mut cx)?,
+                Do::Point(x, y) => point_at((x, y), 0, false, handle, &mut cx)?,
+                Do::Pick(x, y) => point_at((x, y), 1, false, handle, &mut cx)?,
+                Do::CommandClick(x, y) => point_at((x, y), 1, true, handle, &mut cx)?,
+                Do::Twice(x, y) => point_at((x, y), 2, false, handle, &mut cx)?,
                 Do::Rest => cx.advance_clock(Duration::from_secs(1)),
                 Do::Wait(duration) => cx.advance_clock(duration),
                 Do::Churn(started, exited) => {
@@ -700,6 +703,12 @@ fn states() -> Vec<State> {
             vec![first(), toggle(), next(), Run(Command::Menu)],
         ),
         (
+            "row-recursive",
+            dark,
+            LARGE,
+            vec![Do::CommandClick(43., 450.)],
+        ),
+        (
             "row-menu-process",
             light,
             LARGE,
@@ -975,6 +984,7 @@ fn example_minute(
 fn point_at(
     (x, y): (f32, f32),
     presses: usize,
+    command: bool,
     window: AnyWindowHandle,
     cx: &mut HeadlessAppContext,
 ) -> anyhow::Result<()> {
@@ -982,7 +992,12 @@ fn point_at(
     cx.update(|cx| window.update(cx, |_, window, _| window.refresh()))?;
     cx.run_until_parked();
     let position = gpui::point(px(x), px(y));
-    let modifiers = gpui::Modifiers::default();
+    let is_mac = cx.update(|cx| cx.platform_info().is_mac());
+    let modifiers = gpui::Modifiers {
+        platform: command && is_mac,
+        control: command && !is_mac,
+        ..Default::default()
+    };
     let button = gpui::MouseButton::Left;
     let mut events = vec![PlatformInput::MouseMove(gpui::MouseMoveEvent {
         position,
@@ -1009,7 +1024,7 @@ fn point_at(
         events.push(PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position: gpui::point(px(1.), px(1.)),
             pressed_button: None,
-            modifiers,
+            modifiers: gpui::Modifiers::default(),
         }));
     }
     for event in events {

@@ -124,6 +124,7 @@ pub enum Command {
     Page(Page),
     Expand,
     Collapse,
+    ExpandBranch(bool),
     /// Open the selected row's menu.
     Menu,
     /// Look for rows.
@@ -182,6 +183,8 @@ pub const SHORTCUTS: &[&[Shortcut]] = &[
         (&["enter"], "Expand or collapse"),
         (&["right", "l"], "Expand"),
         (&["left", "h"], "Collapse"),
+        (&[EXPAND_ALL_KEYS], "Expand all"),
+        (&[COLLAPSE_ALL_KEYS], "Collapse all"),
         (&["shift-f10"], "Open the row's menu"),
         (&["/", "secondary-f"], "Find processes"),
     ],
@@ -251,6 +254,8 @@ pub const ADD_HOST_KEYS: &str = secondary!("n");
 pub const FIND_KEYS: &str = secondary!("f");
 /// The keys that show the settings.
 pub const SETTINGS_KEYS: &str = secondary!(",");
+pub const EXPAND_ALL_KEYS: &str = "alt-right";
+pub const COLLAPSE_ALL_KEYS: &str = "alt-left";
 
 /// Bind what keys do while rows are looked for.
 pub fn bind_finding(cx: &mut App) {
@@ -284,6 +289,8 @@ pub fn bind_navigation(cx: &mut App) {
         [
             ("h", Command::Collapse),
             ("l", Command::Expand),
+            (EXPAND_ALL_KEYS, Command::ExpandBranch(true)),
+            (COLLAPSE_ALL_KEYS, Command::ExpandBranch(false)),
             ("g g", Command::Move(Step::First)),
             ("shift-g", Command::Move(Step::Last)),
             ("ctrl-u", Command::Page(Page::HalfUp)),

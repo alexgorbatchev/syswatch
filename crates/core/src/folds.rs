@@ -139,6 +139,36 @@ impl Folds {
         flip(&mut self.toggled, key);
     }
 
+    /// Set every disclosure in a subtree, keeping chain folding as it is.
+    pub fn expand_branch(&mut self, tree: &[ProcessRow], root: Option<&RowKey>, expanded: bool) {
+        let branch = match root {
+            None => (0, tree.len()),
+            Some(key) => {
+                let Some(at) = tree.iter().position(|row| &row.key == key) else {
+                    return;
+                };
+                let below = tree[at + 1..]
+                    .iter()
+                    .take_while(|row| row.depth > tree[at].depth);
+                (at, at + 1 + below.count())
+            }
+        };
+        for at in branch.0..branch.1 {
+            let row = &tree[at];
+            if !row.expandable {
+                continue;
+            }
+            let below = tree[at + 1..branch.1]
+                .iter()
+                .take_while(|child| child.depth > row.depth);
+            if expanded == workers(tree, (at, at + 1 + below.count())).is_some() {
+                self.toggled.insert(row.key.clone());
+            } else {
+                self.toggled.remove(&row.key);
+            }
+        }
+    }
+
     /// Show programs that each started the next one by one, or as one again.
     pub fn unfold(&mut self, first: RowKey) {
         flip(&mut self.unfolded, first);
