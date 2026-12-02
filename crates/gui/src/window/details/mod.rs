@@ -84,7 +84,7 @@ impl Room {
         }
     }
 
-    pub fn toolbar(self, finder: Div, preferences: &Entity<Preferences>) -> Div {
+    pub fn toolbar(self, controls: Div, preferences: &Entity<Preferences>) -> Div {
         let icon = if beside(self.window) {
             IconName::PanelRight
         } else {
@@ -101,7 +101,7 @@ impl Room {
             .items_center()
             .h(LINE)
             .gap_1()
-            .child(finder)
+            .child(controls)
             .child(
                 div()
                     .debug_selector(|| "process-details-toggle".into())

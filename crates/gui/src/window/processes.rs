@@ -3,9 +3,10 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use ely_core::buttons::{ButtonVariant, IconButton};
 use ely_core::layout::Scrollbar;
-use ely_core::primitives::lent;
-use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
+use ely_core::primitives::{lent, IconName};
+use ely_core::theme::{ActiveTheme as _, ControlSize, Palette, TextSize};
 use gpui::{
     div, point, prelude::*, px, AnyElement, App, Axis, Context, Div, Entity, EventEmitter, Hsla,
     Pixels, Point, Render, ScrollStrategy, SharedString, StyledText, Task, TextRun,
@@ -160,6 +161,7 @@ impl Processes {
         .detach();
         let mut tree = TreeState::default();
         tree.sorting.sort = preferences.read(cx).sort();
+        tree.hide_system = true;
         let mut this = Self {
             monitor,
             tree,
@@ -184,6 +186,27 @@ impl Processes {
 
     pub fn table(&self) -> &ProcessTable {
         &self.table
+    }
+
+    fn system_toggle(&self, cx: &mut Context<Self>) -> Div {
+        let (label, variant) = if self.tree.hide_system {
+            ("Show system processes", ButtonVariant::Subtle)
+        } else {
+            ("Hide system processes", ButtonVariant::Ghost)
+        };
+        div()
+            .debug_selector(|| "process-system-toggle".into())
+            .child(
+                IconButton::new("process-system-toggle", IconName::Filter)
+                    .size(ControlSize::Sm)
+                    .variant(variant)
+                    .tooltip(label)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tree.hide_system = !this.tree.hide_system;
+                        this.rebuild(cx);
+                        this.reveal();
+                    })),
+            )
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -1220,6 +1243,12 @@ impl Render for Processes {
         };
         let color = cx.theme().colors.fg_muted;
         let past = self.monitor.read(cx).look().map(|look| look.at);
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(finder::field(self.finder.as_ref(), cx))
+            .child(self.system_toggle(cx));
         let panel = Panel::new(View::Processes.title())
             .icon(View::Processes.icon(), color)
             .note(match self.table.of {
@@ -1229,7 +1258,7 @@ impl Render for Processes {
                     self.table.groups, self.table.pids
                 ),
             })
-            .trailing(room.toolbar(finder::field(self.finder.as_ref(), cx), &self.preferences))
+            .trailing(room.toolbar(controls, &self.preferences))
             .child(
                 div()
                     .relative()

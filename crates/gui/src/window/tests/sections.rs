@@ -101,6 +101,42 @@ fn names(view: &Entity<MainWindow>, cx: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
+fn toggle_system(cx: &mut VisualTestContext) {
+    let button = cx.debug_bounds("process-system-toggle").unwrap().center();
+    cx.simulate_click(button, Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn system_processes_are_hidden_unless_shown_with_the_header_button(cx: &mut TestAppContext) {
+    let mut snap = mixed();
+    snap.procs[1].scope = ProcessScope::System;
+    let (view, _, cx) = open(cx, Some(snap));
+    let counts = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let table = view.processes().read(cx).table();
+            (table.groups, table.pids, table.of)
+        })
+    };
+    assert_eq!(counts(cx), (4, 6, None));
+    let chosen = selected(&view, cx);
+    toggle_system(cx);
+    assert_eq!(counts(cx), (5, 8, None));
+    assert_eq!(selected(&view, cx), chosen);
+    assert!(names(&view, cx).iter().any(|row| row == "sshd [system]"));
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("system");
+    cx.run_until_parked();
+    assert_eq!(names(&view, cx).len(), 2);
+    toggle_system(cx);
+    assert!(names(&view, cx).is_empty());
+    assert!(counts(cx).2.is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(selected(&view, cx), chosen);
+    assert_eq!(counts(cx), (4, 6, None));
+}
+
 #[gpui::test]
 fn rows_hold_still_while_they_are_pointed_at(cx: &mut TestAppContext) {
     let (view, monitor, cx) = open(cx, Some(mixed()));
@@ -174,6 +210,7 @@ fn the_past_ranks_by_what_was_used_then(cx: &mut TestAppContext) {
 #[gpui::test]
 fn lines_divide_rows_that_rank_apart(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(mixed()));
+    toggle_system(cx);
     let titled = |title: &str| Some(title.to_owned());
     assert_eq!(
         sections(&view, cx),
@@ -277,6 +314,7 @@ fn pass(millis: u64, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn the_section_under_the_pointer_lights_up(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(mixed()));
+    toggle_system(cx);
     assert!(tinted(cx).is_empty());
     point_at(2, &view, cx);
     assert_eq!(tinted(cx), [1, 2], "every row of it");
@@ -307,6 +345,7 @@ fn the_section_under_the_pointer_lights_up(cx: &mut TestAppContext) {
 #[gpui::test]
 fn sections_move_with_their_rows(cx: &mut TestAppContext) {
     let (view, monitor, cx) = open(cx, Some(mixed()));
+    toggle_system(cx);
     // The first row is in the second one's tier after a minute.
     let mut calm = mixed();
     calm.procs[0].cpu_pct = 0.;

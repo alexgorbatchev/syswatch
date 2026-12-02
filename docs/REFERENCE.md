@@ -320,6 +320,10 @@ and cools blue when they exit, even when the branch is closed. One process adds
 a faint tint, five together reach full strength, and close bursts of the same
 kind build on each other. The background fades over five seconds.
 
+The Processes panel hides system processes by default. Use the filter button
+beside search to show them with their `[system]` badges. The filter applies to
+search results and the process counts in this panel.
+
 ### Columns
 
 - **# procs** in the app and **Processes** in the command count the processes in each

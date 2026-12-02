@@ -417,7 +417,7 @@ impl ProcessTable {
     ) -> Self {
         let sorting = state.sorting.clone();
         let tree = Tree::new(snap, forest, GroupMode::Project).ordered(sorting.order(tiers));
-        let groups = tree.groups(None);
+        let groups = tree.visible_groups(None, state.hide_system);
         let rows = tree.rows(&groups, state);
         let shown = present(&tree, &rows, |key| state.expanded.contains(key));
         let outer = outer(&rows);
@@ -435,7 +435,7 @@ impl ProcessTable {
     ) -> Self {
         let sorting = state.sorting.clone();
         let tree = Tree::new(snap, forest, GroupMode::Project).ordered(sorting.order(tiers));
-        let groups = tree.groups(None);
+        let groups = tree.visible_groups(None, state.hide_system);
         let all = tree.expanded_rows(&groups);
         let within = finder::within(all.iter().map(|row| (row.depth, row.label.as_str())));
         let texts: Vec<_> = all
@@ -523,7 +523,7 @@ impl ProcessTable {
             rows: shown,
             selected,
             groups: groups.len(),
-            pids: snap.procs.len(),
+            pids: groups.iter().map(|group| group.members.len()).sum(),
             of: None,
         }
     }

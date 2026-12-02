@@ -551,6 +551,7 @@ pub struct TreeState {
     previous_rows: Vec<RowKey>,
     selected_members: Vec<RowKey>,
     pub sorting: Sorting,
+    pub hide_system: bool,
 }
 
 /// A selection resolved against freshly built rows, applied by
@@ -800,6 +801,14 @@ impl<'s, 'f> Tree<'s, 'f> {
     /// Top-level groups. A filter keeps whole groups that contain a matching
     /// process, with totals for all of their members.
     pub fn groups(&self, filter: Option<&str>) -> Vec<TreeGroup<'s>> {
+        self.visible_groups(filter, false)
+    }
+
+    pub(crate) fn visible_groups(
+        &self,
+        filter: Option<&str>,
+        hide_system: bool,
+    ) -> Vec<TreeGroup<'s>> {
         let procs = &self.snap.procs;
         let needle = filter.map(str::to_lowercase);
         let parts = self
@@ -807,19 +816,25 @@ impl<'s, 'f> Tree<'s, 'f> {
             .partition(self.snap, self.mode)
             .groups
             .iter()
-            .filter(|group| {
-                needle.as_deref().is_none_or(|needle| {
-                    group
-                        .members
-                        .iter()
-                        .any(|&i| matches_filter(&procs[i], needle))
+            .filter_map(|group| {
+                let members = group
+                    .members
+                    .iter()
+                    .map(|&i| &procs[i])
+                    .filter(|p| !hide_system || !system_only(&[*p]));
+                if needle
+                    .as_deref()
+                    .is_some_and(|needle| !members.clone().any(|p| matches_filter(p, needle)))
+                {
+                    return None;
+                }
+                let members: Vec<_> = members.collect();
+                (!members.is_empty()).then(|| Part {
+                    key: group.key.clone(),
+                    label: group.label.clone(),
+                    icon: group.icon,
+                    members,
                 })
-            })
-            .map(|group| Part {
-                key: group.key.clone(),
-                label: group.label.clone(),
-                icon: group.icon,
-                members: group.members.iter().map(|&i| &procs[i]).collect(),
             });
         rank(self.snap, self.order, parts, |group| self.weight(group))
     }
