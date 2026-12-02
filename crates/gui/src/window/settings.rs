@@ -67,7 +67,7 @@ fn estimate(machines: &[(String, Option<u64>)]) -> String {
         [(name, _)] => name.clone(),
         _ => format!("{} of {} computers", bytes.len(), machines.len()),
     };
-    format!("Estimated snapshot RAM for {hosts}: {total:.1} MiB.")
+    format!("Estimated RAM: ~{total:.1} MiB ({hosts})")
 }
 
 /// Where the settings are saved, under the title: the path on one line, cut at
@@ -248,18 +248,18 @@ mod tests {
         let machine = |name: &str, bytes| (name.to_owned(), bytes);
         assert_eq!(
             estimate(&[machine("box", Some(24 * MIB))]),
-            "Estimated snapshot RAM for box: 24.0 MiB."
+            "Estimated RAM: ~24.0 MiB (box)"
         );
         assert_eq!(
             estimate(&[machine("box", Some(24 * MIB)), machine("web", None)]),
-            "Estimated snapshot RAM for 1 of 2 computers: 24.0 MiB."
+            "Estimated RAM: ~24.0 MiB (1 of 2 computers)"
         );
         assert_eq!(
             estimate(&[
                 machine("box", Some(24 * MIB)),
                 machine("web", Some(8 * MIB)),
             ]),
-            "Estimated snapshot RAM for 2 of 2 computers: 32.0 MiB."
+            "Estimated RAM: ~32.0 MiB (2 of 2 computers)"
         );
         assert!(estimate(&[machine("box", None)]).contains("Measuring"));
         assert_eq!(

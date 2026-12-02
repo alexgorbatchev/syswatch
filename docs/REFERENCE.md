@@ -339,8 +339,9 @@ moments are and how long they are kept:
 | Keep | Off, 15, 30, 45, 60 or 120 minutes | 60 minutes |
 
 Pressing a chart shows the last moment by then; `[` and `]` reach the ones between
-points. Settings estimates snapshot RAM from recently compressed blocks on the computers
-being measured. The estimate appears after 21 recorded samples and includes an
+points. In Settings, **Estimated RAM** shows the approximate snapshot storage for
+the selected range, based on recently compressed blocks on the computers being
+measured. The estimate appears after 21 recorded samples and includes an
 allowance for the open block and the time index. Live charts use additional memory
 and cover one hour. Earlier retained snapshots are accessible with the step controls.
 
