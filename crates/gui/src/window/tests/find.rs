@@ -38,15 +38,18 @@ fn rows_are_found_at_every_depth_as_they_are_typed(cx: &mut TestAppContext) {
     cx.simulate_input("rp3 ork");
     cx.run_until_parked();
     let found = names(&view, cx);
-    assert!(found.len() >= 2, "{found:?}");
+    assert_eq!(found.len(), 2, "{found:?}");
     assert!(found.iter().all(|row| row.contains("repo03")), "{found:?}");
     assert!(found[0].starts_with("owner/repo03 › "), "{found:?}");
     assert_eq!(at(&view, cx), Some(0), "the best");
     view.read_with(cx, |view, cx| {
         let table = view.processes().read(cx).table();
-        assert!(table.of.is_some_and(|all| all > table.rows.len()));
+        assert_eq!(table.of, Some(16));
         assert!(table.rows.iter().all(|row| !row.marks.is_empty()));
-        assert!(table.rows.iter().all(|row| row.depth == 0));
+        assert!(table
+            .rows
+            .iter()
+            .all(|row| row.depth == 0 && row.pid.is_some()));
         assert!(!table.details.title.contains('›'), "its own name");
         assert_eq!(table.subject.as_ref().unwrap().open, None);
     });
@@ -89,7 +92,7 @@ fn the_row_that_was_found_is_shown_where_it_is(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down down");
     cx.simulate_keystrokes(&format!("{}-f", secondary()));
     cx.run_until_parked();
-    cx.simulate_input("repo05 ");
+    cx.simulate_input("repo0");
     cx.run_until_parked();
     let found = names(&view, cx);
     cx.simulate_keystrokes("down down ctrl-n ctrl-p ctrl-j ctrl-k");
@@ -108,7 +111,7 @@ fn the_row_that_was_found_is_shown_where_it_is(cx: &mut TestAppContext) {
     });
     assert_eq!(selected, key);
     assert!(depth > 0, "in the tree");
-    assert_eq!(rows, 8 + depth.max(2), "only what it is in is open");
+    assert_eq!(rows, 12, "only the selected process's branch is open");
     // The keys are the window's again.
     cx.simulate_keystrokes("6");
     cx.run_until_parked();
@@ -163,18 +166,17 @@ fn rows_that_were_found_are_pressed_and_have_a_menu(cx: &mut TestAppContext) {
         view.processes().read(cx).table().chosen.clone()
     });
     assert_eq!(chosen, [0, 1, 2]);
-    cx.simulate_keystrokes("pagedown");
-    assert!(at(&view, cx) > Some(2));
-    cx.simulate_keystrokes("pageup");
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
     assert!(
-        menu::item("Kill 2 Processes", cx).is_some() || menu::item("Kill", cx).is_some(),
-        "of the row that was found"
+        menu::item("Kill 3 Processes", cx).is_some(),
+        "each selected result targets one process"
     );
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(open_field(cx), "the menu's");
+    cx.simulate_keystrokes("pagedown");
+    assert!(at(&view, cx) > Some(2));
     // A press leaves the field open, and the keys then act on the rows.
     cx.simulate_keystrokes("pageup pageup pageup");
     cx.run_until_parked();
@@ -211,7 +213,8 @@ fn what_is_found_follows_the_samples(cx: &mut TestAppContext) {
     monitor.update(cx, |monitor, cx| monitor.push(machine(8), cx));
     cx.run_until_parked();
     let found = names(&view, cx);
-    assert_eq!(found[0], "owner/repo05");
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|row| row.starts_with("owner/repo05 › ")));
     // Back to everything when nothing is looked for.
     cx.simulate_keystrokes("backspace backspace backspace backspace backspace backspace");
     cx.run_until_parked();

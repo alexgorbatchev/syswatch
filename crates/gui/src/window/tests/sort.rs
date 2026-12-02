@@ -398,7 +398,7 @@ fn network_and_disk_columns_sort_and_hide_on_narrow_windows(cx: &mut TestAppCont
     assert_eq!(file.load().unwrap().sort, Sort::Tiers);
 
     // Narrow below ROOM_FOR_IO hides Network and Disk readouts cleanly.
-    cx.simulate_resize(size(px(560.), px(900.)));
+    cx.simulate_resize(size(px(640.), px(900.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("head-Network").is_none());
     assert!(cx.debug_bounds("head-Disk").is_none());

@@ -310,16 +310,27 @@ fn rows_of_every_machine_are_found_and_shown_where_they_are() {
     );
     assert_eq!(table.details.title, "cargo");
     assert_eq!(table.subject.as_ref().unwrap().label, "cargo");
-    assert!(table.of.unwrap() > 10);
+    assert_eq!(
+        table.of,
+        Some(snaps.iter().map(|snap| snap.procs.len()).sum())
+    );
     assert!(table
         .rows
         .iter()
         .all(|row| !row.expandable && row.section.is_none()));
     let process = table.rows[1].key.clone();
-    let host = find("^build-mac$").rows[0].clone();
-    assert!(!host.expandable && host.section.is_none());
-    let host = host.key;
-    let work = find("^owner/site$").rows[0].key.clone();
+    let host = find("^build-mac$");
+    assert!(!host.rows.is_empty());
+    assert!(host
+        .rows
+        .iter()
+        .all(|row| matches!(&row.key, Key::Row(id, RowKey::Process(..)) if id == "mac")));
+    let work = find("^owner/site$");
+    assert!(!work.rows.is_empty());
+    assert!(work
+        .rows
+        .iter()
+        .all(|row| matches!(row.key, Key::Row(_, RowKey::Process(..)))));
     let alone = find("qemu")
         .rows
         .iter()
@@ -328,7 +339,7 @@ fn rows_of_every_machine_are_found_and_shown_where_they_are() {
         .key
         .clone();
     assert!(find("zzzz").rows.is_empty());
-    for (key, depth) in [(process, 3), (host, 1), (work, 0), (alone, 2)] {
+    for (key, depth) in [(process, 3), (alone, 2)] {
         let mut state = State::default();
         state.reveal(&machines, &key);
         state.choose(key.clone());

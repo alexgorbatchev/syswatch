@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-01 20:32
+last_modified: 2026-12-01 22:25
 status: current
 ---
 
@@ -114,9 +114,10 @@ over SSH, with their own commands or with a copy of the CLI.
   the details have it with a button. Double-clicking a row of that tree drills down to it. Fold it by its shape alone
   (`crates/core/src/folds.rs`): programs that only started the next, and workers of one
   program. Never fold the list, places, containers or computers.
-- Find rows as fzf finds lines (`crates/core/src/finder.rs`): flat, best first, names
-  before places before commands, each with what it is in. Opening the finder moves nothing,
-  `Enter` shows the row in the tree and `Esc` goes back to what was selected.
+- Find individual processes as fzf finds lines (`crates/core/src/finder.rs`): flat, best
+  first, names before places before commands. Give each result its tree location and
+  highlight matched characters with a solid background. Opening the finder moves nothing,
+  `Enter` shows the process in the tree and `Esc` goes back to what was selected.
 - Open details of the selected rows beside the list by default, or under it in
   narrow windows, with the first row initially selected. Escape hides the details and
   their edge, giving the space back to the list. The list toolbar toggles the details.

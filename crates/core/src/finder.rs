@@ -5,6 +5,7 @@
 //! it is written, `^word` at the start, `word$` at the end and `!word` where it is not.
 //! Capital letters match only themselves.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Reverse;
 
@@ -98,12 +99,11 @@ impl Query {
     }
 
     /// The rows it finds, the best first.
-    pub(crate) fn find(&self, rows: &[Text]) -> Vec<Hit> {
+    pub(crate) fn find(&self, rows: impl IntoIterator<Item = (usize, Text)>) -> Vec<Hit> {
         let mut found: Vec<(By, u32, Hit)> = rows
-            .iter()
-            .enumerate()
+            .into_iter()
             .filter_map(|(at, text)| {
-                let (by, score, label, marks) = self.matched(text)?;
+                let (by, score, label, marks) = self.matched(&text)?;
                 Some((by, score, Hit { at, label, marks }))
             })
             .collect();
@@ -239,10 +239,13 @@ pub fn fitted(label: &[Span], marks: &[usize], room: usize) -> (Vec<Span>, Vec<u
     for part in within.split(WITHIN) {
         let end = begin + part.chars().count();
         let marks = marks.iter().filter(|mark| (begin..end).contains(mark));
-        parts.push((part, marks.map(|mark| mark - begin).collect::<Vec<_>>()));
+        parts.push((
+            Cow::Borrowed(part),
+            marks.map(|mark| mark - begin).collect::<Vec<_>>(),
+        ));
         begin = end + apart;
     }
-    let long = |parts: &[(&str, Vec<usize>)]| {
+    let long = |parts: &[(Cow<'_, str>, Vec<usize>)]| {
         let parts = parts.iter().map(|(part, _)| part.chars().count() + apart);
         parts.sum::<usize>() + own_length > room
     };
@@ -255,8 +258,24 @@ pub fn fitted(label: &[Span], marks: &[usize], room: usize) -> (Vec<Span>, Vec<u
                 parts.remove(at);
             }
             true => {
-                parts[at].0 = REST;
+                parts[at].0 = Cow::Borrowed(REST);
                 at += 1;
+            }
+        }
+    }
+    if long(&parts) {
+        parts.retain(|(_, marks)| !marks.is_empty());
+    }
+    if long(&parts) {
+        for (part, marks) in &mut parts {
+            let first = marks[0];
+            let end = marks[marks.len() - 1] + 1;
+            let leading = if first > 0 { REST } else { "" };
+            let trailing = if end < part.chars().count() { REST } else { "" };
+            let middle: String = part.chars().skip(first).take(end - first).collect();
+            *part = Cow::Owned(format!("{leading}{middle}{trailing}"));
+            for mark in marks {
+                *mark = *mark - first + leading.chars().count();
             }
         }
     }
@@ -268,7 +287,7 @@ pub fn fitted(label: &[Span], marks: &[usize], room: usize) -> (Vec<Span>, Vec<u
         length += part.chars().count() + apart;
     }
     places.extend(own_marks.map(|mark| length + mark));
-    let within: Vec<_> = parts.iter().map(|(part, _)| *part).collect();
+    let within: Vec<_> = parts.iter().map(|(part, _)| part.as_ref()).collect();
     (joined(&within, own), places)
 }
 
@@ -363,7 +382,7 @@ mod tests {
     /// What is found, with what matched in brackets.
     fn found(query: &str, rows: &[Text]) -> Vec<String> {
         let query = Query::new(query).expect("words");
-        let hits = query.find(rows).into_iter();
+        let hits = query.find(rows.iter().cloned().enumerate()).into_iter();
         hits.map(|hit| told(&hit.label, &hit.marks)).collect()
     }
 
@@ -453,7 +472,9 @@ mod tests {
         let deep = ["acme/storefront", "~/code", "checkout-flow", "claude"];
         let rows = [row(&deep, "bun")];
         let fitted = |query: &str, room: usize| {
-            let hits = Query::new(query).expect("words").find(&rows);
+            let hits = Query::new(query)
+                .expect("words")
+                .find(rows.iter().cloned().enumerate());
             let (label, marks) = fitted(&hits[0].label, &hits[0].marks, room);
             told(&label, &marks)
         };
@@ -466,8 +487,7 @@ mod tests {
             ("check", 54, "… › ~/code › [check]out-flow › claude › bun"),
             ("check", 40, "… › [check]out-flow › claude › bun"),
             ("check", 31, "… › [check]out-flow › … › bun"),
-            // What is too long then is cut.
-            ("check", 5, "… › [check]out-flow › … › bun"),
+            ("check", 13, "[check]… › bun"),
             ("acme bun", 30, "[acme]/storefront › … › [bun]"),
             ("bun", 10, "… › [bun]"),
         ] {

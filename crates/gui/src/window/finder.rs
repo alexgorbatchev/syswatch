@@ -143,7 +143,7 @@ pub(super) fn none(cx: &App) -> Div {
         .child("Nothing matches")
 }
 
-/// How many rows were found.
+/// How many processes were found.
 pub(super) fn count(found: usize, all: usize) -> String {
-    format!("{found} of {all} rows")
+    format!("{found} of {all} processes")
 }

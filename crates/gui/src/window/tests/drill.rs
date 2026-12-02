@@ -71,15 +71,20 @@ fn a_row_of_the_details_is_drilled_down_to_and_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_found_row_is_drilled_down_from_too(cx: &mut TestAppContext) {
-    let (view, _, cx) = open(cx, Some(machine(3)));
+fn a_found_pid_has_details_before_and_after_reveal(cx: &mut TestAppContext) {
+    let mut snap = machine(3);
+    snap.procs[4].cmd = "/usr/bin/zed".into();
+    let (view, _, cx) = open(cx, Some(snap));
     cx.simulate_keystrokes("/");
-    cx.simulate_input("repo02");
+    cx.simulate_input("104");
     cx.run_until_parked();
-    assert_eq!(title(&view, cx), "owner/repo02");
-    drill("/work/repo02", &view, cx);
+    assert_eq!(title(&view, cx), "zed");
+    assert!(cx.debug_bounds("details-command").is_some());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     assert!(cx.debug_bounds("finder").is_none());
-    assert_eq!(selected(&view, cx), "/work/repo02", "in the tree");
+    assert_eq!(selected(&view, cx), "zed", "in the tree");
+    assert!(cx.debug_bounds("details-command").is_some());
     cx.simulate_keystrokes("6");
     cx.run_until_parked();
     assert_eq!(shown(&view, cx), View::Processes, "keys are the window's");

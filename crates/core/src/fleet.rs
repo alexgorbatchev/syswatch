@@ -399,7 +399,7 @@ pub struct Table {
     /// Top-level rows.
     pub work: usize,
     pub pids: usize,
-    /// How many rows there are in all, where some of them were looked for.
+    /// How many processes were searched.
     pub of: Option<usize>,
 }
 
@@ -613,7 +613,10 @@ impl Table {
                 }
             }
         }
-        let of = query.map(|_| rows.len());
+        let pids = machines
+            .iter()
+            .map(|machine| machine.snap.procs.len())
+            .sum();
         if let Some(query) = query {
             rows = found(query, rows, machines, &sort);
         }
@@ -632,12 +635,9 @@ impl Table {
             selected,
             chosen,
             work: works.len(),
-            pids: machines
-                .iter()
-                .map(|machine| machine.snap.procs.len())
-                .sum(),
+            pids,
             rows: rows.into_iter().map(|drawn| drawn.row).collect(),
-            of,
+            of: query.map(|_| pids),
         }
     }
 }
@@ -678,21 +678,24 @@ fn found<'a>(
         .iter()
         .map(|drawn| (drawn.row.depth, drawn.name.as_str()));
     let within = finder::within(names);
-    let texts: Vec<_> = rows
+    let texts = rows
         .iter()
         .zip(within)
-        .map(|(drawn, within)| {
-            let process = drawn.own.as_ref().and_then(|(_, row)| row.process);
-            Text {
-                within,
-                label: drawn.row.label.clone(),
-                pid: process.map(|process| process.pid),
-                command: process.map(|process| process.cmd.clone()),
-            }
-        })
-        .collect();
+        .enumerate()
+        .filter_map(|(at, (drawn, within))| {
+            let process = drawn.own.as_ref()?.1.process?;
+            Some((
+                at,
+                Text {
+                    within,
+                    label: drawn.row.label.clone(),
+                    pid: Some(process.pid),
+                    command: Some(process.cmd.clone()),
+                },
+            ))
+        });
+    let mut hits = query.find(texts);
     let mut rows: Vec<_> = rows.into_iter().map(Some).collect();
-    let mut hits = query.find(&texts);
     // What rows are sorted by tells more than how well they match.
     hits.sort_by_cached_key(|hit| {
         let of = rows[hit.at]

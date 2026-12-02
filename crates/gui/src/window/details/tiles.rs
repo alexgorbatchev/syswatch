@@ -128,9 +128,10 @@ pub(super) fn tiles(meters: Vec<Meter>, height: Pixels, cx: &App) -> Div {
                 div()
                     .flex()
                     .items_center()
+                    .justify_between()
                     .gap_2()
                     .child(quiet(label, cx).flex_none())
-                    .child(div().flex_1().min_w_0().children(of))
+                    .children(of.map(|of| div().flex_1().min_w_0().child(of)))
                     .child(
                         div()
                             .flex_none()

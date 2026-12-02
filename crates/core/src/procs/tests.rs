@@ -516,14 +516,14 @@ fn rows_are_found_whether_their_branches_are_open_or_not() {
     assert_eq!(
         outline(&table.rows),
         [
-            "owner/repo › /work/repo › zed › rust-analyzer",
             "owner/repo › /work/repo › zed › rust-analyzer › rust-analyzer",
             "owner/repo › /work/repo › zed › rust-analyzer › rust-analyzer",
         ]
     );
+    assert_eq!(table.of, Some(machine().procs.len()));
     assert_eq!(
-        table.of,
-        Some(ProcessTable::expanded(&machine()).rows.len())
+        table.rows.iter().map(|row| row.pid).collect::<Vec<_>>(),
+        [Some(11), Some(12)]
     );
     assert!(state.expanded.is_empty(), "and stay so");
     for row in &table.rows {
@@ -532,16 +532,16 @@ fn rows_are_found_whether_their_branches_are_open_or_not() {
     }
     assert_eq!(table.selected, Some(0));
     assert_eq!(table.details.title, "rust-analyzer");
-    assert_eq!(table.details.tree.len(), 2);
+    assert!(table.details.tree.is_empty());
     let subject = table.subject.expect("a row");
     assert_eq!(subject.label, "rust-analyzer");
-    assert_eq!((subject.open, subject.targets.len()), (None, 2));
+    assert_eq!((subject.open, subject.targets.len()), (None, 1));
     // The second one is in the group it is in, wherever it is found.
     let container = find("container", &mut state).rows[0].key.clone();
     state.choose(container);
     let table = find("container", &mut state);
     assert_eq!(table.details.fact("Container"), Some("abcdef123456789"));
-    assert!(!table.details.tree.is_empty(), "what is in it");
+    assert_eq!(table.rows[0].pid, Some(20));
     // Several, each once.
     let keys: Vec<_> = find("rust", &mut state)
         .rows
@@ -549,9 +549,9 @@ fn rows_are_found_whether_their_branches_are_open_or_not() {
         .map(|row| row.key.clone())
         .collect();
     state.choose(keys[0].clone());
-    state.extend(&keys, 2);
+    state.extend(&keys, 1);
     let table = find("rust", &mut state);
-    assert_eq!(table.chosen, [0, 1, 2]);
+    assert_eq!(table.chosen, [0, 1]);
     assert_eq!(table.details.fact("Processes"), Some("2"));
     let none = find("qqqq", &mut state);
     assert!(none.rows.is_empty() && none.selected.is_none());
@@ -606,7 +606,7 @@ fn rows_are_sorted_by_what_they_use() {
         let found = ProcessTable::found(&snap, &forest, &Tiers::NOW, &query, &mut state);
         let found: Vec<_> = found.rows.iter().map(amount).collect();
         assert!(
-            found.len() > 4 && found.is_sorted_by(|a, b| a >= b),
+            found.len() >= 3 && found.is_sorted_by(|a, b| a >= b),
             "{found:?}"
         );
     }
@@ -705,7 +705,7 @@ fn rows_are_sorted_by_age_whatever_they_used() {
     let found = ProcessTable::found(&snap, &forest, &Tiers::NOW, &query, &mut state);
     let found: Vec<_> = found.rows.iter().map(|row| row.age).collect();
     assert!(
-        found.len() > 4 && found.is_sorted_by(|a, b| a >= b),
+        found.len() >= 3 && found.is_sorted_by(|a, b| a >= b),
         "{found:?}"
     );
 }

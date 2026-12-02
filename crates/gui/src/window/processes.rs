@@ -52,7 +52,7 @@ pub(super) const ADVANCE: f32 = 0.6;
 /// Narrower lists leave out the bandwidth lines first, then all lines, then bandwidth readouts.
 const ROOM_FOR_ALL_LINES: Pixels = px(960.);
 const ROOM_FOR_LINES: Pixels = px(828.);
-const ROOM_FOR_IO: Pixels = px(620.);
+const ROOM_FOR_IO: Pixels = px(720.);
 
 /// As wide as its title where rows are sorted by it.
 pub(super) const AGE: f32 = 52.;
@@ -665,7 +665,10 @@ impl Processes {
             .collect();
         let indent = theme.tree_indent().to_pixels(window.rem_size()) * depth as f32;
         if charts {
-            fit_charts(&mut columns, width, indent, size, &colors);
+            // Finder names also show where each process was found.
+            let name_chars = if self.table.of.is_some() { 36. } else { 12. };
+            let needed = indent + size * ADVANCE * name_chars;
+            fit_charts(&mut columns, width, needed, size, &colors);
         }
         for (cell, _, column) in &mut columns {
             let (head, measurement) = match (*cell, charts, all_charts) {
@@ -823,9 +826,7 @@ pub(super) fn row_label(
             true => name_run(label, name),
             false => {
                 let (label, marks) = fitted(label, marks, room);
-                // Clear on the rows that are chosen too.
-                let mark = colors.focus.blend(colors.fg.opacity(0.3));
-                marked_run(&marked(&label, &marks), name, mark)
+                marked_run(&marked(&label, &marks), name, colors)
             }
         }
         .min_w_0()
@@ -865,30 +866,30 @@ pub(super) fn row_icon(icon: char, on: Tone, colors: &Palette, cx: &App) -> Div 
 
 /// Names as one run of text on one line.
 pub(super) fn name_run(label: &[Span], color: impl Fn(Tone) -> Hsla) -> Div {
-    let parts = label.iter().map(|span| (span, color(span.tone), false));
+    let parts = label.iter().map(|span| (span, color(span.tone), None));
     run(parts.collect())
 }
 
-/// The same, with the characters that were looked for in a colour of their own.
-fn marked_run(parts: &[(Span, bool)], color: impl Fn(Tone) -> Hsla, mark: Hsla) -> Div {
+/// The same, with a solid highlight behind the characters that matched.
+fn marked_run(parts: &[(Span, bool)], color: impl Fn(Tone) -> Hsla, colors: &Palette) -> Div {
     let parts = parts.iter().map(|(span, marked)| match marked {
-        true => (span, mark, true),
-        false => (span, color(span.tone), false),
+        true => (span, colors.on_accent, Some(colors.accent)),
+        false => (span, color(span.tone), None),
     });
     run(parts.collect())
 }
 
-fn run(parts: Vec<(&Span, Hsla, bool)>) -> Div {
+fn run(parts: Vec<(&Span, Hsla, Option<Hsla>)>) -> Div {
     let runs = parts
         .iter()
-        .map(|(span, color, marked)| TextRun {
+        .map(|(span, color, background)| TextRun {
             len: span.text.len(),
-            font: match marked {
+            font: match background.is_some() {
                 true => gpui::font(FONT).bold(),
                 false => gpui::font(FONT),
             },
             color: *color,
-            background_color: None,
+            background_color: *background,
             underline: None,
             strikethrough: None,
         })
@@ -1174,16 +1175,16 @@ fn columns(width: Pixels, colors: &Palette) -> Vec<(Cell, Pixels, Column)> {
     columns
 }
 
-/// Give a deep row space for its name by narrowing the charts and keeping the readouts.
+/// Give names room by narrowing charts and keeping the readouts.
 fn fit_charts(
     columns: &mut [(Cell, Pixels, Column)],
     width: Pixels,
-    indent: Pixels,
+    needed: Pixels,
     size: Pixels,
     colors: &Palette,
 ) {
     let room = characters(width, columns.iter().map(|(_, width, _)| *width), size);
-    let missing = indent + (size * ADVANCE) * (12. - room as f32);
+    let missing = needed - size * ADVANCE * room as f32;
     if missing <= px(0.) {
         return;
     }
@@ -1312,7 +1313,13 @@ mod tests {
         };
         let shallow = name_room(&adjusted);
 
-        fit_charts(&mut adjusted, width, px(128.), size, &colors);
+        fit_charts(
+            &mut adjusted,
+            width,
+            px(128.) + size * ADVANCE * 12.,
+            size,
+            &colors,
+        );
 
         assert!(name_room(&adjusted) >= shallow + 9);
         for ((cell, before, _), (_, after, _)) in columns(width, &colors).iter().zip(&adjusted) {

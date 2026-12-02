@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 22:16
+last_modified: 2026-12-01 22:25
 status: current
 ---
 
@@ -428,8 +428,8 @@ as host processes.
 ### Finding
 
 `/`, `Ctrl`/`Cmd`+`F`, the magnifier of the process list or Find Processes in the View
-menu opens a field. What is typed there is found in every row, its branch open or not,
-also on All Hosts. From a view without a list it leads to Processes.
+menu opens a field. Search results list individual processes from every branch, including
+closed ones, also on All Hosts. From a view without a list it leads to Processes.
 
 Rows are found as fzf finds lines: by letters in their order, whatever is between them.
 Every word has to match, in any order, in the row's name or in one that it is in:
@@ -444,9 +444,10 @@ Every word has to match, in any order, in the row's name or in one that it is in
 
 The best come first: rows whose own names match, then those that are in what matches,
 then those whose command has every word as it is written. A process is found by its PID
-too, which is then beside its name. Each row tells what it is in, with what matched in colour. Where there is no room
-for all of that, what did not match is left out first. Details, the menu, and choosing
-several rows work as they do in the tree.
+too, which is then beside its name. Each result shows the process's tree location and
+highlights matching characters with a solid background. Where space is tight, unmatched
+context is left out first. Details, the menu, and choosing several rows work as they do in
+the tree.
 
 `↑` and `↓`, `Ctrl`+`P` and `N` or `K` and `J` select, also with `Shift` for several, and
 `PgUp` and `PgDn` by a screenful. `Enter` shows the row in the tree, with what it is in

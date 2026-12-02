@@ -170,6 +170,18 @@ mod tests {
     }
 
     #[test]
+    fn finder_matches_stand_out_in_both_modes() {
+        for mode in [Mode::Light, Mode::Dark] {
+            let colors = palette(mode);
+            assert!(contrast(colors.on_accent, colors.accent) >= 4.5, "{mode:?}");
+            for ground in [colors.surface, colors.active, colors.hover] {
+                let ratio = contrast(colors.accent, ground);
+                assert!(ratio >= 3.0, "{mode:?} {ratio}");
+            }
+        }
+    }
+
+    #[test]
     fn charts_stand_out_from_their_panel() {
         for mode in [Mode::Light, Mode::Dark] {
             let colors = palette(mode);

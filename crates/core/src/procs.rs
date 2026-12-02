@@ -402,7 +402,7 @@ pub struct ProcessTable {
     pub subject: Option<Subject>,
     pub groups: usize,
     pub pids: usize,
-    /// How many rows there are in all, where some of them were looked for.
+    /// How many processes were searched.
     pub of: Option<usize>,
 }
 
@@ -424,8 +424,7 @@ impl ProcessTable {
         Self::of(&tree, &groups, (&rows, &outer), shown, state, snap)
     }
 
-    /// The rows that `query` finds, the best first, whether their branches are open or
-    /// not.
+    /// The processes that `query` finds, the best first, regardless of expansion.
     pub fn found(
         snap: &Snapshot,
         forest: &Forest,
@@ -438,17 +437,23 @@ impl ProcessTable {
         let groups = tree.visible_groups(None, state.hide_system);
         let all = tree.expanded_rows(&groups);
         let within = finder::within(all.iter().map(|row| (row.depth, row.label.as_str())));
-        let texts: Vec<_> = all
+        let texts = all
             .iter()
             .zip(within)
-            .map(|(row, within)| Text {
-                within,
-                label: label(row),
-                pid: row.process.map(|process| process.pid),
-                command: row.process.map(|process| process.cmd.clone()),
-            })
-            .collect();
-        let mut hits = query.find(&texts);
+            .enumerate()
+            .filter_map(|(at, (row, within))| {
+                let process = row.process?;
+                Some((
+                    at,
+                    Text {
+                        within,
+                        label: label(row),
+                        pid: Some(process.pid),
+                        command: Some(process.cmd.clone()),
+                    },
+                ))
+            });
+        let mut hits = query.find(texts);
         // What rows are sorted by tells more than how well they match.
         hits.sort_by_key(|hit| {
             let row = &all[hit.at];
@@ -471,7 +476,7 @@ impl ProcessTable {
             row.section = None;
         }
         Self {
-            of: Some(all.len()),
+            of: Some(snap.procs.len()),
             ..Self::of(&tree, &groups, (&rows, &outer), shown, state, snap)
         }
     }
