@@ -149,6 +149,10 @@ pub(super) fn toolbar(
     };
     let uptime = said.filter(|_| width >= ROOM_FOR_UPTIME);
     let self_use = shown.self_use.filter(|_| width >= ROOM_FOR_SELF);
+    let (both, either) = (
+        self_use.is_some() && uptime.is_some(),
+        self_use.is_some() || uptime.is_some(),
+    );
     let (icon, tip) = if paused {
         (IconName::Play, "Resume (P)")
     } else {
@@ -177,19 +181,16 @@ pub(super) fn toolbar(
                 .occlude()
                 .child(views),
         )
-        .child(
+        .child(div().flex_1().min_w_0())
+        .children(self_use.map(|usage| self_usage(usage, cx)))
+        .children(both.then(|| divider("divider-self", cx)))
+        .children(uptime.map(|uptime| {
             div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .justify_end()
-                .gap_3()
-                .children(self_use.map(|usage| self_usage(usage, cx)))
-                .children(uptime.map(|uptime| {
-                    note(uptime, cx).debug_selector(|| "toolbar-said".into())
-                })),
-        )
+                .debug_selector(|| "toolbar-said".into())
+                .flex_none()
+                .child(note(uptime, cx))
+        }))
+        .children(either.then(|| divider("divider-said", cx)))
         .child(
             div()
                 .debug_selector(|| "machines".into())
@@ -197,6 +198,7 @@ pub(super) fn toolbar(
                 .occlude()
                 .child(machine),
         )
+        .child(divider("divider-machines", cx))
         .when(paused, |bar| {
             bar.child(Badge::new("Paused").tone(BadgeTone::Warning))
         })
@@ -221,6 +223,16 @@ pub(super) fn toolbar(
         .children(controls)
 }
 
+/// A line between groups of the toolbar.
+fn divider(name: &'static str, cx: &App) -> impl IntoElement {
+    div()
+        .debug_selector(move || name.into())
+        .flex_none()
+        .w(px(1.))
+        .h(px(24.))
+        .bg(cx.theme().colors.border)
+}
+
 fn self_usage(usage: SelfUse, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let subtle = theme.colors.fg_subtle;
@@ -237,10 +249,7 @@ fn self_usage(usage: SelfUse, cx: &App) -> impl IntoElement {
         .items_center()
         .gap_2()
         .h(px(24.))
-        .pl_1()
-        .pr_2p5()
-        .border_r_1()
-        .border_color(theme.colors.border)
+        .px_1()
         .whitespace_nowrap()
         .text_size(theme.text_size(TextSize::Xs))
         .occlude()
