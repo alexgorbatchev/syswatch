@@ -15,6 +15,7 @@ syswatch-core = { workspace = true }
 syswatch-gui = { path = "../gui" }
 anyhow = { workspace = true }
 libc = "0.2"
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 ely-core = { version = "=0.2.0", features = ["test-support"] }
 gpui = { package = "gpui-pre", version = "=0.3.10", features = ["test-support"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["test-support"] }

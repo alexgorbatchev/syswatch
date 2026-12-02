@@ -16,7 +16,7 @@ use syswatch_gui::preferences::Preferences;
 use syswatch_gui::window::MainWindow;
 
 use crate::machine;
-use crate::meter::{cost, Cost, Reference};
+use crate::meter::{children_cost, cost, Cost, Reference};
 use crate::report::{Budget, Row};
 
 /// How much of it there is.
@@ -32,6 +32,8 @@ pub struct Size {
     pub threads: usize,
     /// How often it is done.
     pub runs: usize,
+    /// Seconds the programs sampling starts are watched.
+    pub children_seconds: u64,
 }
 
 impl Size {
@@ -42,6 +44,7 @@ impl Size {
         hosts: 4,
         threads: 1000,
         runs: 12,
+        children_seconds: 20,
     };
 }
 
@@ -54,7 +57,7 @@ pub type Text = Arc<dyn PlatformTextSystem>;
 
 /// All of it.
 pub fn all(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
-    let mut rows = vec![sampling(size)?];
+    let mut rows = vec![sampling(size)?, children(size)];
     rows.extend(drawing(size, text)?);
     Ok(rows)
 }
@@ -100,6 +103,40 @@ fn sampling(size: Size) -> anyhow::Result<Row> {
         },
     })
 }
+
+/// What the programs sampling starts take while the app samples once a second, as it
+/// does: `nettop` on macOS, which streams what each process sends and receives, and
+/// any command a reading needs. They run on their own clock, so the seconds are real.
+fn children(size: Size) -> Row {
+    let mut collector = Collector::new(1000, Probes::APP);
+    let mut sample_for = |seconds: u64| {
+        let start = Instant::now();
+        for second in 1..=seconds {
+            collector.sample();
+            let next = start + SECOND * second as u32;
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+    };
+    // Long-running ones start after a few samples, and once started run on.
+    sample_for(CHILDREN_START);
+    let (cost, slowness) =
+        Reference::System.compare(1, || children_cost(|| sample_for(size.children_seconds)));
+    Row {
+        name: "Programs sampling starts".into(),
+        every: SECOND * size.children_seconds as u32,
+        cost,
+        slowness,
+        budget: Budget {
+            time: CHILDREN * size.children_seconds as u32,
+            allocations: None,
+        },
+    }
+}
+
+/// Seconds the programs sampling starts are given to start.
+const CHILDREN_START: u64 = 4;
+/// What they may take a second. A `nettop` that works takes under 2% of one core.
+const CHILDREN: Duration = Duration::from_millis(30);
 
 /// What sampling may take, and for each process. macOS asks the kernel for each
 /// rather than reading files, which compares differently.
@@ -301,7 +338,21 @@ mod tests {
         hosts: 2,
         threads: 4,
         runs: 2,
+        children_seconds: 2,
     };
+
+    #[test]
+    fn programs_sampling_starts_are_measured() {
+        let row = children(SMALL);
+        assert_eq!(row.name, "Programs sampling starts");
+        assert_eq!(row.every, SECOND * 2);
+        assert_eq!(row.budget.time, CHILDREN * 2);
+        // Only macOS starts one that runs on: nettop.
+        if cfg!(target_os = "macos") {
+            assert!(row.cost.time > Duration::ZERO, "{row:?}");
+        }
+        assert!(row.cost.time < row.budget.time, "{row:?}");
+    }
 
     #[test]
     #[cfg_attr(target_os = "macos", ignore = "tests run off the main thread")]
@@ -315,11 +366,13 @@ mod tests {
         assert_eq!(
             names[1..],
             [
+                "Programs sampling starts",
                 "Overview (60 processes a machine)",
                 "All Hosts (60 processes a machine)"
             ]
         );
-        for row in &rows {
+        // Linux samples without starting programs.
+        for row in rows.iter().filter(|row| row.name != names[1]) {
             assert!(row.cost.time > Duration::ZERO && row.cost.allocations > 0);
         }
     }

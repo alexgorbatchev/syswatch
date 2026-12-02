@@ -7343,6 +7343,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "libc",
+ "sysinfo 0.39.6",
  "syswatch-core",
  "syswatch-gui",
 ]

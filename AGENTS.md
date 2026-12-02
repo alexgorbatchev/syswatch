@@ -183,8 +183,8 @@ over SSH, with their own commands or with a copy of the CLI.
   the `ColumnTree` that draws the process hierarchy, not in this repository.
 - Set text in the bundled Maple Mono Normal NF, as t3code-rust does, and take
   colours from Ely's palettes.
-- Keep what the app does while nobody touches it within the budgets in
-  `crates/profile/src/work.rs`, and add work it repeats on its own there. When a
+- Keep what the app and the programs it starts do while nobody touches it within the
+  budgets in `crates/profile/src/work.rs`, and add work it repeats on its own there. When a
   budget is passed, find what it is spent on with the tools in `scripts/profile`
   before anything else; raise one only for something people see, and say so. Read
   a Linux process without its threads.

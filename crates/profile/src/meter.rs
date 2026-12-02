@@ -74,6 +74,84 @@ pub fn cost(work: impl FnOnce()) -> Cost {
     }
 }
 
+/// CPU time of this process's children and theirs, those that ended and those that run.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Children {
+    /// Of those that ended and were waited for.
+    ended: Duration,
+    /// Of each that runs, by its PID and start.
+    running: HashMap<(u32, u64), Duration>,
+}
+
+impl Children {
+    fn now(system: &mut sysinfo::System) -> Self {
+        Self {
+            ended: ended_children_time(),
+            running: running_children(system),
+        }
+    }
+
+    /// What children took since `before`. One that ran then and ended since counts in
+    /// `ended` with all its time, of which what it took before is taken away again.
+    fn since(&self, before: &Self) -> Duration {
+        let ran = self.running.iter().map(|(child, time)| {
+            time.saturating_sub(before.running.get(child).copied().unwrap_or_default())
+        });
+        let gone = before
+            .running
+            .iter()
+            .filter(|(child, _)| !self.running.contains_key(child))
+            .map(|(_, time)| *time);
+        (self.ended.saturating_sub(before.ended) + ran.sum::<Duration>()).saturating_sub(gone.sum())
+    }
+}
+
+/// CPU time of children that ended and were waited for, and of theirs.
+fn ended_children_time() -> Duration {
+    // SAFETY: an all-zero `rusage` is valid, and `usage` outlives the call.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    let read = unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut usage) };
+    assert_eq!(read, 0, "this system tells nothing of children");
+    let time = |at: libc::timeval| Duration::new(at.tv_sec as u64, at.tv_usec as u32 * 1_000);
+    time(usage.ru_utime) + time(usage.ru_stime)
+}
+
+/// CPU time of every process this one started, and they started, that still runs.
+fn running_children(system: &mut sysinfo::System) -> HashMap<(u32, u64), Duration> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
+
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_cpu().without_tasks(),
+    );
+    let processes = system.processes();
+    let mut parents = vec![sysinfo::Pid::from_u32(std::process::id())];
+    let mut running = HashMap::new();
+    while let Some(parent) = parents.pop() {
+        for (pid, process) in processes {
+            if process.parent() == Some(parent) && process.thread_kind().is_none() {
+                let time = Duration::from_millis(process.accumulated_cpu_time());
+                running.insert((pid.as_u32(), process.start_time()), time);
+                parents.push(*pid);
+            }
+        }
+    }
+    running
+}
+
+/// CPU time this process's children take while `work` runs, in other processes than
+/// this one.
+pub fn children_cost(work: impl FnOnce()) -> Cost {
+    let mut system = sysinfo::System::new();
+    let before = Children::now(&mut system);
+    work();
+    Cost {
+        time: Children::now(&mut system).since(&before),
+        allocations: 0,
+    }
+}
+
 /// How often work to compare to is done before other work, and after it.
 const BESIDE: u32 = 8;
 
@@ -189,6 +267,72 @@ mod tests {
             });
         });
         assert!(counted.allocations < 1_000, "{}", counted.allocations);
+    }
+
+    /// A program this test started, ended when the test ends however it ends.
+    struct Started(std::process::Child);
+
+    impl Started {
+        fn busy() -> Self {
+            Self::shell("while :; do :; done")
+        }
+
+        fn shell(script: &str) -> Self {
+            let child = std::process::Command::new("sh")
+                .args(["-c", script])
+                .spawn()
+                .unwrap();
+            Self(child)
+        }
+    }
+
+    impl Drop for Started {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn children_count_once_each_however_long_they_ran() {
+        let child = |pid, millis| ((pid, 7), Duration::from_millis(millis));
+        let before = Children {
+            ended: Duration::from_millis(100),
+            running: [child(1, 40), child(2, 30), child(3, 5)].into(),
+        };
+        // 1 ran on 10 ms; 2 ended after 20 more and was waited for; 4 started and took 8;
+        // 3 is another process now, under the same PID.
+        let after = Children {
+            ended: Duration::from_millis(150),
+            running: [child(1, 50), ((3, 9), Duration::from_millis(1))].into(),
+        };
+        assert_eq!(after.since(&before), Duration::from_millis(10 + 20 + 1 - 5));
+        assert_eq!(before.since(&before), Duration::ZERO);
+    }
+
+    #[test]
+    fn programs_this_one_starts_count_while_they_run_and_after_they_end() {
+        let mut busy = None;
+        let running = children_cost(|| {
+            busy = Some(Started::busy());
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        assert!(running.time > Duration::from_millis(200), "{running:?}");
+        let ended = children_cost(|| drop(busy.take()));
+        assert!(ended.time < Duration::from_millis(100), "{ended:?}");
+        let finished = children_cost(|| {
+            let mut child = Started::shell("i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done");
+            let _ = child.0.wait();
+        });
+        assert!(finished.time > Duration::from_millis(50), "{finished:?}");
+        let mut waiting = None;
+        let idle = children_cost(|| {
+            waiting = Some(Started::shell("exec sleep 30"));
+            std::thread::sleep(Duration::from_millis(500));
+        });
+        drop(waiting);
+        assert!(idle.time < Duration::from_millis(100), "{idle:?}");
+        assert_eq!(idle.allocations, 0);
     }
 
     #[test]

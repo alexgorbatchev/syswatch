@@ -57,7 +57,7 @@ impl Row {
 /// The table to print.
 pub fn table(rows: &[Row]) -> String {
     let mut lines = vec![format!(
-        "{:<44}{:>9}{:>10}{:>9}{:>13}{:>9}",
+        "{:<44}{:>9}{:>13}{:>9}{:>13}{:>9}",
         "Share of one core, with nobody at the app",
         "CPU",
         "each",
@@ -72,7 +72,7 @@ pub fn table(rows: &[Row]) -> String {
             None => String::new(),
         };
         lines.push(format!(
-            "{:<44}{:>8.2}%{:>7.2} ms{:>8.2}%{:>13}{:>9}",
+            "{:<44}{:>8.2}%{:>10.2} ms{:>8.2}%{:>13}{:>9}",
             row.name,
             row.share(time),
             time.as_secs_f64() * 1e3,
