@@ -49,23 +49,25 @@ fn every(seconds: u64) -> String {
 }
 
 fn keep(seconds: u64) -> String {
-    match seconds / 60 {
-        60 => "1 hour".into(),
-        minutes if minutes % 60 == 0 => format!("{} hours", minutes / 60),
-        minutes => format!("{minutes} min"),
+    if seconds == 0 {
+        "Off".into()
+    } else {
+        format!("{}m", seconds / 60)
     }
 }
 
-/// What keeping the past takes, roughly.
+/// Project the snapshot storage across the machines reporting a measured rate.
 fn estimate(machines: &[(String, Option<u64>)]) -> String {
-    let known: Vec<u64> = machines.iter().filter_map(|(_, bytes)| *bytes).collect();
-    let total = known.iter().sum::<u64>() / MIB + 1;
-    match (machines, known.len()) {
-        (_, 0) => "The memory this takes is known after the first sample.".into(),
-        ([(name, _)], _) => format!("Uses about {total} MB for {name}."),
-        (_, 1) => format!("Takes about {total} MB of memory for the computer measured so far."),
-        (_, measured) => format!("Takes about {total} MB of memory for {measured} computers."),
+    let bytes: Vec<_> = machines.iter().filter_map(|(_, bytes)| *bytes).collect();
+    if bytes.is_empty() {
+        return "Measuring snapshot memory…".into();
     }
+    let total = bytes.iter().sum::<u64>() as f64 / MIB as f64;
+    let hosts = match machines {
+        [(name, _)] => name.clone(),
+        _ => format!("{} of {} computers", bytes.len(), machines.len()),
+    };
+    format!("Estimated snapshot RAM for {hosts}: {total:.1} MiB.")
 }
 
 /// Where the settings are saved, under the title: the path on one line, cut at
@@ -186,24 +188,12 @@ pub(super) fn dialog(
             .flex()
             .flex_col()
             .gap_2p5()
+            .debug_selector(|| "history-settings".into())
             .child(
                 div()
                     .font_weight(FontWeight::BOLD)
                     .child("History for looking back"),
             )
-            .child(row(
-                "Record every",
-                choice(
-                    "history-every",
-                    &HistorySettings::EVERY,
-                    history.every_secs,
-                    every,
-                    |history, every_secs| HistorySettings {
-                        every_secs,
-                        ..history
-                    },
-                ),
-            ))
             .child(row(
                 "Keep",
                 choice(
@@ -217,8 +207,27 @@ pub(super) fn dialog(
                     },
                 ),
             ))
+            .when(history.keep_secs > 0, |panel| {
+                panel.child(row(
+                    "Record every",
+                    choice(
+                        "history-every",
+                        &HistorySettings::EVERY,
+                        history.every_secs,
+                        every,
+                        |history, every_secs| HistorySettings {
+                            every_secs,
+                            ..history
+                        },
+                    ),
+                ))
+            })
             .child(message(
-                format!("{} Never written to disk.", estimate(machines)),
+                if history.keep_secs == 0 {
+                    "Snapshot history is off. Live charts stay available.".into()
+                } else {
+                    estimate(machines)
+                },
                 cx,
             )),
     )
@@ -239,23 +248,23 @@ mod tests {
         let machine = |name: &str, bytes| (name.to_owned(), bytes);
         assert_eq!(
             estimate(&[machine("box", Some(24 * MIB))]),
-            "Uses about 25 MB for box."
+            "Estimated snapshot RAM for box: 24.0 MiB."
         );
         assert_eq!(
             estimate(&[machine("box", Some(24 * MIB)), machine("web", None)]),
-            "Takes about 25 MB of memory for the computer measured so far."
+            "Estimated snapshot RAM for 1 of 2 computers: 24.0 MiB."
         );
         assert_eq!(
             estimate(&[
                 machine("box", Some(24 * MIB)),
                 machine("web", Some(8 * MIB)),
             ]),
-            "Takes about 33 MB of memory for 2 computers."
+            "Estimated snapshot RAM for 2 of 2 computers: 32.0 MiB."
         );
-        assert!(estimate(&[machine("box", None)]).contains("first sample"));
+        assert!(estimate(&[machine("box", None)]).contains("Measuring"));
         assert_eq!(
             HistorySettings::KEEP.map(keep),
-            ["15 min", "30 min", "1 hour"]
+            ["Off", "15m", "30m", "45m", "60m", "120m"]
         );
     }
 }

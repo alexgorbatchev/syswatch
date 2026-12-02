@@ -280,10 +280,24 @@ fn settings_are_changed_saved_and_applied(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes(crate::command::SETTINGS_KEYS);
     cx.run_until_parked();
+    cx.simulate_resize(size(px(640.), px(400.)));
+    cx.run_until_parked();
+    let keep = cx.debug_bounds("segment 60m").unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: keep.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-200.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
     let segment = cx.debug_bounds("segment 30 s").expect("the choices");
+    let history_panel = cx.debug_bounds("history-settings").unwrap();
+    assert!(
+        history_panel.bottom() <= px(290.),
+        "the estimate is visible"
+    );
     cx.simulate_click(segment.center(), Modifiers::none());
     cx.run_until_parked();
-    let segment = cx.debug_bounds("segment 30 min").expect("the choices");
+    let segment = cx.debug_bounds("segment 30m").expect("the choices");
     cx.simulate_click(segment.center(), Modifiers::none());
     cx.run_until_parked();
     let history = HistorySettings {
@@ -295,6 +309,22 @@ fn settings_are_changed_saved_and_applied(cx: &mut TestAppContext) {
         assert_eq!(monitor.recording.settings(), history);
         assert_eq!(monitor.recording.step(at(0), 1), Some(at(30)), "thinned");
     });
+    monitor.update(cx, |monitor, cx| monitor.look_at(at(30), cx));
+    assert_eq!(looked_at(&monitor, cx), Some(30));
+    for (label, minutes) in [
+        ("segment 45m", 45),
+        ("segment 120m", 120),
+        ("segment Off", 0),
+    ] {
+        let segment = cx.debug_bounds(label).expect("retention range");
+        cx.simulate_click(segment.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(file.load().unwrap().history.keep_secs, minutes * 60);
+    }
+    assert!(
+        monitor.read_with(cx, |monitor, _| monitor.recording.is_empty()
+            && monitor.look().is_none())
+    );
     type_keys("escape", cx);
     assert!(view.read_with(cx, |view, _| view.dialog.is_none()));
 }

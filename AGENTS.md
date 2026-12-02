@@ -171,9 +171,8 @@ over SSH, with their own commands or with a copy of the CLI.
 - Keep grouping snapshot-based so it depends only on the displayed sample.
 - Sample only what a frontend shows: request it through `Probes`.
 - Keep the past in memory, within what the settings allow; never write it to disk.
-  Views read `Monitor::shown`, so that each of them shows the past too. Give a
-  measurement that changes often its place in `recording::Used` or `Rare`, and keep
-  the estimate near what is really taken.
+  Views read `Monitor::shown`, so that each of them shows the past too. Keep each
+  block independently decodable and estimate snapshot memory from measured block sizes.
 - Keep every configuration file in `config::directory()`, the same on each platform.
 - Read Linux processes through `crates/core/src/collect/proc_reader.rs`: each
   file once a scan, through a descriptor kept open while they last, and a kernel

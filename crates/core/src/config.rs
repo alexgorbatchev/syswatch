@@ -46,7 +46,7 @@ pub struct HistorySettings {
 
 impl HistorySettings {
     pub const EVERY: [u64; 5] = [1, 2, 5, 10, 30];
-    pub const KEEP: [u64; 3] = [15 * 60, 30 * 60, 60 * 60];
+    pub const KEEP: [u64; 6] = [0, 900, 1800, 2700, 3600, 7200];
 
     pub fn every(self) -> Duration {
         Duration::from_secs(self.every_secs)
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(settings.theme, ThemePreference::System);
         assert_eq!(
             (settings.history.every_secs, settings.history.keep_secs),
-            (1, 3600)
+            (1, 7200)
         );
         std::fs::write(file.path(), "{").unwrap();
         assert!(file.load().is_err());

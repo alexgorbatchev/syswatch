@@ -208,6 +208,13 @@ impl Monitor {
     pub fn keep(&mut self, history: HistorySettings, cx: &mut Context<Self>) {
         if self.recording.settings() != history {
             self.recording.set(history);
+            if self
+                .look
+                .as_ref()
+                .is_some_and(|look| self.recording.nearest(look.at) != Some(look.at))
+            {
+                self.look = None;
+            }
             cx.notify();
         }
     }

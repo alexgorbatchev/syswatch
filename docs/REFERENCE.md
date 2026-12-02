@@ -335,12 +335,17 @@ moments are and how long they are kept:
 | Setting | Choices | Default |
 | :--- | :--- | :--- |
 | Record every | 1, 2, 5, 10 or 30 seconds | 5 seconds |
-| Keep | 15 or 30 minutes or 1 hour | 1 hour |
+| Keep | Off, 15, 30, 45, 60 or 120 minutes | 60 minutes |
 
 Pressing a chart shows the last moment by then; `[` and `]` reach the ones between
-points. The settings also tell roughly how much
-memory that takes, from the computers measured: about 20 MB with 800 processes and the
-defaults. Charts show an hour whatever is kept.
+points. Settings estimates snapshot RAM from recently compressed blocks on the computers
+being measured. The estimate appears after 21 recorded samples and includes an
+allowance for the open block and the time index. Live charts use additional memory
+and cover one hour. Earlier retained snapshots are accessible with the step controls.
+
+Choosing Off clears retained snapshots, returns to the live view, and stops
+recording new snapshots. Live charts continue sampling. Turning history back on starts
+a new history from that point.
 
 The past is only ever in memory. It is never written to disk and ends with the app;
 samples taken while sampling is paused do not exist.
