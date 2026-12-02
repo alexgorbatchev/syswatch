@@ -92,11 +92,16 @@ fn a_phone_takes_the_hosts_and_is_let_in(cx: &mut TestAppContext) {
         dialog.read_with(cx, |d, _| d.let_in_so_far().is_some())
     });
     cx.run_until_parked();
-    // Nothing is listened to any more, and no host was told.
-    assert!(matches!(
-        taken(port, &code, &phone("k")),
-        Err(Problem::Unreachable(_))
-    ));
+    // Nothing is listened to any more, and no host was told. The listener
+    // closes on its own thread: one that comes while it does is cut off,
+    // never let in.
+    wait("the door closed", cx, |_| {
+        match taken(port, &code, &phone("k")) {
+            Err(Problem::Unreachable(_)) => true,
+            Ok(offer) => panic!("let in after the dialog: {offer:?}"),
+            Err(_) => false,
+        }
+    });
     assert!(!lab.path("home-web").exists());
     press("phone-let-in", cx);
     let so_far = |cx: &mut VisualTestContext| {

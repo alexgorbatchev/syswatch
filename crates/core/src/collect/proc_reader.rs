@@ -547,6 +547,8 @@ mod tests {
         child.args(["-c", script]).stdin(Stdio::piped());
         let mut child = Ended(child.spawn().unwrap());
         let pid = child.0.id();
+        // While the shell is still being started its command line reads empty.
+        until(pid, "ran sh", |stat| stat.name == "sh");
         let mut reader = ProcessReader::new();
         let before = scan(&mut reader).remove(&pid).unwrap();
         assert_eq!(before.args[1..], ["-c", script]);

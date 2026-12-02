@@ -3,6 +3,7 @@
   rustPlatform,
   pkg-config,
   libpcap,
+  perl,
 }:
 
 rustPlatform.buildRustPackage {
@@ -40,6 +41,9 @@ rustPlatform.buildRustPackage {
 
   # libpcap comes in through `netwatch-sdk`.
   buildInputs = [ libpcap ];
+
+  # A test runs perl as a program that buffers its output into pipes, as nettop does.
+  nativeCheckInputs = [ perl ];
 
   meta = {
     description = "Show which projects and tools use this computer's CPU and memory";
