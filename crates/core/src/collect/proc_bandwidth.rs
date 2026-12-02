@@ -736,7 +736,7 @@ mod tests {
         // A reader of stdin that has not hit end of file after a pause proves
         // the descriptor is a pipe held open, not `/dev/null`, which nettop
         // would poll in a busy loop.
-        let script = "cat <&0 >/dev/null & c=$!; sleep 0.3; \
+        let script = "exec 3<&0; cat <&3 >/dev/null & c=$!; sleep 0.3; \
                       if kill -0 $c 2>/dev/null; then echo open; else echo closed; fi; \
                       kill $c 2>/dev/null";
         let mut child = spawn_stream("sh", &["-c", script]).expect("spawn sh");
