@@ -24,6 +24,7 @@ use gpui::{
 
 pub mod command;
 pub mod components;
+pub mod elevation;
 pub mod hosts;
 pub mod layout;
 pub mod monitor;

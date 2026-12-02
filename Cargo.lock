@@ -7269,6 +7269,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo 0.39.6",
+ "syswatch-reader",
  "tempfile",
 ]
 
@@ -7287,6 +7288,7 @@ dependencies = [
  "serde_json",
  "syswatch-core",
  "syswatch-pairing",
+ "syswatch-reader",
  "tempfile",
 ]
 
@@ -7343,6 +7345,16 @@ dependencies = [
  "libc",
  "syswatch-core",
  "syswatch-gui",
+]
+
+[[package]]
+name = "syswatch-reader"
+version = "0.15.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

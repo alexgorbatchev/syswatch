@@ -6,10 +6,12 @@ cd "$(dirname "$0")/.."
 base=${1:-$(git merge-base HEAD origin/main)}
 files=$({ git diff --name-only "$base" --; git ls-files --others --exclude-standard; } | sort -u)
 
-core=0 terminal=0 gui=0 mobile=0 profiling=0
-all() { core=1 terminal=1 gui=1 mobile=1 profiling=1; }
+reader=0 core=0 terminal=0 gui=0 mobile=0 profiling=0
+all() { reader=1 core=1 terminal=1 gui=1 mobile=1 profiling=1; }
 while IFS= read -r file; do
   case "$file" in
+    # Core and the GUI build on the reader.
+    crates/reader/*) all ;;
     # The GUI and CLI both build on core.
     crates/core/* | Cargo.toml | Cargo.lock | .cargo/* | rust-toolchain*) all ;;
     crates/cli/* | skills/*) terminal=1 ;;
@@ -22,6 +24,7 @@ while IFS= read -r file; do
 done <<<"$files"
 
 selected=()
+[ "$reader" = 1 ] && selected+=(reader)
 [ "$core" = 1 ] && selected+=(core)
 [ "$terminal" = 1 ] && selected+=(terminal)
 [ "$gui" = 1 ] && selected+=(gui)

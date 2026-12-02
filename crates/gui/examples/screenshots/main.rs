@@ -226,6 +226,26 @@ fn main() -> anyhow::Result<()> {
         let window = cx.open_window(size(px(width), px(height)), |window, cx| {
             cx.new(|cx| MainWindow::new(root.clone(), hosts, preferences, window, cx))
         })?;
+        // The made-up computer has the helper installed in one picture alone.
+        let look: fn(u32) -> syswatch_reader::Status = if name == "settings-helper" {
+            |_| syswatch_reader::Status {
+                installed: true,
+                current: true,
+                session: false,
+            }
+        } else {
+            |_| syswatch_reader::Status {
+                installed: false,
+                current: false,
+                session: false,
+            }
+        };
+        cx.update(|cx| {
+            window.update(cx, |view, _, cx| {
+                view.elevation()
+                    .update(cx, |elevation, _| elevation.look_with(look));
+            })
+        })?;
         cx.update(|cx| past.update(cx, |past, cx| past.look_at_now(cx)));
         // States share this machine.
         cx.update(|cx| {
@@ -736,6 +756,7 @@ fn states() -> Vec<State> {
         ("shortcuts", dark, LARGE, vec![Run(Command::Shortcuts)]),
         ("settings", dark, LARGE, vec![Run(Command::Settings)]),
         ("settings-light", light, LARGE, vec![Run(Command::Settings)]),
+        ("settings-helper", dark, LARGE, vec![Run(Command::Settings)]),
         (
             "settings-picked-light",
             dark,

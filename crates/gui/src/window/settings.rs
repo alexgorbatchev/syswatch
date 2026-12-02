@@ -4,12 +4,13 @@ use ely_core::buttons::{Button, SegmentedControl};
 use ely_core::feedback::InlineMessage;
 use ely_core::overlays::Dialog;
 use ely_core::primitives::Severity;
-use ely_core::theme::ControlSize;
+use ely_core::theme::{ActiveTheme as _, ControlSize, TextSize};
 use gpui::{div, prelude::*, App, Entity, FontWeight, IntoElement};
 use syswatch_core::config::{HistorySettings, ThemePreference};
 
 use super::MainWindow;
 use crate::components::message;
+use crate::elevation::{describe, offered, Action, Elevation};
 use crate::preferences::Preferences;
 
 const MIB: u64 = 1024 * 1024;
@@ -67,9 +68,70 @@ fn estimate(machines: &[(String, Option<u64>)]) -> String {
     }
 }
 
+/// Where the settings are saved, under the title: the path on one line, cut at
+/// its start.
+fn saved_in(path: &str, cx: &App) -> impl IntoElement {
+    div()
+        .debug_selector(|| "settings-path".into())
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_start()
+        .text_size(cx.theme().text_size(TextSize::Sm))
+        .text_color(cx.theme().colors.fg_muted)
+        .child(path.to_owned())
+}
+
+/// Whether SysWatch reads every process of this Mac, and the buttons that ask
+/// macOS to let it. Nothing until it is known which readers answer, and
+/// nothing elsewhere, where processes are read in full without them.
+fn readers(elevation: &Entity<Elevation>, cx: &App) -> Option<impl IntoElement> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let shown = elevation.read(cx);
+    let status = shown.status()?;
+    let busy = shown.busy();
+    let buttons = offered(status).into_iter().map(|action| {
+        let elevation = elevation.clone();
+        let id = match action {
+            Action::Install => "reader-install",
+            Action::Session => "reader-session",
+            Action::Remove => "reader-remove",
+        };
+        Button::new(id, action.label(status))
+            .size(ControlSize::Sm)
+            .disabled(busy.is_some())
+            .loading(busy == Some(action))
+            .on_click(move |_, _, cx| {
+                elevation.update(cx, |elevation, cx| elevation.run(action, cx))
+            })
+    });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Processes of other users"),
+            )
+            .child(message(describe(status), cx))
+            .children(
+                shown
+                    .error()
+                    .map(|error| InlineMessage::new(Severity::Danger, error.to_owned())),
+            )
+            .child(div().flex().justify_end().gap_2().children(buttons)),
+    )
+}
+
 pub(super) fn dialog(
     main: &Entity<MainWindow>,
     preferences: &Entity<Preferences>,
+    elevation: &Entity<Elevation>,
     machines: &[(String, Option<u64>)],
     cx: &App,
 ) -> impl IntoElement {
@@ -113,6 +175,7 @@ pub(super) fn dialog(
     Dialog::new("settings", "Settings", move |_, cx| {
         close.update(cx, |main, cx| main.close_dialog(cx));
     })
+    .children(path.map(|path| saved_in(&path, cx)))
     .children(
         shown
             .broken()
@@ -160,7 +223,7 @@ pub(super) fn dialog(
                 cx,
             )),
     )
-    .children(path.map(|path| message(format!("Settings are saved in {path}"), cx)))
+    .children(readers(elevation, cx))
     .action(|close| {
         Button::new("settings-done", "Done")
             .primary()

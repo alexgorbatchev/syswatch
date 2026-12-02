@@ -44,6 +44,8 @@ over SSH, with their own commands or with a copy of the CLI.
 - `crates/gui`: the app. `components/` holds reusable drawing pieces, `window/`
   the views, `theme.rs` every colour, `layout.rs` shared sizes, `command.rs` every
   key and menu.
+- `crates/reader`: `syswatch-reader`, which reads every process of a Mac as root
+  for the person who started it, installed or for one session. It only reads.
 - `crates/pairing`: how the phone app takes hosts from the desktop app.
 - `crates/mobile`: the phone app, on `crates/gui`'s pieces. Only `android.rs` and `android/`
   know the platform, so its screens are tested on a computer.

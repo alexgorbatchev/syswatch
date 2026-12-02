@@ -27,7 +27,7 @@ check: fmt-check lint test
 
 # main.rs only wires the process to the tested library
 coverage:
-    cargo llvm-cov --locked -p syswatch --ignore-filename-regex 'crates/(core|gui)/|/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90
+    cargo llvm-cov --locked -p syswatch --ignore-filename-regex 'crates/(core|reader|gui)/|/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90
 
 # Build the release binary into bin/
 build:

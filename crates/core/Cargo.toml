@@ -30,6 +30,8 @@ glob = "0.3"
 # Fuzzy matching as fzf has it, without a thread pool.
 nucleo-matcher = "0.3"
 tempfile = { workspace = true }
+# Readings of every process, from the reader the person started as root.
+syswatch-reader = { path = "../reader" }
 # Linux NVIDIA support is opt-in: it links libnvidia-ml, which only ships on
 # hosts with the proprietary driver installed.
 nvml-wrapper = { version = "0.12", optional = true }

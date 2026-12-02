@@ -12,7 +12,7 @@
 - **All hosts at once**: One view has a tile for every computer and the work of them all, so a repository building on three of them is one row.
 - **Other computers**: The same views show any Linux or Mac you reach over SSH, from your SSH config or from details you type.
 - **Scriptable**: `syswatch procs tree` prints the fully expanded tree, compactly when `AGENT=1`.
-- **Careful**: It needs no elevated privileges. Terminate sends SIGTERM immediately, and the other signals ask first.
+- **Careful**: It needs no elevated privileges; on macOS an optional helper reads the processes of other users in full. Terminate sends SIGTERM immediately, and the other signals ask first.
 
 ![The process list with a repository's checkouts opened, and the details of one](docs/images/processes-light.png)
 

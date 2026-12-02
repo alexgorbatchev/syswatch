@@ -37,8 +37,10 @@ jobs:
         with:
           tool: just
       - run: just fmt-check
+      - run: just reader lint
       - run: just core lint
       - run: just terminal lint
+      - run: just reader test
       - run: just core test
       - run: just terminal test
       - run: just terminal build

@@ -33,4 +33,4 @@ check: fmt-check lint test run
 unmeasured := if os() == "macos" { "|work\\.rs" } else { "" }
 
 coverage: setup
-    cargo llvm-cov --locked -p syswatch-profile --lib --ignore-filename-regex 'crates/(core|cli|gui|pairing)/|/tests(/|\.rs)|main\.rs{{ unmeasured }}' --fail-under-lines 90 --fail-under-functions 90
+    cargo llvm-cov --locked -p syswatch-profile --lib --ignore-filename-regex 'crates/(core|reader|cli|gui|pairing)/|/tests(/|\.rs)|main\.rs{{ unmeasured }}' --fail-under-lines 90 --fail-under-functions 90

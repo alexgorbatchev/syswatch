@@ -114,7 +114,7 @@ fn other_users_baseline(procs: &System) -> super::other_users::OtherUsers {
         })
         .collect();
     let mut others = super::other_users::OtherUsers::default();
-    others.refresh(&mut ticks, Instant::now());
+    others.refresh(&mut ticks, Instant::now(), |_| None);
     others
 }
 
@@ -162,7 +162,7 @@ pub struct Collector {
     /// subscription + one SMC connection across the process.
     #[cfg(target_os = "macos")]
     macos: Option<MacosSampler>,
-    /// Readings macOS refuses for other users' processes, from `ps`.
+    /// Readings macOS refuses for other users' processes, from the reader or `ps`.
     #[cfg(target_os = "macos")]
     other_users: super::other_users::OtherUsers,
 }
@@ -726,7 +726,11 @@ impl Collector {
         }
         self.last_proc_io = next_io;
         #[cfg(target_os = "macos")]
-        self.other_users.refresh(&mut out, Instant::now());
+        {
+            let projects = &mut self.projects;
+            self.other_users
+                .refresh(&mut out, Instant::now(), |cwd| projects.resolve(cwd, now));
+        }
         out
     }
 }

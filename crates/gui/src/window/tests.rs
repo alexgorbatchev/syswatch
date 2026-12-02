@@ -828,6 +828,9 @@ fn theme_can_be_changed_from_settings(cx: &mut TestAppContext) {
 
     let (view, window) = open(cx, &file);
     settings(&view, window);
+    // Where they are saved shows under the title, before every choice.
+    let path = window.debug_bounds("settings-path").expect("the path");
+    assert!(path.bottom() <= window.debug_bounds("segment dark").unwrap().top());
     choose("segment dark", window);
     assert_eq!(window.update(|_, cx| cx.theme().mode()), Mode::Dark);
     assert_eq!(file.load().unwrap().theme, ThemePreference::Dark);

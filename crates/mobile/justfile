@@ -31,7 +31,7 @@ check: fmt-check lint test
 
 # What only runs on Android, and what draws a window, is launched instead
 coverage: setup
-    cargo llvm-cov --locked -p syswatch-pairing -p syswatch-mobile --lib --ignore-filename-regex 'crates/(core|cli|gui)/|/tests(/|\.rs)|android\.rs' --fail-under-lines 90 --fail-under-functions 90
+    cargo llvm-cov --locked -p syswatch-pairing -p syswatch-mobile --lib --ignore-filename-regex 'crates/(core|reader|cli|gui)/|/tests(/|\.rs)|android\.rs' --fail-under-lines 90 --fail-under-functions 90
 
 # Build the package into dist/, with the Android SDK and NDK: for phones, or other targets
 package profile="release" *targets:

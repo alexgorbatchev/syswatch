@@ -18,4 +18,4 @@ fmt-check:
 check: fmt-check lint test
 
 coverage:
-    cargo llvm-cov --locked -p syswatch-core --ignore-filename-regex 'crates/(cli|gui)/|/tests(/|\.rs)' --fail-under-lines 90 --fail-under-functions 90
+    cargo llvm-cov --locked -p syswatch-core --ignore-filename-regex 'crates/(reader|cli|gui)/|/tests(/|\.rs)' --fail-under-lines 90 --fail-under-functions 90

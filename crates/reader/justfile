@@ -1,0 +1,22 @@
+set positional-arguments
+
+# Run the tests; a name filters them
+test *filter:
+    cargo test --locked -p syswatch-reader "$@"
+
+lint:
+    cargo clippy --locked -p syswatch-reader --all-targets -- -D warnings
+
+fmt-check:
+    cargo fmt -p syswatch-reader -- --check
+
+# Validate without modifying files
+check: fmt-check lint test
+
+# main.rs only reads arguments and starts what the library does as root
+coverage:
+    cargo llvm-cov --locked -p syswatch-reader --ignore-filename-regex '/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90
+
+# Read processes as this user, to check by hand: `just reader read 1 $$`
+read *pids:
+    cargo run --locked -p syswatch-reader -- read "$@"

@@ -9,8 +9,9 @@ setup:
 
 # Launch the desktop app
 run: setup sessions
-    # Beside the app, it can be installed on hosts of this platform.
-    cargo build --release --locked -p syswatch
+    # Beside the app, it can be installed on hosts of this platform, and the
+    # reader can read every process of this Mac.
+    cargo build --release --locked -p syswatch -p syswatch-reader
     PATH="$PWD/../../bin:$PATH" cargo run --release --locked -p syswatch-gui
 
 # Run the tests; a name filters them
@@ -43,21 +44,21 @@ check: fmt-check lint test
 coverage: setup
     # Other suites link a second copy of the GUI into their coverage binaries.
     cargo llvm-cov clean --workspace --locked
-    cargo llvm-cov --locked -p syswatch-gui --lib --ignore-filename-regex 'crates/(core|cli|pairing)/|/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90
+    cargo llvm-cov --locked -p syswatch-gui --lib --ignore-filename-regex 'crates/(core|reader|cli|pairing)/|/tests(/|\.rs)|main\.rs' --fail-under-lines 90 --fail-under-functions 90
 
 # Build the on-demand local agent session lookup into bin/
 sessions:
     mkdir -p ../../bin
     cd sessions && CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o ../../../bin/syswatch-agent-sessions
 
-# Build the desktop app and its session lookup into bin/
+# Build the desktop app, its session lookup and its reader into bin/
 build: setup sessions
-    cargo build --release --locked -p syswatch-gui
+    cargo build --release --locked -p syswatch-gui -p syswatch-reader
     mkdir -p ../../bin
-    cp ../../target/release/syswatch-gui ../../bin/
+    cp ../../target/release/syswatch-gui ../../target/release/syswatch-reader ../../bin/
 
 # Build and package the app for a target into dist/, with the commands in a
 # directory of hosts, named like syswatch-linux-x86_64, to install on hosts
 package target=`rustc -vV | sed -n "s/^host: //p"` hosts="": setup
-    cargo build --release --locked -p syswatch-gui --target {{ target }}
+    cargo build --release --locked -p syswatch-gui -p syswatch-reader --target {{ target }}
     bash ../../scripts/package-app.sh {{ target }} {{ hosts }}

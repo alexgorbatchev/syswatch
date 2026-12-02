@@ -343,7 +343,8 @@ samples taken while sampling is paused do not exist.
 
 In **Settings**, choose **System**, **Light**, or **Dark** under **Theme**.
 System follows the computer’s appearance and is the default. The choice takes effect
-immediately and is saved in `settings.json`.
+immediately and is saved in `settings.json`, whose path is under the title of
+**Settings**.
 
 Configuration files are in `syswatch` in `$XDG_CONFIG_HOME`, which is `~/.config`
 unless set to an absolute path, on Linux and on macOS alike:
@@ -588,7 +589,20 @@ shown as `--`; SysWatch never estimates them.
 macOS keeps the CPU and memory of other users' processes, such as root's
 `fseventsd` or `WindowServer`, from programs without privileges. SysWatch reads
 them from `ps`, which the system installs with them. `kernel_task` is not listed by
-`ps`, so the time the kernel spends is in the CPU chart but in no process row.
+`ps`, so the time the kernel spends is in the CPU chart but in no process row, and
+the working folders, commands and disk traffic of those processes are unknown.
+
+**Processes of other users** in the settings asks for an administrator's password
+to start `syswatch-reader`, which comes with the app, as root. **Install helper**
+installs it as a launchd daemon at
+`/Library/PrivilegedHelperTools/com.alexgorbatchev.syswatch.reader`, so it runs from
+then on; **Allow until SysWatch quits** starts it for this session only. Either way
+it reads every process, `kernel_task` included, with its folder, command and disk
+traffic, changes nothing, and answers only the person who started it, on a socket
+in `/var/run`. SysWatch and `syswatch procs tree` ask the installed helper first,
+then one started for the session, then `ps`. Once it is installed, the settings offer
+**Reinstall helper**, which puts in the copy that comes with this app, and
+**Remove helper**, which stops and deletes it. The installed copy belongs to root.
 
 ## Architecture
 

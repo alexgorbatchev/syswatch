@@ -51,6 +51,7 @@ use crate::command::{
     ShowSettings, ShowShortcuts, TogglePause, View, PROCESS_LIST_KEYS,
 };
 use crate::components::scrolled;
+use crate::elevation::Elevation;
 use crate::hosts::Hosts;
 use crate::layout::{cards_height, processes_height, GAP};
 use crate::monitor::{Monitor, NotInstalled, Signalled, Standing};
@@ -75,6 +76,8 @@ pub struct MainWindow {
     hosts: Entity<Hosts>,
     preferences: Entity<Preferences>,
     fleet: Entity<Fleet>,
+    /// Which readers of every process of this Mac answer.
+    elevation: Entity<Elevation>,
     view: View,
     scroll: ScrollHandle,
     dialog: Option<Dialog>,
@@ -201,6 +204,8 @@ impl MainWindow {
             std::future::ready(())
         })
         .detach();
+        let elevation = cx.new(|_| Elevation::default());
+        cx.observe(&elevation, |_, _, cx| cx.notify()).detach();
         let toaster = cx.new(|_| Toaster::default());
         cx.observe(&toaster, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
@@ -213,6 +218,7 @@ impl MainWindow {
             hosts,
             preferences,
             fleet,
+            elevation,
             view: View::default(),
             scroll: ScrollHandle::new(),
             dialog: None,
@@ -414,7 +420,11 @@ impl MainWindow {
             Command::Shortcuts if self.shortcuts_shown() => self.close_dialog(cx),
             Command::Shortcuts => self.open(Dialog::Shortcuts, cx),
             Command::ManageHosts => self.open(Dialog::Hosts, cx),
-            Command::Settings => self.open(Dialog::Settings, cx),
+            Command::Settings => {
+                self.elevation
+                    .update(cx, |elevation, cx| elevation.refresh(cx));
+                self.open(Dialog::Settings, cx);
+            }
             Command::AddHost => {
                 let hosts = self.hosts.clone();
                 let form = cx.new(|cx| HostForm::add(&hosts, window, cx));
@@ -541,6 +551,11 @@ impl MainWindow {
             Some(Dialog::Phone(dialog)) => Some(dialog),
             _ => None,
         }
+    }
+
+    /// Which readers of every process of this Mac answer.
+    pub fn elevation(&self) -> &Entity<Elevation> {
+        &self.elevation
     }
 
     pub(crate) fn close_dialog(&mut self, cx: &mut Context<Self>) {
@@ -871,7 +886,8 @@ impl MainWindow {
                         (self.name_of(machine, cx), recording.estimate(history))
                     })
                     .collect();
-                settings::dialog(&main, &self.preferences, &machines, cx).into_any_element()
+                settings::dialog(&main, &self.preferences, &self.elevation, &machines, cx)
+                    .into_any_element()
             }
             Dialog::Hosts => host_list::dialog(&main, self.hosts.read(cx), cx).into_any_element(),
             Dialog::Form(form) => form.clone().into_any_element(),

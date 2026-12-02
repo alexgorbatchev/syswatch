@@ -40,6 +40,7 @@ const SYSTEM_HELPERS: &[&str] = &[
     "unattended-upgrades",
     "at-spi-bus-launcher",
     "at-spi2-registryd",
+    "kernel_task",
 ];
 
 pub fn classify(exe: Option<&Path>, name: &OsStr) -> ProcessScope {

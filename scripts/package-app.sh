@@ -54,6 +54,9 @@ case "$target" in
     cp "$binary" "$contents/MacOS/"
     add_sessions darwin "$contents/MacOS/syswatch-agent-sessions"
     codesign --force --sign - "$contents/MacOS/syswatch-agent-sessions"
+    # What reads every process as root, when the person allows it.
+    cp "target/$target/release/syswatch-reader" "$contents/MacOS/"
+    codesign --force --sign - "$contents/MacOS/syswatch-reader"
     sed "s/@VERSION@/$version/" "$packaging/Info.plist" >"$contents/Info.plist"
     cp LICENSE "$contents/Resources/LICENSE"
     cp "$font_license" "$contents/Resources/MapleMono-OFL.txt"

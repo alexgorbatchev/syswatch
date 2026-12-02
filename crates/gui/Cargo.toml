@@ -18,6 +18,8 @@ path = "src/main.rs"
 [dependencies]
 syswatch-core = { workspace = true }
 syswatch-pairing = { workspace = true }
+# Reading every process of this Mac as root, when the person allows it.
+syswatch-reader = { path = "../reader" }
 anyhow = { workspace = true }
 async-channel = "2.5"
 dirs = "5"
