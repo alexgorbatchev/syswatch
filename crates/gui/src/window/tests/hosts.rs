@@ -624,6 +624,7 @@ for command; do :; done
 case "$command" in
     *'root='*)
         test -n "$SSH_ASKPASS" || exit 255
+        printf '%s\n' scan >>"$here/scans"
         printf '%s\n' "$SYSWATCH_ASKPASS" >"$here/socket.tmp"
         mv "$here/socket.tmp" "$here/socket"
         for attempt in $(seq 100); do
@@ -687,8 +688,47 @@ exec "$here/collector-ssh" "$@"
     });
     press("space-directory", cx);
     wait("remote folder contents", cx, |cx| {
-        cx.debug_bounds("space-file").is_some() && cx.debug_bounds("space-up").is_some()
+        cx.debug_bounds("space-file").is_some()
+            && cx.debug_bounds("space-up").is_some()
+            && cx.debug_bounds("space-cancel").is_none()
     });
+    assert_eq!(
+        fs::read_to_string(lab.path("scans"))
+            .unwrap()
+            .lines()
+            .count(),
+        3
+    );
+    press("space-up", cx);
+    assert!(cx.debug_bounds("space-directory").is_some());
+    assert!(cx.debug_bounds("space-cancel").is_none());
+    assert!(
+        cx.debug_bounds("space-scan-error").is_some(),
+        "parent was cancelled"
+    );
+
+    press("space-action", cx);
+    wait("parent streams rows again", cx, |cx| {
+        cx.debug_bounds("space-directory").is_some() && cx.debug_bounds("space-cancel").is_some()
+    });
+    press("space-directory", cx);
+    wait("child completes", cx, |cx| {
+        cx.debug_bounds("space-file").is_some() && cx.debug_bounds("space-cancel").is_none()
+    });
+    press("space-up", cx);
+    assert!(cx.debug_bounds("space-directory").is_some());
+    assert!(cx.debug_bounds("space-cancel").is_none());
+    assert!(
+        cx.debug_bounds("space-scan-error").is_some(),
+        "parent was interrupted"
+    );
+    assert_eq!(
+        fs::read_to_string(lab.path("scans"))
+            .unwrap()
+            .lines()
+            .count(),
+        5
+    );
 }
 
 #[gpui::test]

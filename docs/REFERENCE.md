@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 23:56
+last_modified: 2026-12-01 23:58
 status: current
 ---
 
@@ -228,7 +228,9 @@ the scan adds bytes from deeper entries. Each folder's size includes its
 descendants. **Last modified** shows the newest modification date in the
 folder and its scanned descendants, in UTC. That date can advance while the
 scan runs. Click a folder in the map or list to scan its own contents. **Up**
-scans the parent again, and **Disk activity** returns to the charts.
+restores the parent's saved results. If you opened a child during a scan,
+the saved parent results include the entries collected before you left.
+**Scan** refreshes the current folder, and **Disk activity** returns to the charts.
 
 The map sizes tiles by allocated bytes. The list includes smaller entries
 that share an **Other usage** tile with the folder's own allocation.
@@ -241,7 +243,8 @@ reclaimable space differ from a scan's totals.
 
 Scans run on demand while monitoring continues. **Cancel** stops the walk and
 leaves the results collected so far visible. The analyzer keeps rows for the
-current folder's immediate children and rolls up the rest as it scans.
+current folder's immediate children and the parents you navigated through.
+It rolls up deeper entries as it scans.
 The SSH scan uses the selected host's system SSH configuration and built-in tools.
 If SSH asks for a password or key confirmation, the app shows its SSH prompt.
 The scan reads metadata and keeps results in memory.

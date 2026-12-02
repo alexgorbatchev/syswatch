@@ -38,7 +38,16 @@ pub(super) struct Analysis {
     pending: Option<Pending>,
     error: Option<String>,
     usage: Option<Usage>,
-    scopes: Vec<PathBuf>,
+    scope: Option<PathBuf>,
+    parents: Vec<Parent>,
+    page: usize,
+    scroll: ScrollHandle,
+}
+
+struct Parent {
+    scope: PathBuf,
+    usage: Usage,
+    error: Option<String>,
     page: usize,
     scroll: ScrollHandle,
 }
@@ -95,7 +104,8 @@ impl Analysis {
             pending: None,
             error: None,
             usage: None,
-            scopes: Vec::new(),
+            scope: None,
+            parents: Vec::new(),
             page: 0,
             scroll: ScrollHandle::new(),
         }
@@ -106,20 +116,22 @@ impl Analysis {
             return;
         }
         let input = self.input.read(cx).text();
-        let scope = if input.is_empty() {
-            "~".into()
-        } else {
-            PathBuf::from(input.to_string())
-        };
-        self.scopes.clear();
-        self.scopes.push(scope);
+        let input = if input.is_empty() { "~" } else { input };
+        if !self
+            .scope
+            .as_deref()
+            .is_some_and(|scope| scope_label(scope) == input)
+        {
+            self.parents.clear();
+            self.scope = Some(PathBuf::from(input));
+        }
         self.start(cx);
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
         self.cancel();
         self.clear_pending(cx);
-        let scope = self.scopes.last().expect("scan scope is set").clone();
+        let scope = self.scope.clone().expect("scan scope is set");
         let host = self.host.clone();
         let ssh = self.ssh.clone();
         let stop = Arc::new(AtomicBool::new(false));
@@ -208,19 +220,48 @@ impl Analysis {
     }
 
     fn drill(&mut self, at: usize, cx: &mut Context<Self>) {
-        let scope = self.scopes.last().expect("scan scope is set");
-        let Some(entry) = self.usage.as_ref().and_then(|usage| usage.entries.get(at)) else {
+        let Some(usage) = &self.usage else {
             return;
         };
-        self.scopes.push(scope.join(&entry.component));
+        let Some(entry) = usage.entries.get(at).filter(|entry| entry.directory) else {
+            return;
+        };
+        let scope = self.scope.take().expect("scan scope is set");
+        let child = scope.join(&entry.component);
+        let error = if self.pending.is_some() {
+            Some("Scan interrupted. Showing results collected so far.".into())
+        } else {
+            self.error.take()
+        };
+        self.parents.push(Parent {
+            scope,
+            usage: self.usage.take().expect("parent has scan results"),
+            error,
+            page: self.page,
+            scroll: self.scroll.clone(),
+        });
+        self.show_scope(child, cx);
         self.start(cx);
     }
 
     fn up(&mut self, cx: &mut Context<Self>) {
-        if self.scopes.len() > 1 {
-            self.scopes.pop();
-            self.start(cx);
-        }
+        let Some(parent) = self.parents.pop() else {
+            return;
+        };
+        self.cancel();
+        self.clear_pending(cx);
+        self.show_scope(parent.scope, cx);
+        self.usage = Some(parent.usage);
+        self.error = parent.error;
+        self.page = parent.page;
+        self.scroll = parent.scroll;
+        cx.notify();
+    }
+
+    fn show_scope(&mut self, scope: PathBuf, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| input.set_text(scope_label(&scope), cx));
+        self.scope = Some(scope);
     }
 
     fn rank(&mut self) {
@@ -449,9 +490,10 @@ impl Render for Analysis {
         let input = self.input.read(cx).text();
         let input = if input.is_empty() { "~" } else { input };
         let location = self
-            .scopes
-            .last()
-            .filter(|scope| self.scopes.len() > 1 || scope.as_path() != Path::new(input));
+            .scope
+            .as_deref()
+            .map(scope_label)
+            .filter(|scope| scope != input);
         let header = Panel::new("Disk space")
             .when_some(status, |panel, status| panel.note(status))
             .trailing(button("space-back", "Disk activity").on_click(cx.listener(
@@ -465,6 +507,14 @@ impl Render for Analysis {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .when(!self.parents.is_empty(), |row| {
+                        row.child(
+                            marked("space-up").child(
+                                button("space-up", "Up")
+                                    .on_click(cx.listener(|this, _, _, cx| this.up(cx))),
+                            ),
+                        )
+                    })
                     .child(
                         marked("space-input")
                             .flex_1()
@@ -481,25 +531,10 @@ impl Render for Analysis {
                         ),
                     ),
             )
-            .when_some(location, |panel, scope| {
-                panel.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .min_w_0()
-                        .when(self.scopes.len() > 1, |row| {
-                            row.child(
-                                marked("space-up").child(
-                                    button("space-up", "Up")
-                                        .on_click(cx.listener(|this, _, _, cx| this.up(cx))),
-                                ),
-                            )
-                        })
-                        .child(label(scrubbed(scope.to_string_lossy().into_owned()))),
-                )
-            })
-            .children(self.error.as_ref().map(|error| quiet(error.clone(), cx)));
+            .when_some(location, |panel, scope| panel.child(label(scope)))
+            .children(self.error.as_ref().map(|error| {
+                quiet(error.clone(), cx).debug_selector(|| "space-scan-error".into())
+            }));
         let results = self
             .usage
             .as_ref()
@@ -516,6 +551,10 @@ impl Render for Analysis {
                 .children(results),
         )
     }
+}
+
+fn scope_label(scope: &Path) -> String {
+    scrubbed(scope.to_string_lossy().into_owned())
 }
 
 fn button(id: &'static str, text: &'static str) -> Button {

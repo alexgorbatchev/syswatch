@@ -36,6 +36,7 @@ enum Do {
     /// Type into what has the keys.
     Type(&'static str),
     ScanDemo,
+    DrillDisk,
     /// Show a host whose connection stands so, measured before or not.
     Host(&'static str, Status, bool),
     /// Have `ssh` ask something about the host shown.
@@ -264,6 +265,11 @@ fn main() -> anyhow::Result<()> {
                     })?;
                     press("enter", handle, &mut cx)?;
                 }
+                Do::DrillDisk => {
+                    std::thread::sleep(Duration::from_millis(300));
+                    cx.run_until_parked();
+                    point_at((400., 270.), 1, false, handle, &mut cx)?;
+                }
                 Do::Past => {}
                 Do::Width(width) => cx.update(|cx| {
                     set.update(cx, |set, cx| set.set_details_width(px(width), cx));
@@ -466,6 +472,17 @@ fn states() -> Vec<State> {
             dark,
             LARGE,
             vec![Run(Command::Show(View::Disk)), Pick(1320., 81.), Do::ScanDemo],
+        ),
+        (
+            "disk-analysis-drill",
+            dark,
+            LARGE,
+            vec![
+                Run(Command::Show(View::Disk)),
+                Pick(1320., 81.),
+                Do::ScanDemo,
+                Do::DrillDisk,
+            ],
         ),
         (
             "disk-analysis-streaming",

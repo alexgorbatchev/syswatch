@@ -179,17 +179,38 @@ fn disk_space_scans_a_folder_and_drills_at_narrow_width(cx: &mut TestAppContext)
     cx.simulate_input(fixture.path().to_str().unwrap());
     press("space-action", cx);
     menu::wait("allocated-space results", cx, |cx| {
-        cx.debug_bounds("space-directory").is_some()
+        cx.debug_bounds("space-directory").is_some() && cx.debug_bounds("space-cancel").is_none()
     });
     let modified = cx.debug_bounds("space-modified-header").unwrap();
     assert!(modified.left() > px(0.) && modified.right() < px(700.));
     press("space-directory", cx);
     menu::wait("folder contents", cx, |cx| {
-        cx.debug_bounds("space-file").is_some()
+        cx.debug_bounds("space-file").is_some() && cx.debug_bounds("space-cancel").is_none()
     });
+    std::fs::write(fixture.path().join("new-sibling"), vec![1; 8192]).unwrap();
     press("space-up", cx);
-    menu::wait("parent contents", cx, |cx| {
-        cx.debug_bounds("space-directory").is_some()
+    assert!(
+        cx.debug_bounds("space-directory").is_some(),
+        "parent restores immediately"
+    );
+    assert!(
+        cx.debug_bounds("space-file").is_none(),
+        "parent shows the saved rows"
+    );
+    assert!(cx.debug_bounds("space-cancel").is_none());
+    press("space-action", cx);
+    menu::wait("refreshed parent contents", cx, |cx| {
+        cx.debug_bounds("space-file").is_some() && cx.debug_bounds("space-cancel").is_none()
+    });
+    press("space-directory", cx);
+    menu::wait("reopened child", cx, |cx| {
+        cx.debug_bounds("space-file").is_some() && cx.debug_bounds("space-cancel").is_none()
+    });
+    press("space-action", cx);
+    menu::wait("refreshed child", cx, |cx| {
+        cx.debug_bounds("space-file").is_some()
+            && cx.debug_bounds("space-up").is_some()
+            && cx.debug_bounds("space-cancel").is_none()
     });
 }
 
