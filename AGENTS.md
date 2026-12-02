@@ -56,6 +56,11 @@ over SSH, with their own commands or with a copy of the CLI.
 
 ## Product intent
 
+- The prime objective: keep the CPU, memory and other resources that the app and the
+  programs it starts use in regular operation as low as possible; it outranks every
+  other goal here. Ask Alex before any change that may raise them, with measured
+  numbers: memory growth of 5 MB or more, or any lasting rise in CPU. A few kilobytes
+  need no question.
 - Keep the app looking and behaving like a native desktop app: panel surfaces,
   pointer controls for everything keys do, smooth charts, and colours that follow
   the system's light or dark appearance. Never reproduce a terminal: no character
@@ -186,7 +191,7 @@ over SSH, with their own commands or with a copy of the CLI.
 - Keep what the app and the programs it starts do while nobody touches it within the
   budgets in `crates/profile/src/work.rs`, and add work it repeats on its own there. When a
   budget is passed, find what it is spent on with the tools in `scripts/profile`
-  before anything else; raise one only for something people see, and say so. Read
+  before anything else; raise one only for something people see, after Alex agreed. Read
   a Linux process without its threads.
 - Pin `gpui-pre` and `gpui-pre-platform` to the exact version Ely requires, and
   `gpui-pre-mobile`, GPUI on Android, to a revision for that version.
