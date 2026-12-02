@@ -28,6 +28,33 @@ pub fn listen(path: &Path) -> io::Result<UnixListener> {
 }
 
 /// The user at the other end of `stream`.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn peer(stream: &UnixStream) -> io::Result<u32> {
+    let mut credentials = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut size = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: SO_PEERCRED writes a ucred of at most `size` bytes for a
+    // connected Unix socket.
+    let done = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut credentials as *mut libc::ucred).cast(),
+            &mut size,
+        )
+    };
+    if done != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(credentials.uid)
+}
+
+/// The user at the other end of `stream`.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 pub fn peer(stream: &UnixStream) -> io::Result<u32> {
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: getpeereid writes the two IDs of a connected socket.
