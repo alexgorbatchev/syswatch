@@ -43,10 +43,18 @@ pub fn serve(
     say(&Reply::Hello {
         version: env!("CARGO_PKG_VERSION").into(),
     })?;
+    let mut paused = false;
     while let Ok(incoming) = rx.recv() {
         match incoming {
-            Incoming::Sample(snapshot) => say(&Reply::Sample(snapshot))?,
-            Incoming::Request(Request::Pause(paused)) => collector.set_paused(paused),
+            Incoming::Sample(snapshot) => {
+                if !paused {
+                    say(&Reply::Sample(snapshot))?;
+                }
+            }
+            Incoming::Request(Request::Pause(value)) => {
+                paused = value;
+                collector.set_paused(value);
+            }
             Incoming::Request(Request::Signal { signal, targets }) => say(&Reply::Signalled {
                 signal,
                 asked: targets.len(),
