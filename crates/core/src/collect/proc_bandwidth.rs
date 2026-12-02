@@ -313,7 +313,7 @@ fn macos_streaming_worker(
         }
 
         let mut disconnected = false;
-        let batches = drive_nettop_stream(BufReader::new(stdout), Instant::now, |rates| {
+        let batches = drive_nettop_stream(BufReader::new(stdout), |rates| {
             if result_tx.send((rates, false)).is_err() {
                 disconnected = true;
                 false
@@ -373,32 +373,49 @@ fn spawn_stream(program: &str, args: &[&str]) -> std::io::Result<std::process::C
 #[cfg(any(target_os = "macos", test))]
 type NettopCounters = HashMap<u32, (u64, u64)>;
 
+/// Seconds since midnight of a `nettop` time such as `09:15:47.413155`.
+#[cfg(any(target_os = "macos", test))]
+fn nettop_clock(text: &str) -> Option<f64> {
+    let mut parts = text.split(':');
+    let (hours, minutes, seconds) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let hours: f64 = hours.parse().ok()?;
+    let minutes: f64 = minutes.parse().ok()?;
+    let seconds: f64 = seconds.parse().ok()?;
+    Some(hours * 3600. + minutes * 60. + seconds)
+}
+
 /// Incrementally splits a `nettop -P -J bytes_in,bytes_out -x -L 0` stream
-/// into per-sample counter batches.
+/// into per-sample counter batches, each at the time `nettop` took it.
 ///
 /// `nettop -L 0` repeats its CSV header (`time,,bytes_in,bytes_out,`) before
-/// each sample; blank lines and EOF also flush any pending batch.
+/// each sample; blank lines and EOF also flush any pending batch. Into a pipe
+/// it writes in blocks, so several samples arrive at once, many seconds after
+/// they were taken: only the times on its rows tell how far apart they are.
 #[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 struct NettopBatchAccumulator {
     current: NettopCounters,
-    started_at: Option<Instant>,
+    /// Seconds since midnight of the batch's first row.
+    started_at: Option<f64>,
 }
 
 #[cfg(any(target_os = "macos", test))]
 impl NettopBatchAccumulator {
-    fn push_line(&mut self, line: &str, now: Instant) -> Option<(NettopCounters, Instant)> {
+    fn push_line(&mut self, line: &str) -> Option<(NettopCounters, f64)> {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             return self.finish();
         }
         if is_nettop_header(trimmed) {
-            let completed = self.finish();
-            self.started_at = Some(now);
-            return completed;
+            return self.finish();
         }
-        if let Some((pid, bytes_in, bytes_out)) = parse_nettop_row(trimmed) {
-            self.started_at.get_or_insert(now);
+        let taken = trimmed.split(',').next().and_then(nettop_clock);
+        if let (Some(taken), Some((pid, bytes_in, bytes_out))) = (taken, parse_nettop_row(trimmed))
+        {
+            self.started_at.get_or_insert(taken);
             let entry = self.current.entry(pid).or_insert((0, 0));
             entry.0 = entry.0.saturating_add(bytes_in);
             entry.1 = entry.1.saturating_add(bytes_out);
@@ -406,7 +423,7 @@ impl NettopBatchAccumulator {
         None
     }
 
-    fn finish(&mut self) -> Option<(NettopCounters, Instant)> {
+    fn finish(&mut self) -> Option<(NettopCounters, f64)> {
         if self.current.is_empty() {
             self.started_at = None;
             return None;
@@ -418,19 +435,28 @@ impl NettopBatchAccumulator {
 }
 
 /// Converts consecutive cumulative `nettop` counter snapshots into per-PID
-/// byte/sec rates.
+/// byte/sec rates over the time `nettop` tells between them.
 #[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 struct NettopRateDelta {
-    prev: Option<(NettopCounters, Instant)>,
+    prev: Option<(NettopCounters, f64)>,
 }
 
 #[cfg(any(target_os = "macos", test))]
 impl NettopRateDelta {
-    fn update(&mut self, cur: NettopCounters, at: Instant) -> HashMap<u32, (f64, f64)> {
+    fn update(&mut self, cur: NettopCounters, at: f64) -> HashMap<u32, (f64, f64)> {
         let out = match self.prev.take() {
             Some((prev, prev_at)) => {
-                let dt = at.duration_since(prev_at).as_secs_f64().max(0.001);
+                // Past midnight the clock starts over.
+                let dt = match at - prev_at {
+                    dt if dt < 0. => dt + 86_400.,
+                    dt => dt,
+                };
+                if dt <= 0. {
+                    // Two batches at one time tell no rate.
+                    self.prev = Some((cur, at));
+                    return HashMap::new();
+                }
                 let rates: HashMap<u32, (f64, f64)> = cur
                     .iter()
                     .filter_map(|(pid, &(rx, tx))| {
@@ -459,10 +485,9 @@ impl NettopRateDelta {
 /// completed batch. Returning `false` from `on_rates` stops reading early.
 /// Returns the number of batches processed.
 #[cfg(any(target_os = "macos", test))]
-fn drive_nettop_stream<R, FNow, FOut>(mut reader: R, mut now: FNow, mut on_rates: FOut) -> usize
+fn drive_nettop_stream<R, FOut>(mut reader: R, mut on_rates: FOut) -> usize
 where
     R: BufRead,
-    FNow: FnMut() -> Instant,
     FOut: FnMut(HashMap<u32, (f64, f64)>) -> bool,
 {
     let mut acc = NettopBatchAccumulator::default();
@@ -475,8 +500,7 @@ where
         match reader.read_line(&mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {
-                let ts = now();
-                if let Some((counters, at)) = acc.push_line(&line, ts) {
+                if let Some((counters, at)) = acc.push_line(&line) {
                     batches += 1;
                     if !on_rates(delta.update(counters, at)) {
                         return batches;
@@ -685,9 +709,8 @@ mod tests {
 
     fn parse_nettop(text: &str) -> NettopCounters {
         let mut acc = NettopBatchAccumulator::default();
-        let now = Instant::now();
         for line in text.lines() {
-            let _ = acc.push_line(line, now);
+            let _ = acc.push_line(line);
         }
         acc.finish().map(|(batch, _)| batch).unwrap_or_default()
     }
@@ -809,35 +832,13 @@ time,,bytes_in,bytes_out,
 10:00:04.1,curl.100,100,50,
 10:00:04.2,newproc.300,2800,1400,
 ";
-        let base = Instant::now();
-        // Assign timestamps per line so each batch header is 2 seconds apart.
-        let timestamps = [
-            base,                          // header 1
-            base,                          // curl.100
-            base,                          // ssh.200
-            base + Duration::from_secs(2), // header 2 (flushes batch 1 at t=0)
-            base + Duration::from_secs(2), // curl.100
-            base + Duration::from_secs(2), // ssh.200
-            base + Duration::from_secs(2), // newproc.300
-            base + Duration::from_secs(2), // blank line (flushes batch 2 at t=2)
-            base + Duration::from_secs(4), // header 3
-            base + Duration::from_secs(4), // curl.100 (counter reset -> 0)
-            base + Duration::from_secs(4), // newproc.300 (+2000 rx, +1000 tx)
-        ];
-        let mut idx = 0usize;
+        // The whole stream arrives at once, as nettop writes into a pipe in
+        // blocks: the times on its rows put the batches 2 seconds apart.
         let mut emitted = Vec::new();
-        let batches = drive_nettop_stream(
-            Cursor::new(stream.as_bytes()),
-            || {
-                let ts = timestamps[idx.min(timestamps.len() - 1)];
-                idx += 1;
-                ts
-            },
-            |rates| {
-                emitted.push(rates);
-                true
-            },
-        );
+        let batches = drive_nettop_stream(Cursor::new(stream.as_bytes()), |rates| {
+            emitted.push(rates);
+            true
+        });
 
         assert_eq!(batches, 3);
         assert_eq!(emitted.len(), 3);
@@ -856,8 +857,38 @@ time,,bytes_in,bytes_out,
         assert!((emitted[2][&300].1 - 500.0).abs() < 0.01);
 
         // Returning false from callback stops streaming immediately after batch 1.
-        let stopped_after = drive_nettop_stream(Cursor::new(stream.as_bytes()), || base, |_| false);
+        let stopped_after = drive_nettop_stream(Cursor::new(stream.as_bytes()), |_| false);
         assert_eq!(stopped_after, 1);
+    }
+
+    #[test]
+    fn nettop_clock_reads_its_time_of_day() {
+        assert_eq!(nettop_clock("00:00:00.0"), Some(0.));
+        assert_eq!(nettop_clock("09:15:47.5"), Some(33_347.5));
+        assert_eq!(nettop_clock("23:59:59"), Some(86_399.));
+        assert_eq!(nettop_clock("time"), None);
+        assert_eq!(nettop_clock("09:15"), None);
+        assert_eq!(nettop_clock("09:15:47:1"), None);
+        assert_eq!(nettop_clock("09:xx:47"), None);
+    }
+
+    #[test]
+    fn nettop_rates_span_midnight_and_need_time_to_pass() {
+        let batch = |bytes: u64| HashMap::from([(7u32, (bytes, 0u64))]);
+        let mut delta = NettopRateDelta::default();
+        assert!(delta.update(batch(0), 86_399.).is_empty());
+        // One second before midnight to one after: 2 seconds.
+        assert_eq!(delta.update(batch(4000), 1.)[&7], (2000., 0.));
+        // A batch at the same time tells nothing, and the next is measured from it.
+        assert!(delta.update(batch(9000), 1.).is_empty());
+        assert_eq!(delta.update(batch(13_000), 3.)[&7], (2000., 0.));
+    }
+
+    #[test]
+    fn nettop_rows_without_a_time_are_left_out() {
+        let map =
+            parse_nettop("time,,bytes_in,bytes_out,\nlater,ok.7,1,2,\n19:29:46.1,fine.9,3,4,\n");
+        assert_eq!(map, HashMap::from([(9, (3, 4))]));
     }
 
     #[test]
