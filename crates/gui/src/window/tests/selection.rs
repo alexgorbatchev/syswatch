@@ -223,6 +223,65 @@ fn details_have_the_rows_in_the_row(cx: &mut TestAppContext) {
     assert!(row(0, cx).is_none());
 }
 
+/// A Codex process with a session matched to it, a thread guessed from its logs and
+/// a subagent guessed from its transcript.
+fn codex_sessions(harness: &str, pid: u32) -> Vec<Session> {
+    assert_eq!((harness, pid), ("codex", 300));
+    let session = |id: &str, guess, last_activity| Session {
+        id: id.into(),
+        name: format!("Work on {id}"),
+        state: "working".into(),
+        guess,
+        last_activity,
+    };
+    let minutes_ago = |minutes: u64| {
+        let ago = SystemTime::now() - Duration::from_secs(60 * minutes);
+        Some(
+            ago.duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64,
+        )
+    };
+    vec![
+        session("matched", None, None),
+        session("thread", Some(Guess::Logged), minutes_ago(12)),
+        session("subagent", Some(Guess::Unfinished), None),
+    ]
+}
+
+#[gpui::test]
+fn guessed_sessions_say_so_and_why(cx: &mut TestAppContext) {
+    let mut snap = machine(0);
+    snap.procs = vec![ProcTick {
+        cwd: None,
+        project: None,
+        start_time: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000)),
+        ..process(300, 1, "codex", "agents", 1.)
+    }];
+    let (view, _, cx) = open(cx, Some(snap));
+    cx.update(|_, cx| cx.set_global(Answer(codex_sessions)));
+    let shown = view.read_with(cx, |view, cx| {
+        view.processes().read(cx).table().details.key.clone()
+    });
+    assert!(matches!(
+        shown,
+        Some(syswatch_core::process_tree::RowKey::Process(300, Some(_)))
+    ));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("agent-sessions").is_some());
+    assert!(cx.debug_bounds("session-guess-0").is_none(), "matched");
+    assert!(cx.debug_bounds("session-guess-2").is_some(), "guessed");
+    let guessed = cx
+        .debug_bounds("session-guess-1")
+        .expect("guessed")
+        .center();
+    cx.simulate_mouse_move(guessed, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tip").is_some(), "why it may have ended");
+}
+
 #[gpui::test]
 fn rows_in_the_details_tell_more_when_pointed_at(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(3)));

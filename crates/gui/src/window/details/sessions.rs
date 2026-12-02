@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use gpui::{Context, Task};
+use gpui::{Context, Global, Task};
 use serde::Deserialize;
 use syswatch_core::collect::{scrubbed, ProcTick};
 use syswatch_core::process_tree::{application, RowKey};
@@ -26,12 +26,36 @@ struct Target {
     started: u64,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-pub(super) struct Session {
+/// A session of an agent, matched to a process or guessed.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Session {
     pub id: String,
     pub name: String,
     pub state: String,
+    /// Why it is listed when nothing ties it to the process.
+    #[serde(default)]
+    pub guess: Option<Guess>,
+    /// When it was last seen at work, in Unix milliseconds, if guessed.
+    #[serde(default, rename = "lastActivity")]
+    pub last_activity: Option<u64>,
 }
+
+/// What a session that cannot be matched to its process is guessed from.
+#[derive(Debug, Copy, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Guess {
+    /// A Codex app server logged work on the thread since it started.
+    Logged,
+    /// A Claude Code subagent wrote its transcript recently, without a final answer.
+    Unfinished,
+}
+
+/// What answers lookups in place of the helper, by harness and PID: a made-up
+/// computer has no sessions to look up.
+#[derive(Clone, Copy)]
+pub struct Answer(pub fn(&str, u32) -> Vec<Session>);
+
+impl Global for Answer {}
 
 pub(super) enum Result {
     Loading,
@@ -74,6 +98,13 @@ impl Query {
             targets.dedup();
         }
         (!targets.is_empty()).then_some(Self(targets))
+    }
+
+    fn answered(&self, answer: fn(&str, u32) -> Vec<Session>) -> Vec<Session> {
+        let found = self.0.iter();
+        found
+            .flat_map(|target| answer(target.harness, target.pid))
+            .collect()
     }
 
     fn read(&self) -> io::Result<Vec<Session>> {
@@ -161,7 +192,15 @@ impl Lookup {
                 let background = cx.background_executor();
                 background.timer(Duration::from_millis(150)).await;
                 let request = query.clone();
-                let result = background.spawn(async move { request.read() }).await;
+                let answer = cx.update(|cx| cx.try_global::<Answer>().copied());
+                let result = background
+                    .spawn(async move {
+                        match answer {
+                            Some(Answer(answer)) => Ok(request.answered(answer)),
+                            None => request.read(),
+                        }
+                    })
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     let lookup = get(this);
                     if lookup.query.as_ref() == Some(&query) {
@@ -243,15 +282,34 @@ mod tests {
 
     #[test]
     fn session_data_is_decoded_and_scrubbed() {
-        let sessions = decode(br#"[{"id":"one","name":"Review\u001b","state":"working"},{"id":"","name":"missing","state":""}]"#).unwrap();
+        let sessions = decode(br#"[{"id":"one","name":"Review\u001b","state":"working"},{"id":"","name":"missing","state":""},{"id":"agent-1","name":"Search\u0007","state":"","guess":"unfinished","lastActivity":1700000000000},{"id":"thread","name":"","state":"","guess":"logged"}]"#).unwrap();
         assert_eq!(
             sessions,
-            [Session {
-                id: "one".into(),
-                name: "Review·".into(),
-                state: "working".into(),
-            }]
+            [
+                Session {
+                    id: "one".into(),
+                    name: "Review·".into(),
+                    state: "working".into(),
+                    guess: None,
+                    last_activity: None,
+                },
+                Session {
+                    id: "agent-1".into(),
+                    name: "Search·".into(),
+                    state: String::new(),
+                    guess: Some(Guess::Unfinished),
+                    last_activity: Some(1_700_000_000_000),
+                },
+                Session {
+                    id: "thread".into(),
+                    name: String::new(),
+                    state: String::new(),
+                    guess: Some(Guess::Logged),
+                    last_activity: None,
+                },
+            ]
         );
         assert!(decode(b"something else").is_err());
+        assert!(decode(br#"[{"id":"x","name":"","state":"","guess":"hoped"}]"#).is_err());
     }
 }

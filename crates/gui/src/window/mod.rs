@@ -58,6 +58,7 @@ use crate::monitor::{Monitor, NotInstalled, Signalled, Standing};
 use crate::preferences::Preferences;
 use crate::{theme, FONT};
 use dashboard::Dashboard;
+pub use details::sessions::{Answer, Guess, Session};
 use ending::Ending;
 pub use fleet::readings;
 use fleet::{Fleet, Member};

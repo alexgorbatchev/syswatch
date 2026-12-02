@@ -1,14 +1,21 @@
 //! All that is known of a row.
 
+use std::time::{Duration, SystemTime};
+
 use ely_core::buttons::CopyButton;
 use ely_core::layout::Scrollbar;
-use ely_core::theme::{ActiveTheme as _, TextSize};
+use ely_core::primitives::{Icon, IconName};
+use ely_core::theme::{ActiveTheme as _, IconSize, TextSize};
 use ely_core::typography::Ellipsis;
-use gpui::{div, prelude::*, px, AnyElement, App, Axis, Div, FontWeight, Pixels, SharedString};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Axis, Div, FontWeight, Pixels, SharedString, Stateful,
+};
+use syswatch_core::format;
 use syswatch_core::procs::{Details, Fact, Items, List};
 
-use super::sessions::{Lookup, Result};
+use super::sessions::{Guess, Lookup, Result, Session};
 use super::tiles::{well, INSET};
+use super::tip::tip;
 use super::{column, cut_at_start, thumb, State, APART};
 use crate::components::quiet;
 use crate::layout::LINE as LINE_OF_TEXT;
@@ -71,6 +78,7 @@ pub(super) fn sessions(lookup: &Lookup, cx: &App) -> Option<Div> {
                         .children(name)
                         .child(copied(id, &session.id, cut_at_start(&session.id)))
                         .children(state.map(|state| quiet(state, cx)))
+                        .children(session.guess.map(|guess| guessed(at, guess, session, cx)))
                 }))
         }
     };
@@ -87,6 +95,41 @@ pub(super) fn sessions(lookup: &Lookup, cx: &App) -> Option<Div> {
             )
             .child(content),
     )
+}
+
+/// That a session is only guessed to be the process's, when it was last seen at work,
+/// and an (i) that tells why it may have ended.
+fn guessed(at: usize, guess: Guess, session: &Session, cx: &App) -> Stateful<Div> {
+    let ago = session.last_activity.map(|last| {
+        let last = SystemTime::UNIX_EPOCH + Duration::from_millis(last);
+        let ago = SystemTime::now().duration_since(last).unwrap_or_default();
+        format!("Guessed, last active {} ago", format::short_age(ago))
+    });
+    let why = match guess {
+        Guess::Logged => {
+            "Codex records no thread its app server has open. This one is listed \
+             because the app server logged work on it since it started, so it may \
+             have finished."
+        }
+        Guess::Unfinished => {
+            "Claude Code records no subagent as running. This one is listed because \
+             its transcript was written recently and has no final answer, so it may \
+             still run or may have been interrupted."
+        }
+    };
+    div()
+        .id(SharedString::from(format!("session-guess-{at}")))
+        .debug_selector(move || format!("session-guess-{at}"))
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(quiet(ago.unwrap_or_else(|| "Guessed".into()), cx))
+        .child(
+            Icon::new(IconName::Info)
+                .size(IconSize::Xs)
+                .color(cx.theme().colors.fg_subtle),
+        )
+        .tooltip(tip(move |_| div().child(why)))
 }
 
 /// A command line and a button that copies it.

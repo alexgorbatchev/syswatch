@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,6 +19,12 @@ type session struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	State string `json:"state"`
+	// Guess tells why a session is listed that cannot be matched to the process;
+	// empty for a session that is.
+	Guess string `json:"guess,omitempty"`
+	// LastActivity is when a guessed session was last seen at work, in Unix
+	// milliseconds.
+	LastActivity int64 `json:"lastActivity,omitempty"`
 }
 
 func started(ctx context.Context, pid int32) (int64, error) {
@@ -60,19 +67,49 @@ func sessions(ctx context.Context, targets []target) ([]session, error) {
 			delete(verified, target)
 		}
 	}
+	// Matched sessions come first, then what is only guessed of the same processes.
+	var guesses []session
+	var errs []error
 	for _, target := range targets {
-		if _, ok := verified[target]; !ok {
+		actual, ok := verified[target]
+		if !ok {
 			continue
 		}
 		delete(verified, target)
+		matched := false
 		for _, found := range list {
-			if found.Harness == target.harness && found.PID == int(target.pid) && found.SessionID != "" {
-				matches = append(matches, session{ID: found.SessionID, Name: found.Name, State: string(found.State)})
+			if found.Harness != target.harness || found.PID != int(target.pid) || found.SessionID == "" {
+				continue
+			}
+			matched = true
+			matches = append(matches, session{ID: found.SessionID, Name: found.Name, State: string(found.State)})
+			if target.harness == watcher.HarnessClaudeCode && !found.Subagent {
+				guesses = append(guesses, unfinishedSubagents(ctx, found, time.UnixMilli(actual), time.Now())...)
 			}
 		}
+		// A Codex app server serves threads without a working directory to match.
+		if target.harness == watcher.HarnessCodex && !matched {
+			logged, err := loggedThreads(ctx, codexHome(), target.pid, actual)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			guesses = append(guesses, logged...)
+		}
 	}
-	if len(matches) == 0 && err != nil {
-		return nil, err
+	listed := make(map[string]bool)
+	for _, found := range matches {
+		listed[found.ID] = true
+	}
+	for _, guess := range guesses {
+		if !listed[guess.ID] {
+			listed[guess.ID] = true
+			matches = append(matches, guess)
+		}
+	}
+	if len(matches) == 0 {
+		if err := errors.Join(append(errs, err)...); err != nil {
+			return nil, err
+		}
 	}
 	return matches, nil
 }

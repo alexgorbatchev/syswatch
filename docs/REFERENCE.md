@@ -569,8 +569,13 @@ selected row is and uses. What is shown stays where it is as use changes.
   their names and states where available. An application group shows sessions
   matched to its member processes. Antigravity infers ownership from the
   workspace and recent activity. Codex can infer ownership from the workspace
-  and timing when the session cannot be matched directly. Point at a session ID to
-  copy it. The desktop package includes the lookup helper. For a source build,
+  and timing when the session cannot be matched directly. Where nothing ties a
+  session to its process, likely sessions are listed after the matched ones, marked
+  **Guessed** with when they were last active and an (i) that tells why they may have
+  ended: a Codex app server shows the threads it logged work on since it started, and
+  a Claude Code session shows its subagents whose transcripts were written in the last
+  30 minutes without a final answer, which an interrupted subagent shares. Point at a
+  session ID to copy it. The desktop package includes the lookup helper. For a source build,
   `just gui build` puts both binaries in `bin/` and requires Go.
 - **Several rows**: the same for all of them, each process counted once though one row
   holds another.

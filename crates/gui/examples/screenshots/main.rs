@@ -90,6 +90,8 @@ fn main() -> anyhow::Result<()> {
         gpui_platform::current_headless_renderer,
     );
     cx.update(syswatch_gui::init)?;
+    // Its agents have sessions of their own.
+    cx.update(|cx| cx.set_global(syswatch_gui::window::Answer(demo::sessions)));
     let monitor = cx.update(|cx| cx.new(|_| Monitor::default()));
     let taken = match live {
         Some(samples) => sampled(samples),
@@ -562,6 +564,32 @@ fn states() -> Vec<State> {
             dark,
             LARGE,
             vec![Run(Command::Find), Type("python3"), Press("enter")],
+        ),
+        (
+            "sessions-guessed",
+            dark,
+            LARGE,
+            vec![Run(Command::Find), Type("claude"), Press("enter")],
+        ),
+        (
+            "sessions-guessed-why",
+            dark,
+            LARGE,
+            vec![
+                Run(Command::Find),
+                Type("claude"),
+                Press("enter"),
+                // The sessions are looked up a moment after.
+                Rest,
+                Point(1232., 668.),
+                Rest,
+            ],
+        ),
+        (
+            "sessions-logged",
+            light,
+            LARGE,
+            vec![Run(Command::Find), Type("codex"), Press("enter")],
         ),
         (
             "details-command-below",
