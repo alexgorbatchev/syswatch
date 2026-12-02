@@ -54,7 +54,10 @@ fn self_usage_shows_beside_uptime_updates_across_views_and_hides_when_narrow(
     );
     assert!(usage.right() <= own.left() && own.right() <= said.left());
     assert!(said.right() <= after.left() && after.right() <= machines.left());
-    assert!(machines.right() <= beyond.left(), "{machines:?} vs {beyond:?}");
+    assert!(
+        machines.right() <= beyond.left(),
+        "{machines:?} vs {beyond:?}"
+    );
     let views = cx.debug_bounds("views").expect("view tabs");
     assert!(
         usage.left() - views.right() > px(100.),

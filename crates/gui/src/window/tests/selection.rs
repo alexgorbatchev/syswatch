@@ -425,7 +425,11 @@ fn the_host_bar_offers_to_install_and_says_why(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, _| view.covered), "it asks first");
     let status = monitor.read_with(cx, |monitor, _| monitor.status().cloned());
     let bare = Status::Live(Measure::Shell { installable: true });
-    assert_eq!(status, Some(bare), "nothing is installed by the press alone");
+    assert_eq!(
+        status,
+        Some(bare),
+        "nothing is installed by the press alone"
+    );
 }
 
 /// The same numbers are other processes here.

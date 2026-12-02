@@ -76,6 +76,9 @@ fn escape_hides_process_details_and_returns_the_space(cx: &mut TestAppContext) {
 fn the_edge_of_the_details_is_dragged(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let file = SettingsFile::new(home.path().join("settings.json"));
+    // Quitting through the window's context would free that context while
+    // quitting still uses it.
+    let app = cx.clone();
     let (view, _, cx) = open(cx, Some(machine(4)));
     keep_in(&file, &view, cx);
     let before = details(cx);
@@ -103,7 +106,7 @@ fn the_edge_of_the_details_is_dragged(cx: &mut TestAppContext) {
     drag(60., cx);
     assert_eq!(details(cx).size.width, px(400.));
     // The app may end before the pointer rested.
-    cx.quit();
+    app.quit();
     assert_eq!(file.load().unwrap().details_width, Some(400));
 }
 
