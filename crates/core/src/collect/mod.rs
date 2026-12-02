@@ -9,6 +9,7 @@ mod gpu;
 #[cfg(target_os = "macos")]
 mod macos_sampler;
 mod model;
+pub(crate) mod other_users;
 mod power;
 #[cfg_attr(target_os = "android", allow(dead_code, unused_imports))]
 mod proc_bandwidth;

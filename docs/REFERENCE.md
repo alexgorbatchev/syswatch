@@ -584,6 +584,11 @@ macOS and Linux. Text from processes, files and devices is stripped of control
 and bidirectional characters before display. Missing readings are left out or
 shown as `--`; SysWatch never estimates them.
 
+macOS keeps the CPU and memory of other users' processes, such as root's
+`fseventsd` or `WindowServer`, from programs without privileges. SysWatch reads
+them from `ps`, which the system installs with them. `kernel_task` is not listed by
+`ps`, so the time the kernel spends is in the CPU chart but in no process row.
+
 ## Architecture
 
 - `crates/core` samples the machine, groups processes and builds presentation

@@ -3,9 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
 use super::{df_rows, disk, Answer, Processes, Rates};
+use crate::collect::other_users::{clock as elapsed, date as when};
 use crate::collect::process_scope::classify_on;
 use crate::collect::{DiskUsageTick, HostInfo, MemPressureLevel, MemTick, ProcTick, Snapshot};
 
@@ -327,53 +328,9 @@ impl<'a> Row<'a> {
     }
 }
 
-/// `1:02.25` or `3:01:02`, in seconds.
-fn elapsed(text: &str) -> Option<f64> {
-    text.split(':').try_fold(0., |sum, part| {
-        part.parse::<f64>().ok().map(|part| sum * 60. + part)
-    })
-}
-
-/// `Sat Nov 29 08:37:01 2026`, in UTC.
-fn when([_, month, day, time, year]: [&str; 5]) -> Option<SystemTime> {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let month = MONTHS.iter().position(|name| *name == month)? as i64 + 1;
-    let (day, year): (i64, i64) = (day.parse().ok()?, year.parse().ok()?);
-    let seconds = elapsed(time)? as i64;
-    // Days since 1970 of a date, counted from March so that leap days come last.
-    let shifted = year - i64::from(month <= 2);
-    let era = shifted.div_euclid(400);
-    let of_era = shifted.rem_euclid(400);
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
-    let seconds = u64::try_from(days * 86_400 + seconds).ok()?;
-    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dates_are_read_in_utc() {
-        let at = |text: &str| {
-            let words: Vec<_> = text.split(' ').collect();
-            when(words.try_into().unwrap()).map(|time| {
-                time.duration_since(SystemTime::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs()
-            })
-        };
-        assert_eq!(at("Thu Jan 1 00:00:00 1970"), Some(0));
-        assert_eq!(at("Tue Feb 29 12:00:00 2000"), Some(951_825_600));
-        assert_eq!(at("Sun Nov 29 08:37:01 2026"), Some(1_795_941_421));
-        assert_eq!(at("Sun Nvm 29 08:37:01 2026"), None);
-        assert_eq!(elapsed("1:02.25"), Some(62.25));
-        assert_eq!(elapsed("3:01:02"), Some(10_862.));
-        assert_eq!(elapsed("x"), None);
-    }
 
     #[test]
     fn rows_keep_spaces_in_programs() {

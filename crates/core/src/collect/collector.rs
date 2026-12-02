@@ -98,6 +98,26 @@ fn refresh_processes(procs: &mut System) {
     );
 }
 
+/// The time other users' processes had used when the baseline was read, which
+/// their first CPU readings are measured from.
+#[cfg(target_os = "macos")]
+fn other_users_baseline(procs: &System) -> super::other_users::OtherUsers {
+    let mut ticks: Vec<ProcTick> = procs
+        .processes()
+        .iter()
+        .filter(|(_, p)| p.thread_kind().is_none())
+        .map(|(pid, p)| ProcTick {
+            pid: pid.as_u32(),
+            mem_rss: p.memory(),
+            state: status_to_char(p.status()),
+            ..ProcTick::default()
+        })
+        .collect();
+    let mut others = super::other_users::OtherUsers::default();
+    others.refresh(&mut ticks, Instant::now());
+    others
+}
+
 /// Collector keeps long-lived sysinfo handles + previous-tick counters so we can
 /// compute rates. One instance per process; not Send across threads in the
 /// current design (sysinfo handles aren't Sync).
@@ -142,6 +162,9 @@ pub struct Collector {
     /// subscription + one SMC connection across the process.
     #[cfg(target_os = "macos")]
     macos: Option<MacosSampler>,
+    /// Readings macOS refuses for other users' processes, from `ps`.
+    #[cfg(target_os = "macos")]
+    other_users: super::other_users::OtherUsers,
 }
 
 impl Collector {
@@ -163,6 +186,8 @@ impl Collector {
             refresh_processes(&mut procs);
             procs
         };
+        #[cfg(target_os = "macos")]
+        let other_users = other_users_baseline(&procs);
         #[cfg(target_os = "linux")]
         let reader = {
             let mut reader = ProcessReader::new();
@@ -222,6 +247,8 @@ impl Collector {
             macos: (probes.gpu || probes.power)
                 .then(|| MacosSampler::try_init(tick_ms))
                 .flatten(),
+            #[cfg(target_os = "macos")]
+            other_users,
         }
     }
 
@@ -698,6 +725,8 @@ impl Collector {
             });
         }
         self.last_proc_io = next_io;
+        #[cfg(target_os = "macos")]
+        self.other_users.refresh(&mut out, Instant::now());
         out
     }
 }
