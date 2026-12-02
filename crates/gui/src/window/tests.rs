@@ -178,11 +178,16 @@ fn disk_space_scans_a_folder_and_drills_at_narrow_width(cx: &mut TestAppContext)
     cx.simulate_input(fixture.path().to_str().unwrap());
     press("space-action", cx);
     menu::wait("allocated-space results", cx, |cx| {
-        cx.debug_bounds("panel-Allocated space").is_some()
+        cx.debug_bounds("space-directory").is_some()
     });
     press("space-directory", cx);
+    menu::wait("folder contents", cx, |cx| {
+        cx.debug_bounds("space-file").is_some()
+    });
     press("space-up", cx);
-    assert!(cx.debug_bounds("space-directory").is_some());
+    menu::wait("parent contents", cx, |cx| {
+        cx.debug_bounds("space-directory").is_some()
+    });
 }
 
 #[gpui::test]

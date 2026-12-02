@@ -3,8 +3,8 @@ LC_ALL=C
 export LC_ALL
 cd -P "$root" || exit 1
 printf '\000%s\000' "$token"
-if stat --printf='' . >/dev/null 2>&1; then
-    find . -xdev -exec stat --printf='16 %d %i %h %f %b %n\0' {} +
+if find . -prune -printf '' >/dev/null 2>&1; then
+    find . -xdev -printf '0 %D %i %n %y %b %p\0'
     result=$?
 else
     # BSD stat emits one line per operand. Pair the metadata with the original

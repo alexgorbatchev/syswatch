@@ -1,5 +1,6 @@
 //! Live, read-only inspection of the selected machine's files.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -33,8 +34,8 @@ pub(super) struct Analysis {
     input: Entity<TextInput>,
     pending: Option<Pending>,
     error: Option<String>,
-    usage: Option<(String, Usage)>,
-    folder: usize,
+    usage: Option<Usage>,
+    scopes: Vec<PathBuf>,
     page: usize,
     scroll: ScrollHandle,
 }
@@ -47,7 +48,8 @@ struct Pending {
 
 enum ScanEvent {
     Ask(Prompt),
-    Done(String, std::io::Result<Usage>),
+    Update(disk_space::Update),
+    Done(std::io::Result<()>),
 }
 
 impl EventEmitter<Back> for Analysis {}
@@ -71,10 +73,10 @@ impl Analysis {
             input.set_text("~", cx);
             input
         });
-        cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Submit) {
-                this.scan(cx);
-            }
+        cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Submit => this.scan(cx),
+            InputEvent::Changed => cx.notify(),
+            _ => {}
         })
         .detach();
         cx.on_app_quit(|this, _| {
@@ -90,7 +92,7 @@ impl Analysis {
             pending: None,
             error: None,
             usage: None,
-            folder: 0,
+            scopes: Vec::new(),
             page: 0,
             scroll: ScrollHandle::new(),
         }
@@ -104,24 +106,36 @@ impl Analysis {
         let scope = if input.is_empty() {
             "~".into()
         } else {
-            input.to_string()
+            PathBuf::from(input.to_string())
         };
+        self.scopes.clear();
+        self.scopes.push(scope);
+        self.start(cx);
+    }
+
+    fn start(&mut self, cx: &mut Context<Self>) {
+        self.cancel();
+        self.clear_pending(cx);
+        let scope = self.scopes.last().expect("scan scope is set").clone();
         let host = self.host.clone();
         let ssh = self.ssh.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_worker = Arc::clone(&stop);
-        let (send, events) = async_channel::unbounded();
+        let (send, events) = async_channel::bounded(2);
         std::thread::spawn(move || {
+            let publish = |update| {
+                let _ = send.send_blocking(ScanEvent::Update(update));
+            };
             let result = match host {
                 Some(host) => {
                     let ask = send.clone();
-                    disk_space::ssh(&ssh, &host, &scope, &stop_worker, move |prompt| {
-                        let _ = ask.try_send(ScanEvent::Ask(prompt));
+                    disk_space::ssh(&ssh, &host, &scope, &stop_worker, publish, move |prompt| {
+                        let _ = ask.send_blocking(ScanEvent::Ask(prompt));
                     })
                 }
-                None => disk_space::local(&scope, &stop_worker),
+                None => disk_space::local(&scope, &stop_worker, publish),
             };
-            let _ = send.try_send(ScanEvent::Done(scope, result));
+            let _ = send.send_blocking(ScanEvent::Done(result));
         });
         let task = cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
@@ -137,7 +151,12 @@ impl Analysis {
                             pending.prompts.push(id);
                         }
                     }
-                    ScanEvent::Done(scope, result) => this.finished(scope, result, cx),
+                    ScanEvent::Update(update) => {
+                        this.usage.get_or_insert_with(Usage::default).apply(update);
+                        this.rank();
+                        cx.notify();
+                    }
+                    ScanEvent::Done(result) => this.finished(result, cx),
                 });
                 if updated.is_err() {
                     break;
@@ -145,6 +164,9 @@ impl Analysis {
             }
         });
         self.error = None;
+        self.usage = None;
+        self.page = 0;
+        self.scroll = ScrollHandle::new();
         self.pending = Some(Pending {
             stop,
             prompts: Vec::new(),
@@ -153,21 +175,25 @@ impl Analysis {
         cx.notify();
     }
 
-    fn finished(&mut self, scope: String, result: std::io::Result<Usage>, cx: &mut Context<Self>) {
-        let Some(pending) = self.pending.take() else {
-            return;
-        };
+    fn clear_pending(&mut self, cx: &mut Context<Self>) -> Option<Pending> {
+        let pending = self.pending.take()?;
         self.monitor.update(cx, |monitor, cx| {
             monitor.clear_prompts(&pending.prompts, cx)
         });
-        if !pending.stop.load(Ordering::Relaxed) {
-            match result {
-                Ok(usage) => {
-                    self.usage = Some((scrubbed(scope), usage));
-                    self.drill(0, cx);
-                }
-                Err(error) => self.error = Some(scrubbed(error.to_string())),
-            }
+        Some(pending)
+    }
+
+    fn finished(&mut self, result: std::io::Result<()>, cx: &mut Context<Self>) {
+        let Some(pending) = self.clear_pending(cx) else {
+            return;
+        };
+        if pending.stop.load(Ordering::Relaxed) {
+            self.error = Some("Scan cancelled.".into());
+        } else if let Err(error) = result {
+            self.error = Some(scrubbed(error.to_string()));
+        }
+        if let Some(error) = self.error.as_mut().filter(|_| self.usage.is_some()) {
+            error.push_str(" Showing results collected so far.");
         }
         cx.notify();
     }
@@ -179,23 +205,31 @@ impl Analysis {
     }
 
     fn drill(&mut self, at: usize, cx: &mut Context<Self>) {
-        self.folder = at;
-        self.page = 0;
-        self.scroll = ScrollHandle::new();
-        cx.notify();
+        let scope = self.scopes.last().expect("scan scope is set");
+        let Some(entry) = self.usage.as_ref().and_then(|usage| usage.entries.get(at)) else {
+            return;
+        };
+        self.scopes.push(scope.join(&entry.component));
+        self.start(cx);
     }
 
-    fn results(
-        &self,
-        scope: &str,
-        usage: &Usage,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let folder = &usage.entries[self.folder];
+    fn up(&mut self, cx: &mut Context<Self>) {
+        if self.scopes.len() > 1 {
+            self.scopes.pop();
+            self.start(cx);
+        }
+    }
+
+    fn rank(&mut self) {
+        if let Some(usage) = &mut self.usage {
+            usage.rank((self.page + 1) * PAGE);
+        }
+    }
+
+    fn results(&self, usage: &Usage, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = &cx.theme().colors;
         let aspect = f32::from(window.viewport_size().width - GAP * 4.) / MAP_HEIGHT;
-        let tiles = usage.tiles(self.folder, aspect);
+        let tiles = usage.tiles(aspect);
         let mut map = div()
             .relative()
             .w_full()
@@ -233,7 +267,7 @@ impl Analysis {
                     });
             }
             map = map.child(
-                cell.id(("space-tile", index))
+                cell.id(("space-tile", tile.entry.unwrap_or(usize::MAX)))
                     .when_some(target, |cell, at| {
                         cell.cursor_pointer()
                             .hover(|style| style.bg(tint.opacity(0.35)))
@@ -243,8 +277,8 @@ impl Analysis {
         }
 
         let start = self.page * PAGE;
-        let end = (start + PAGE).min(folder.children.len());
-        let rows = folder.children[start..end].iter().map(|&at| {
+        let end = (start + PAGE).min(usage.entries.len());
+        let rows = usage.ranked()[start..end].iter().map(|&at| {
             let entry = &usage.entries[at];
             let name = if entry.directory {
                 format!("{}/", entry.name)
@@ -253,6 +287,14 @@ impl Analysis {
             };
             div()
                 .id(("space-row", at))
+                .debug_selector(|| {
+                    if entry.directory {
+                        "space-directory"
+                    } else {
+                        "space-file"
+                    }
+                    .into()
+                })
                 .flex()
                 .items_center()
                 .justify_between()
@@ -264,8 +306,7 @@ impl Analysis {
                 .child(label(name))
                 .child(quiet(format::bytes(entry.bytes), cx).flex_none())
                 .when(entry.directory, |row| {
-                    row.debug_selector(|| "space-directory".into())
-                        .cursor_pointer()
+                    row.cursor_pointer()
                         .hover(|style| style.bg(colors.focus.opacity(0.1)))
                         .on_click(cx.listener(move |this, _, _, cx| this.drill(at, cx)))
                 })
@@ -277,35 +318,30 @@ impl Analysis {
             .gap(GAP)
             .child(
                 Panel::new("Allocated space")
-                    .note(format::bytes(folder.bytes))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .children(folder.parent.map(|parent| {
-                                marked("space-up").child(button("space-up", "Up").on_click(
-                                    cx.listener(move |this, _, _, cx| this.drill(parent, cx)),
-                                ))
-                            }))
-                            .child(label(usage.path(self.folder, scope))),
-                    )
+                    .note(format::bytes(usage.bytes))
                     .when(usage.partial, |panel| {
                         panel.child(quiet(
                             "Partial results. Some entries could not be read.",
                             cx,
                         ))
                     })
-                    .when(folder.bytes > 0, |panel| panel.child(map)),
+                    .when(usage.bytes > 0, |panel| panel.child(map)),
             )
             .child(
                 Panel::new("Contents")
-                    .note(folder.children.len().to_string())
-                    .when(folder.children.is_empty(), |panel| {
-                        panel.child(quiet("No entries", cx))
+                    .note(usage.entries.len().to_string())
+                    .when(usage.entries.is_empty(), |panel| {
+                        panel.child(quiet(
+                            if self.pending.is_some() {
+                                "Waiting for entries…"
+                            } else {
+                                "No entries"
+                            },
+                            cx,
+                        ))
                     })
                     .children(rows)
-                    .when(folder.children.len() > PAGE, |panel| {
+                    .when(usage.entries.len() > PAGE, |panel| {
                         panel.child(
                             div()
                                 .flex()
@@ -321,14 +357,19 @@ impl Analysis {
                                 )
                                 .child(
                                     button("space-next", "Next")
-                                        .disabled(end == folder.children.len())
+                                        .disabled(end == usage.entries.len())
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.page += 1;
-                                            cx.notify();
+                                            if this.usage.as_ref().is_some_and(|usage| {
+                                                (this.page + 1) * PAGE < usage.entries.len()
+                                            }) {
+                                                this.page += 1;
+                                                this.rank();
+                                                cx.notify();
+                                            }
                                         })),
                                 )
                                 .child(quiet(
-                                    format!("{}–{} of {}", start + 1, end, folder.children.len()),
+                                    format!("{}–{} of {}", start + 1, end, usage.entries.len()),
                                     cx,
                                 )),
                         )
@@ -366,6 +407,12 @@ impl Render for Analysis {
                 }
             })
         });
+        let input = self.input.read(cx).text();
+        let input = if input.is_empty() { "~" } else { input };
+        let location = self
+            .scopes
+            .last()
+            .filter(|scope| self.scopes.len() > 1 || scope.as_path() != Path::new(input));
         let header = Panel::new("Disk space")
             .trailing(button("space-back", "Disk activity").on_click(cx.listener(
                 |this, _, _, cx| {
@@ -384,13 +431,39 @@ impl Render for Analysis {
                             .min_w_0()
                             .child(Input::new(&self.input)),
                     )
-                    .child(marked("space-action").child(scan)),
+                    .child(
+                        marked("space-action").child(
+                            div()
+                                .when(self.pending.is_some(), |action| {
+                                    action.debug_selector(|| "space-cancel".into())
+                                })
+                                .child(scan),
+                        ),
+                    ),
             )
+            .when_some(location, |panel, scope| {
+                panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .when(self.scopes.len() > 1, |row| {
+                            row.child(
+                                marked("space-up").child(
+                                    button("space-up", "Up")
+                                        .on_click(cx.listener(|this, _, _, cx| this.up(cx))),
+                                ),
+                            )
+                        })
+                        .child(label(scrubbed(scope.to_string_lossy().into_owned()))),
+                )
+            })
             .children(status.map(|status| quiet(status.to_owned(), cx)));
         let results = self
             .usage
             .as_ref()
-            .map(|(scope, usage)| self.results(scope, usage, window, cx));
+            .map(|usage| self.results(usage, window, cx));
         scrolled(
             "disk-space",
             &self.scroll,

@@ -123,6 +123,10 @@ fn main() -> anyhow::Result<()> {
     let settings = SettingsFile::new(home.join(".config/syswatch/settings.json"));
     let saved = example_hosts(&home)?;
     let empty = example_hosts(&home.join("empty"))?;
+    let disk_host = example_hosts(&home.join("disk-scan"))?;
+    let disk_host = cx.update(|cx| cx.new(|_| disk_host));
+    cx.update(|cx| disk_host.update(cx, |hosts, cx| hosts.add(vec![Host::alias("web")], cx)))
+        .map_err(anyhow::Error::msg)?;
     let hosts = cx.update(|cx| cx.new(|_| saved));
     let no_hosts = cx.update(|cx| cx.new(|_| empty));
     let fleet = example_hosts(&home.join("fleet"))?;
@@ -165,6 +169,7 @@ fn main() -> anyhow::Result<()> {
         let root = monitor.clone();
         let hosts = match name {
             "hosts-none" | "add-host-none" => no_hosts.clone(),
+            "disk-analysis-streaming" => disk_host.clone(),
             name if name.starts_with("all-hosts") => fleet.clone(),
             _ => hosts.clone(),
         };
@@ -401,6 +406,17 @@ fn states() -> Vec<State> {
             dark,
             LARGE,
             vec![Run(Command::Show(View::Disk)), Pick(1320., 81.), Do::ScanDemo],
+        ),
+        (
+            "disk-analysis-streaming",
+            dark,
+            LARGE,
+            vec![
+                Measured("web", 1),
+                Run(Command::Show(View::Disk)),
+                Pick(1320., 121.),
+                Pick(1348., 159.),
+            ],
         ),
         (
             "find",
@@ -1109,8 +1125,13 @@ fn example_hosts(home: &Path) -> anyhow::Result<Hosts> {
              Host gpu-01 gpu-02 gpu-03\n HostName gpu.example.com\n",
         )?;
     }
+    let program = if home.ends_with("disk-scan") {
+        demo::disk_scan_ssh(home)?
+    } else {
+        "/nonexistent/ssh".into()
+    };
     let ssh = Ssh {
-        program: "/nonexistent/ssh".into(),
+        program,
         askpass: None,
         helpers: Helpers::default(),
         tick_ms: 1000,

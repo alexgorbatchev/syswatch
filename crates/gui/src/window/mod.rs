@@ -881,6 +881,7 @@ impl MainWindow {
             name: self.name(cx),
             uptime: monitor
                 .shown()
+                .filter(|_| machine.host.is_none())
                 .map(|snap| format!("up {}", format::uptime(snap.host.uptime_secs))),
             remote: machine.host.is_some(),
             can_install: monitor.can_install(),

@@ -284,6 +284,7 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     wait("sample", cx, |cx| row_count(&view, cx) == 2);
     assert_eq!(status(&view, cx), Some(HELPED));
     assert_eq!(selected(&view, cx), "owner/repo00");
+    assert!(view.read_with(cx, |view, cx| view.shown(cx).uptime.is_none()));
 
     // Its files are not here, so none are opened.
     cx.simulate_keystrokes("shift-f10");
@@ -302,6 +303,7 @@ fn a_host_shows_its_own_machine(cx: &mut TestAppContext) {
     machines(cx);
     choose("This Computer", cx);
     assert_eq!(name(&view, cx), "box");
+    assert!(view.read_with(cx, |view, cx| view.shown(cx).uptime.is_some()));
     assert_eq!(selected(&view, cx), "owner/repo02");
     assert!(!view.read_with(cx, |view, cx| view.monitor().read(cx).paused()));
     machines(cx);
@@ -591,6 +593,25 @@ fn disk_space_uses_the_remote_home_after_an_ssh_prompt(cx: &mut TestAppContext) 
     fs::rename(lab.path("ssh"), lab.path("collector-ssh")).unwrap();
     fs::create_dir(lab.path("home/remote-folder")).unwrap();
     lab.write(
+        "find",
+        r#"#!/bin/sh
+case "$*" in *-prune*) exit 0 ;; esac
+if test "${PWD##*/}" = remote-folder; then
+    printf '0 1 2 1 d 8 .\0000 1 3 1 f 8 ./late-file\000'
+    exit 0
+fi
+printf '0 1 1 1 d 8 .\0000 1 2 1 d 8 ./remote-folder\000'
+for attempt in $(seq 100); do
+    if test -f "$SYSWATCH_DISK_LAB/release"; then
+        printf '0 1 3 1 f 8 ./remote-folder/late-file\000'
+        exit 0
+    fi
+    sleep 0.05
+done
+exit 1
+"#,
+    );
+    lab.write(
         "ssh",
         r#"#!/bin/sh
 here=$(dirname "$0")
@@ -601,7 +622,7 @@ case "$command" in
         printf '%s\n' "$SYSWATCH_ASKPASS" >"$here/socket.tmp"
         mv "$here/socket.tmp" "$here/socket"
         for attempt in $(seq 100); do
-            test ! -f "$here/accepted" || HOME="$here/home" exec sh -c "$command"
+            test ! -f "$here/accepted" || PATH="$here:$PATH" HOME="$here/home" SYSWATCH_DISK_LAB="$here" exec sh -c "$command"
             sleep 0.05
         done
         exit 255 ;;
@@ -641,7 +662,26 @@ exec "$here/collector-ssh" "$@"
     wait("remote disk usage", cx, |cx| {
         cx.debug_bounds("space-directory").is_some()
     });
+    assert!(cx.debug_bounds("space-cancel").is_some());
     assert!(!covered(&view, cx));
+    fs::write(lab.path("release"), "").unwrap();
+    wait("completed disk scan", cx, |cx| {
+        cx.debug_bounds("space-cancel").is_none()
+    });
+
+    fs::remove_file(lab.path("release")).unwrap();
+    press("space-action", cx);
+    wait("second scan streams rows", cx, |cx| {
+        cx.debug_bounds("space-directory").is_some() && cx.debug_bounds("space-cancel").is_some()
+    });
+    press("space-action", cx);
+    wait("cancelled scan keeps rows", cx, |cx| {
+        cx.debug_bounds("space-directory").is_some() && cx.debug_bounds("space-cancel").is_none()
+    });
+    press("space-directory", cx);
+    wait("remote folder contents", cx, |cx| {
+        cx.debug_bounds("space-file").is_some() && cx.debug_bounds("space-up").is_some()
+    });
 }
 
 #[gpui::test]

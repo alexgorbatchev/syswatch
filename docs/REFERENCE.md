@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 22:49
+last_modified: 2026-12-01 23:26
 status: current
 ---
 
@@ -46,8 +46,9 @@ whole-machine CPU usage (warning from 10% and red from 30%) and resident memory
 beside the view switcher.
 The values come from the SysWatch row in the latest local process tree, including
 any helpers grouped into that row. The readout stays live while viewing another
-host or the past. Windows under 1120 pixels wide leave out
-the uptime, and windows under 760 pixels wide leave out the self-usage readout.
+host or the past. The toolbar shows this computer's uptime at widths of
+1120 pixels or more. For remote hosts, the host bar shows uptime. Windows under
+760 pixels wide leave out the self-usage readout.
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -222,8 +223,10 @@ on each computer.
 Open **Disk → Analyze space** on a local or SSH host and press **Scan**.
 The folder starts at `~`, the home directory of the account running the scan.
 Enter an absolute path or a path beginning with `~/` to inspect another
-folder. Click a folder in the map or list to drill into it. **Up** goes back
-one level, and **Disk activity** returns to the charts.
+folder. The map and list update as the scan finds entries. Each folder's
+size includes its descendants. Click a folder in the map or list to scan its
+own contents. **Up** scans the parent again, and **Disk activity** returns to
+the charts.
 
 The map sizes tiles by allocated bytes. The list includes smaller entries
 that share an **Other usage** tile with the folder's own allocation.
@@ -232,8 +235,9 @@ targets outside the scan, and label results as partial if entries cannot be
 read. Shared filesystem extents and snapshots can make actual reclaimable
 space differ from a scan's totals.
 
-Scans run on demand and can be cancelled while monitoring continues. Each scan
-can hold up to two million entries. For a larger tree, scan its folders separately.
+Scans run on demand while monitoring continues. **Cancel** stops the walk and
+leaves the results collected so far visible. The analyzer keeps rows for the
+current folder's immediate children and rolls up the rest as it scans.
 The SSH scan uses the selected host's system SSH configuration and built-in tools.
 If SSH asks for a password or key confirmation, the app shows its SSH prompt.
 The scan reads metadata and keeps results in memory.

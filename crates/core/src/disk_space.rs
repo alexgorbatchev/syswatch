@@ -1,10 +1,13 @@
 //! On-demand, allocated usage for one directory on one machine.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, ReadDir};
 use std::io::{self, BufRead, BufReader, Read};
-use std::os::unix::{ffi::OsStringExt, fs::MetadataExt};
+use std::os::unix::{
+    ffi::{OsStrExt, OsStringExt},
+    fs::MetadataExt,
+};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,21 +18,23 @@ use crate::collect::scrubbed;
 use crate::remote::askpass::{Listener, Prompt};
 use crate::remote::{connection, Host, Ssh};
 
-const MAX_ENTRIES: usize = 2_000_000;
+const BATCH_INTERVAL: Duration = Duration::from_millis(100);
+const MAX_BATCH: usize = 4096;
 const MAX_RECORD: u64 = 64 * 1024;
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(600);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Usage {
     pub entries: Vec<Entry>,
     pub partial: bool,
+    pub bytes: u64,
+    ranked: Vec<usize>,
 }
 
 #[derive(Debug)]
 pub struct Entry {
     pub name: String,
-    pub parent: Option<usize>,
-    pub children: Vec<usize>,
+    pub component: OsString,
     pub directory: bool,
     pub bytes: u64,
 }
@@ -40,13 +45,55 @@ pub struct Tile {
     pub bounds: [f32; 4],
 }
 
+#[derive(Debug, Default)]
+pub struct Update {
+    entries: Vec<Entry>,
+    growth: HashMap<usize, u64>,
+    bytes: u64,
+    partial: bool,
+}
+
 impl Usage {
+    pub fn apply(&mut self, update: Update) {
+        self.entries.extend(update.entries);
+        for (at, bytes) in update.growth {
+            self.entries[at].bytes = self.entries[at].bytes.saturating_add(bytes);
+        }
+        self.bytes = self.bytes.saturating_add(update.bytes);
+        self.partial |= update.partial;
+        self.ranked.clear();
+    }
+
+    pub fn rank(&mut self, limit: usize) {
+        let limit = limit.min(self.entries.len());
+        if self.ranked.len() >= limit {
+            return;
+        }
+        self.ranked.clear();
+        self.ranked.extend(0..self.entries.len());
+        let compare = |&a: &usize, &b: &usize| {
+            self.entries[b]
+                .bytes
+                .cmp(&self.entries[a].bytes)
+                .then_with(|| self.entries[a].name.cmp(&self.entries[b].name))
+                .then_with(|| a.cmp(&b))
+        };
+        if limit < self.ranked.len() {
+            self.ranked.select_nth_unstable_by(limit, compare);
+            self.ranked.truncate(limit);
+        }
+        self.ranked.sort_unstable_by(compare);
+    }
+
+    pub fn ranked(&self) -> &[usize] {
+        &self.ranked
+    }
+
     /// Partition the canvas in proportion to allocated bytes. The smallest
     /// entries and the current directory's own blocks share one tile.
-    pub fn tiles(&self, at: usize, aspect: f32) -> Vec<Tile> {
-        let entry = &self.entries[at];
-        let mut tiles: Vec<_> = entry
-            .children
+    pub fn tiles(&self, aspect: f32) -> Vec<Tile> {
+        let mut tiles: Vec<_> = self
+            .ranked
             .iter()
             .take(12)
             .filter_map(|&child| {
@@ -62,7 +109,7 @@ impl Usage {
             .iter()
             .map(|tile| tile.bytes)
             .fold(0, u64::saturating_add);
-        if let Some(bytes) = entry.bytes.checked_sub(shown).filter(|&bytes| bytes > 0) {
+        if let Some(bytes) = self.bytes.checked_sub(shown).filter(|&bytes| bytes > 0) {
             tiles.push(Tile {
                 entry: None,
                 bytes,
@@ -70,25 +117,9 @@ impl Usage {
             });
         }
         if !tiles.is_empty() {
-            partition(&mut tiles, [0., 0., 1., 1.], aspect, entry.bytes as f64);
+            partition(&mut tiles, [0., 0., 1., 1.], aspect, self.bytes as f64);
         }
         tiles
-    }
-
-    pub fn path(&self, mut at: usize, scope: &str) -> String {
-        let mut parts = Vec::new();
-        while let Some(parent) = self.entries[at].parent {
-            parts.push(self.entries[at].name.as_str());
-            at = parent;
-        }
-        let mut path = scope.to_owned();
-        for part in parts.into_iter().rev() {
-            if !path.ends_with('/') {
-                path.push('/');
-            }
-            path.push_str(part);
-        }
-        path
     }
 }
 
@@ -115,74 +146,50 @@ fn partition(tiles: &mut [Tile], bounds: [f32; 4], aspect: f32, total: f64) {
     partition(after, second, aspect, total - left);
 }
 
-struct Builder {
-    usage: Usage,
-    directories: HashMap<PathBuf, usize>,
+struct Rollup<Publish> {
+    publish: Publish,
+    update: Update,
+    last_batch: Instant,
+    directories: HashMap<OsString, usize>,
     links: HashSet<(u64, u64)>,
     device: Option<u64>,
+    children: usize,
+    changed: bool,
 }
 
 struct Blocks {
     device: u64,
     inode: u64,
     links: u64,
-    mode: u32,
+    directory: bool,
     count: u64,
 }
 
-impl Builder {
-    fn new() -> Self {
+impl<Publish: FnMut(Update)> Rollup<Publish> {
+    fn new(publish: Publish) -> Self {
         Self {
-            usage: Usage {
-                entries: Vec::new(),
-                partial: false,
-            },
+            publish,
+            update: Update::default(),
+            last_batch: Instant::now(),
             directories: HashMap::new(),
             links: HashSet::new(),
             device: None,
+            children: 0,
+            changed: false,
         }
     }
 
-    fn add(&mut self, path: &Path, blocks: Blocks) -> io::Result<Option<usize>> {
-        if blocks.device != *self.device.get_or_insert(blocks.device) {
-            return Ok(None);
-        }
-        let entries = &mut self.usage.entries;
-        if entries.len() == MAX_ENTRIES {
-            return Err(io::Error::other(
-                "Scan exceeded two million entries. Choose a smaller folder.",
-            ));
-        }
-        let at = entries.len();
-        let directory = blocks.mode & 0o170000 == 0o040000;
-        let (parent, name) = if path == Path::new(".") && at == 0 && directory {
-            (None, String::new())
-        } else {
-            let path = path.strip_prefix(".").map_err(io::Error::other)?;
-            if !path
-                .components()
-                .all(|part| matches!(part, Component::Normal(_)))
-            {
-                return Err(io::Error::other("Unexpected path in scan"));
+    fn add(&mut self, path: &Path, blocks: Blocks) -> io::Result<bool> {
+        if self.device.is_none() {
+            if path != Path::new(".") || !blocks.directory {
+                return Err(io::Error::other("Scan target is not a directory"));
             }
-            let parent = path.parent().and_then(|parent| {
-                self.directories.get(if parent.as_os_str().is_empty() {
-                    Path::new(".")
-                } else {
-                    parent
-                })
-            });
-            let Some(&parent) = parent else {
-                self.usage.partial = true;
-                return Ok(None);
-            };
-            let name = path
-                .file_name()
-                .ok_or_else(|| io::Error::other("Empty scan path"))?;
-            entries[parent].children.push(at);
-            (Some(parent), scrubbed(name.to_string_lossy().into_owned()))
-        };
-        let bytes = if !directory
+            self.device = Some(blocks.device);
+        }
+        if self.device != Some(blocks.device) {
+            return Ok(false);
+        }
+        let bytes = if !blocks.directory
             && blocks.links > 1
             && !self.links.insert((blocks.device, blocks.inode))
         {
@@ -190,44 +197,74 @@ impl Builder {
         } else {
             blocks.count.saturating_mul(512)
         };
-        entries.push(Entry {
-            name,
-            parent,
-            children: Vec::new(),
-            directory,
-            bytes,
-        });
-        if directory {
-            let key = if parent.is_none() {
-                Path::new(".")
+        let relative = path.strip_prefix(".").map_err(io::Error::other)?;
+        let mut parts = relative.components();
+        if let Some(Component::Normal(name)) = parts.next() {
+            if parts
+                .clone()
+                .any(|part| !matches!(part, Component::Normal(_)))
+            {
+                return Err(io::Error::other("Unexpected path in scan"));
+            }
+            if parts.next().is_none() {
+                if blocks.directory {
+                    self.directories.insert(name.to_owned(), self.children);
+                }
+                self.children += 1;
+                self.update.entries.push(Entry {
+                    name: scrubbed(name.to_string_lossy().into_owned()),
+                    component: name.to_owned(),
+                    bytes,
+                    directory: blocks.directory,
+                });
             } else {
-                path.strip_prefix(".").map_err(io::Error::other)?
-            };
-            self.directories.insert(key.to_owned(), at);
+                let Some(&at) = self.directories.get(name) else {
+                    self.partial();
+                    return Ok(false);
+                };
+                let total = self.update.growth.entry(at).or_default();
+                *total = total.saturating_add(bytes);
+            }
+        } else if !relative.as_os_str().is_empty() {
+            return Err(io::Error::other("Unexpected path in scan"));
         }
-        Ok(Some(at))
+        self.update.bytes = self.update.bytes.saturating_add(bytes);
+        self.changed = true;
+        if (self.children == 1 && self.update.entries.len() == 1)
+            || self.update.entries.len() == MAX_BATCH
+        {
+            self.flush();
+        } else {
+            self.publish_due();
+        }
+        Ok(true)
     }
 
-    fn finish(mut self) -> io::Result<Usage> {
-        let entries = &mut self.usage.entries;
-        if entries.is_empty() {
+    fn partial(&mut self) {
+        self.update.partial = true;
+        self.changed = true;
+    }
+
+    fn publish_due(&mut self) {
+        if self.last_batch.elapsed() >= BATCH_INTERVAL {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        self.last_batch = Instant::now();
+        if self.changed && self.device.is_some() {
+            (self.publish)(std::mem::take(&mut self.update));
+            self.changed = false;
+        }
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        if self.device.is_none() {
             return Err(io::Error::other("Could not read the scan folder"));
         }
-        for at in (0..entries.len()).rev() {
-            let entry = &entries[at];
-            if let Some(parent) = entry.parent {
-                entries[parent].bytes = entries[parent].bytes.saturating_add(entry.bytes);
-            }
-            let mut children = std::mem::take(&mut entries[at].children);
-            children.sort_unstable_by(|&a, &b| {
-                entries[b]
-                    .bytes
-                    .cmp(&entries[a].bytes)
-                    .then_with(|| entries[a].name.cmp(&entries[b].name))
-            });
-            entries[at].children = children;
-        }
-        Ok(self.usage)
+        self.flush();
+        Ok(())
     }
 }
 
@@ -235,15 +272,15 @@ fn cancelled() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "Scan cancelled")
 }
 
-pub fn local(scope: &str, stop: &AtomicBool) -> io::Result<Usage> {
+pub fn local(scope: &Path, stop: &AtomicBool, publish: impl FnMut(Update)) -> io::Result<()> {
     let root = match scope {
-        scope if Path::new(scope).is_absolute() => PathBuf::from(scope),
+        scope if scope.is_absolute() => scope.to_owned(),
         scope => dirs::home_dir()
             .ok_or_else(|| io::Error::other("No home directory"))?
             .join(home_suffix(scope)?),
     };
     let root = root.canonicalize()?;
-    let mut builder = Builder::new();
+    let mut rollup = Rollup::new(publish);
     let mut stack: Vec<ReadDir> = Vec::new();
     let mut next = Some(root.clone());
     while let Some(path) = next.take() {
@@ -259,19 +296,19 @@ pub fn local(scope: &str, stop: &AtomicBool) -> io::Result<Usage> {
                     device: meta.dev(),
                     inode: meta.ino(),
                     links: meta.nlink(),
-                    mode: meta.mode(),
+                    directory: meta.is_dir(),
                     count: meta.blocks(),
                 };
-                if builder.add(&relative, blocks)?.is_some() && meta.is_dir() {
+                if rollup.add(&relative, blocks)? && meta.is_dir() {
                     match fs::read_dir(&path) {
                         Ok(children) => stack.push(children),
                         Err(error) if path == root => return Err(error),
-                        Err(_) => builder.usage.partial = true,
+                        Err(_) => rollup.partial(),
                     }
                 }
             }
             Err(error) if path == root => return Err(error),
-            Err(_) => builder.usage.partial = true,
+            Err(_) => rollup.partial(),
         }
         while let Some(children) = stack.last_mut() {
             match children.next() {
@@ -279,55 +316,71 @@ pub fn local(scope: &str, stop: &AtomicBool) -> io::Result<Usage> {
                     next = Some(child.path());
                     break;
                 }
-                Some(Err(_)) => builder.usage.partial = true,
+                Some(Err(_)) => rollup.partial(),
                 None => {
                     stack.pop();
                 }
             }
         }
     }
-    builder.finish()
+    rollup.finish()
 }
 
 pub fn ssh(
     ssh: &Ssh,
     host: &Host,
-    scope: &str,
+    scope: &Path,
     stop: &AtomicBool,
+    publish: impl FnMut(Update),
     prompt: impl Fn(Prompt) + Clone + Send + 'static,
-) -> io::Result<Usage> {
+) -> io::Result<()> {
     let listener = ssh
         .askpass
         .as_ref()
         .map(|_| Listener::new(prompt))
         .transpose()?;
     let command = connection::authenticated_command(ssh, host, listener.as_ref())?;
-    scan_shell(command, scope, stop)
+    scan_shell(command, scope, stop, publish)
 }
 
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\"'\"'"))
+fn quote(text: &OsStr) -> OsString {
+    let mut quoted = vec![b'\''];
+    for &byte in text.as_bytes() {
+        if byte == b'\'' {
+            quoted.extend_from_slice(b"'\"'\"'");
+        } else {
+            quoted.push(byte);
+        }
+    }
+    quoted.push(b'\'');
+    OsString::from_vec(quoted)
 }
 
-fn scan_shell(mut command: Command, scope: &str, stop: &AtomicBool) -> io::Result<Usage> {
+fn scan_shell(
+    mut command: Command,
+    scope: &Path,
+    stop: &AtomicBool,
+    publish: impl FnMut(Update),
+) -> io::Result<()> {
     if stop.load(Ordering::Relaxed) {
         return Err(cancelled());
     }
-    let scope = if scope.starts_with('/') {
-        quote(scope)
+    let mut script = OsString::from("root=");
+    if scope.is_absolute() {
+        script.push(quote(scope.as_os_str()));
     } else {
-        format!(
-            r#""${{HOME:?No home directory}}"/{}"#,
-            quote(home_suffix(scope)?)
-        )
-    };
+        script.push(r#""${HOME:?No home directory}"/"#);
+        script.push(quote(home_suffix(scope)?.as_os_str()));
+    }
     let token = connection::token();
-    let script = format!(
-        "root={scope}\ntoken={token}\n{}",
+    script.push(format!(
+        "\ntoken={token}\n{}",
         include_str!("disk_space/scan.sh")
-    );
+    ));
+    let mut remote = OsString::from("exec sh -c ");
+    remote.push(quote(&script));
     let mut child = command
-        .arg(format!("exec sh -c {}", quote(&script)))
+        .arg(remote)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -348,7 +401,7 @@ fn scan_shell(mut command: Command, scope: &str, stop: &AtomicBool) -> io::Resul
             }
         }
     });
-    let result = receive_scan(&receive, &token, stop);
+    let result = receive_scan(&receive, &token, stop, publish);
     drop(receive);
     let _ = child.kill();
     let _ = child.wait();
@@ -356,15 +409,20 @@ fn scan_shell(mut command: Command, scope: &str, stop: &AtomicBool) -> io::Resul
     result
 }
 
-fn home_suffix(scope: &str) -> io::Result<&str> {
-    match scope {
-        "" | "~" => Ok(""),
-        _ => scope
-            .strip_prefix("~/")
-            .map(|suffix| suffix.trim_start_matches('/'))
-            .ok_or_else(|| {
+fn home_suffix(scope: &Path) -> io::Result<&Path> {
+    let raw = scope.as_os_str().as_bytes();
+    match raw {
+        b"" | b"~" => Ok(Path::new("")),
+        _ => {
+            let suffix = raw.strip_prefix(b"~/").ok_or_else(|| {
                 io::Error::other("Enter an absolute folder path or a path starting with ~/")
-            }),
+            })?;
+            let start = suffix
+                .iter()
+                .position(|&byte| byte != b'/')
+                .unwrap_or(suffix.len());
+            Ok(Path::new(OsStr::from_bytes(&suffix[start..])))
+        }
     }
 }
 
@@ -372,34 +430,41 @@ fn receive_scan(
     receive: &mpsc::Receiver<Vec<u8>>,
     token: &str,
     stop: &AtomicBool,
-) -> io::Result<Usage> {
-    let mut builder = Builder::new();
-    let started = Instant::now();
+    publish: impl FnMut(Update),
+) -> io::Result<()> {
+    let mut rollup = Rollup::new(publish);
+    let mut last_record = Instant::now();
     let mut open = false;
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err(cancelled());
         }
-        if started.elapsed() >= REMOTE_TIMEOUT {
+        if last_record.elapsed() >= REMOTE_TIMEOUT {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "SSH disk scan timed out",
             ));
         }
-        match receive.recv_timeout(Duration::from_millis(100)) {
-            Ok(record) if record == token.as_bytes() => open = true,
+        match receive.recv_timeout(BATCH_INTERVAL) {
+            Ok(record) if record == token.as_bytes() => {
+                open = true;
+                last_record = Instant::now();
+            }
             Ok(record) if open && (record == b"done" || record == b"partial") => {
-                builder.usage.partial |= record == b"partial";
-                return builder.finish();
+                if record == b"partial" {
+                    rollup.partial();
+                }
+                return rollup.finish();
             }
             Ok(record) if open => {
+                last_record = Instant::now();
                 let (path, blocks) = parse(record)?;
-                builder.add(&path, blocks)?;
+                rollup.add(&path, blocks)?;
             }
-            Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(_) | Err(RecvTimeoutError::Timeout) => rollup.publish_due(),
             Err(RecvTimeoutError::Disconnected) => {
                 return Err(io::Error::other(
-                    "SSH scan ended before results arrived. Check SSH access and the folder path.",
+                    "SSH scan ended early. Check SSH access and the folder path.",
                 ));
             }
         }
@@ -409,21 +474,26 @@ fn receive_scan(
 fn parse(record: Vec<u8>) -> io::Result<(PathBuf, Blocks)> {
     let bad = || io::Error::other("Invalid disk usage record from SSH host");
     let mut fields = record.splitn(7, |&byte| byte == b' ');
-    let mut number = |base| {
-        let value = std::str::from_utf8(fields.next().ok_or_else(bad)?).map_err(|_| bad())?;
+    let number = |field: Option<&[u8]>, base| {
+        let value = std::str::from_utf8(field.ok_or_else(bad)?).map_err(|_| bad())?;
         u64::from_str_radix(value, base).map_err(|_| bad())
     };
-    let base = match number(10)? {
-        8 => 8,
-        16 => 16,
+    let base = number(fields.next(), 10)?;
+    let device = number(fields.next(), 10)?;
+    let inode = number(fields.next(), 10)?;
+    let links = number(fields.next(), 10)?;
+    let kind = fields.next().ok_or_else(bad)?;
+    let directory = match base {
+        0 => kind == b"d",
+        8 => number(Some(kind), 8)? & 0o170000 == 0o040000,
         _ => return Err(bad()),
     };
     let blocks = Blocks {
-        device: number(10)?,
-        inode: number(10)?,
-        links: number(10)?,
-        mode: number(base)?.try_into().map_err(|_| bad())?,
-        count: number(10)?,
+        device,
+        inode,
+        links,
+        directory,
+        count: number(fields.next(), 10)?,
     };
     let path = PathBuf::from(OsString::from_vec(fields.next().ok_or_else(bad)?.to_vec()));
     Ok((path, blocks))
