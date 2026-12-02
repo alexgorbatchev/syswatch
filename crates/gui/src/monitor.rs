@@ -49,6 +49,7 @@ pub struct Monitor {
     remote_terminations: VecDeque<Attempt>,
     /// PID of the running SysWatch process when sampling this computer.
     self_pid: Option<u32>,
+    self_use: Option<SelfUse>,
 }
 
 /// The past, while it is shown.
@@ -118,12 +119,15 @@ impl Monitor {
     /// Identify the SysWatch process in synthetic snapshots for self-usage display.
     pub fn track_self(&mut self, pid: u32) {
         self.self_pid = Some(pid);
+        self.self_use = self
+            .latest
+            .as_deref()
+            .and_then(|snap| SelfUse::of(snap, &self.forests.get(snap), pid));
     }
 
-    /// Current CPU and resident memory of the SysWatch process itself.
-    pub fn self_use(&self) -> Option<SelfUse> {
-        let pid = self.self_pid?;
-        SelfUse::of(self.latest.as_deref()?, pid)
+    /// Current CPU and resident memory of the local SysWatch application row.
+    pub fn self_use(&self) -> Option<&SelfUse> {
+        self.self_use.as_ref()
     }
 
     /// Show another machine from now on, keeping what was measured before.
@@ -184,6 +188,9 @@ impl Monitor {
         self.recording.push(&snapshot);
         self.terminations.observe(&snapshot, now);
         self.terminations.group(&snapshot, &forest);
+        self.self_use = self
+            .self_pid
+            .and_then(|pid| SelfUse::of(&snapshot, &forest, pid));
         self.latest = Some(Rc::new(snapshot));
         cx.notify();
     }

@@ -229,6 +229,7 @@ pub struct Forest {
 struct Partition {
     ownership: OwnershipIndex,
     groups: Vec<Part<usize>>,
+    tracked_application: RefCell<Option<(u32, Vec<usize>)>>,
 }
 
 /// A group before ranking. Members are snapshot indices once cached.
@@ -286,7 +287,11 @@ impl Forest {
                 snap.procs.iter().enumerate(),
                 &ownership.read(snap),
             );
-            Partition { ownership, groups }
+            Partition {
+                ownership,
+                groups,
+                tracked_application: RefCell::default(),
+            }
         })
     }
 }
@@ -830,6 +835,58 @@ impl<'s, 'f> Tree<'s, 'f> {
             members: found.members.iter().map(|&i| &self.snap.procs[i]).collect(),
         };
         rank(self.snap, self.order, [part], |group| self.weight(group)).pop()
+    }
+
+    /// The nearest row named for this process, with the same totals as the list.
+    pub(crate) fn application_totals(&self, pid: u32) -> Option<Totals> {
+        let partition = self.forest.partition(self.snap, self.mode);
+        let mut tracked = partition.tracked_application.borrow_mut();
+        if tracked.as_ref().is_none_or(|(cached, _)| *cached != pid) {
+            *tracked = Some((pid, self.application_members(pid, partition)?));
+        }
+        let (_, members) = tracked.as_ref()?;
+        Some(Totals::of(
+            self.snap,
+            members.iter().map(|&index| &self.snap.procs[index]),
+        ))
+    }
+
+    // These indices stay valid for the life of this partition. The readings
+    // change between samples, even when membership and ancestry are identical.
+    fn application_members(&self, pid: u32, partition: &Partition) -> Option<Vec<usize>> {
+        let process = self.snap.procs.iter().find(|p| p.pid == pid)?;
+        let ownership = partition.ownership.read(self.snap);
+        let index = ownership.position(process);
+        let group = partition
+            .groups
+            .iter()
+            .find(|group| group.members.contains(&index))?;
+        let group = self.group(&group.key)?;
+        let rows = self.expanded_rows(&[group]);
+        let mut ancestors = Vec::<&TreeRow>::new();
+        for row in &rows {
+            ancestors.truncate(row.depth);
+            if row.process.is_some_and(|p| p.pid == pid) {
+                let key = GroupKey::Application {
+                    identity: application(process).0,
+                };
+                let application = ancestors
+                    .iter()
+                    .rev()
+                    .find(|row| row.group == key)
+                    .copied()
+                    .unwrap_or(row);
+                return Some(
+                    application
+                        .members
+                        .iter()
+                        .map(|p| ownership.position(p))
+                        .collect(),
+                );
+            }
+            ancestors.push(row);
+        }
+        None
     }
 
     /// Rows with only the branches `state` expands.

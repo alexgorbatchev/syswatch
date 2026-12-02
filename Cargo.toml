@@ -38,3 +38,7 @@ lto = false
 codegen-units = 16
 strip = false
 debug = "line-tables-only"
+
+[patch.crates-io]
+# Ely tooltips need their own theme font in GPUI. This revision keeps GPUI 0.3.10.
+ely-core = { git = "https://github.com/ELY-Open-Source/Ely-GPUI-Components", rev = "dd727f4dc3ff26c5aa0b233ac23cac7b5f41d6f6" }

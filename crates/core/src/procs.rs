@@ -44,6 +44,12 @@ impl Span {
     }
 }
 
+pub(crate) fn cpu_span(pct: Option<f32>) -> Span {
+    pct.map_or(Span::new("n/a", Tone::Muted), |pct| {
+        Span::new(format!("{pct:.0}%"), Tone::cpu(pct))
+    })
+}
+
 pub(crate) fn rate_span(total: f64) -> Span {
     if total < 0.5 {
         Span::new("0 B/s", Tone::Muted)
@@ -810,12 +816,7 @@ fn present(
                 label: label(row),
                 count: row.count,
                 pid: row.process.map(|p| p.pid),
-                cpu: row
-                    .totals
-                    .cpu_pct
-                    .map_or(Span::new("n/a", Tone::Muted), |pct| {
-                        Span::new(format!("{pct:.0}%"), Tone::cpu(pct))
-                    }),
+                cpu: cpu_span(row.totals.cpu_pct),
                 memory: Span::new(
                     format::bytes(row.totals.mem_rss),
                     Tone::memory(row.totals.mem_rss),

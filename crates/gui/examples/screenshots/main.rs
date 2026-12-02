@@ -518,7 +518,7 @@ fn states() -> Vec<State> {
             "processes-column-tooltip",
             light,
             LARGE,
-            process_layout(vec![Point(636., 113.), Rest, Rest]),
+            process_layout(vec![Point(460., 112.), Rest, Rest]),
         ),
         ("activity-one", light, LARGE, activity(false, Duration::ZERO)),
         ("activity-light", light, LARGE, activity(true, Duration::ZERO)),

@@ -1571,8 +1571,7 @@ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
 [[package]]
 name = "ely-core"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f28297d41635970585db939a9947d57c42a1de2f181b8bf127284f26f5e4411"
+source = "git+https://github.com/ELY-Open-Source/Ely-GPUI-Components?rev=dd727f4dc3ff26c5aa0b233ac23cac7b5f41d6f6#dd727f4dc3ff26c5aa0b233ac23cac7b5f41d6f6"
 dependencies = [
  "anyhow",
  "barcoders",

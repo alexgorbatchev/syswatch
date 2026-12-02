@@ -200,7 +200,7 @@ impl MainWindow {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let here = Self::machine(None, monitor, &preferences, cx);
-        let self_use = here.monitor.read(cx).self_use();
+        let self_use = here.monitor.read(cx).self_use().cloned();
         Self {
             machines: vec![here],
             shown: 0,
@@ -272,8 +272,10 @@ impl MainWindow {
         let standing = monitor.read(cx).standing();
         let self_changed = at == 0 && {
             let now = monitor.read(cx).self_use();
-            let changed = now != self.self_use;
-            self.self_use = now;
+            let changed = now != self.self_use.as_ref();
+            if changed {
+                self.self_use = now.cloned();
+            }
             changed
         };
         if at == self.shown || standing != self.machines[at].standing || self_changed {
@@ -883,7 +885,7 @@ impl MainWindow {
                 .iter()
                 .map(|host| (host.name.clone(), machine.is(&host.name)))
                 .collect(),
-            self_use: self.machines[0].monitor.read(cx).self_use(),
+            self_use: self.self_use.clone(),
         }
     }
 

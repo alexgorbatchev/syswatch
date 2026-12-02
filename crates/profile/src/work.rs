@@ -181,7 +181,14 @@ impl App {
     fn open(size_: Size, text: Text) -> anyhow::Result<Self> {
         let mut cx = HeadlessAppContext::with_asset_source(text, Arc::new(ely_core::Assets));
         cx.update(syswatch_gui::init)?;
-        let own = cx.update(|cx| cx.new(|_| Monitor::default()));
+        let own = cx.update(|cx| {
+            cx.new(|_| {
+                let mut monitor = Monitor::default();
+                // Measure the title-bar readout using the first synthetic tool and its helpers.
+                monitor.track_self(100);
+                monitor
+            })
+        });
         // Reaches nothing and saves nowhere.
         let ssh = Ssh {
             program: "/nonexistent/ssh".into(),

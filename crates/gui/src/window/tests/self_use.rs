@@ -17,6 +17,9 @@ fn self_usage_shows_in_top_right_updates_across_views_and_hides_when_narrow(
     let mut base = machine(2);
     let mut own = process(4242, 1, "syswatch-gui", "repo00", 2.4);
     own.mem_rss = 256 * 1024 * 1024;
+    let mut helper = process(4243, 4242, "nettop", "repo00", 320.0);
+    helper.mem_rss = 8 * (1 << 20);
+    base.procs.push(helper);
     base.procs.push(own);
 
     local.update(cx, |monitor, cx| {
@@ -24,6 +27,10 @@ fn self_usage_shows_in_top_right_updates_across_views_and_hides_when_narrow(
         monitor.push(base.clone(), cx);
     });
     cx.run_until_parked();
+
+    let readout = local.read_with(cx, |monitor, _| monitor.self_use().unwrap().clone());
+    assert_eq!(readout.cpu, "10%");
+    assert_eq!(readout.memory, "264.0 MB");
 
     let usage = cx.debug_bounds("self-usage").expect("shown on All Hosts");
     let machines = cx.debug_bounds("machines").expect("machines dropdown");
@@ -70,7 +77,7 @@ fn self_usage_shows_in_top_right_updates_across_views_and_hides_when_narrow(
     cx.run_until_parked();
     assert_eq!(wakes.get(), 1, "changed self-usage updates the toolbar");
     let shown = view.read_with(cx, |view, cx| view.shown(cx).self_use.unwrap());
-    assert_eq!(shown.cpu, "35.0%");
+    assert_eq!(shown.cpu, "11%");
     assert_eq!(shown.memory, "2.0 GB");
 
     // Narrow windows hide the readout below 760px.
@@ -80,4 +87,35 @@ fn self_usage_shows_in_top_right_updates_across_views_and_hides_when_narrow(
     cx.simulate_resize(size(px(740.), px(940.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("self-usage").is_none());
+}
+
+struct TooltipExample(std::sync::mpsc::Sender<gpui::SharedString>);
+
+impl Render for TooltipExample {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let seen = self.0.clone();
+        div()
+            .size(px(100.))
+            .id("font-example")
+            .tooltip(ely_core::primitives::Tooltip::rich(move |_, _| {
+                let seen = seen.clone();
+                gpui::canvas(
+                    move |_, window, _| seen.send(window.text_style().font_family),
+                    |_, _, _, _| (),
+                )
+                .into_any_element()
+            }))
+    }
+}
+
+#[gpui::test]
+fn ely_tooltip_uses_the_app_font(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::init(cx).expect("the app"));
+    let (seen, found) = std::sync::mpsc::channel();
+    let (_, cx) = cx.add_window_view(|_, _| TooltipExample(seen));
+    cx.run_until_parked();
+    cx.simulate_mouse_move(point(px(30.), px(30.)), None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(found.try_recv().expect("a rendered tooltip"), crate::FONT);
 }

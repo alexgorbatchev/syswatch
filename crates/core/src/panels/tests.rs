@@ -334,51 +334,67 @@ fn a_host_is_its_readings_and_its_fullest_volume() {
 }
 
 #[test]
-fn self_use_formats_per_core_cpu_memory_tones_and_tooltip() {
+fn self_use_matches_the_application_row_and_handles_missing_samples() {
     let mut snap = snap(3);
     snap.host.cpu_cores = 16;
     snap.cpu.per_core = vec![10.0; 16];
-    let add = |snap: &mut Snapshot, pid: u32, cpu_pct: f32, mem_rss: u64| {
-        snap.procs.push(ProcTick {
-            pid,
-            name: "syswatch-gui".into(),
-            cpu_pct,
-            mem_rss,
+    snap.procs = vec![
+        ProcTick {
+            pid: 41,
+            name: "launcher".into(),
+            cpu_pct: 100.0,
+            mem_rss: GIB,
             ..Default::default()
-        });
-    };
-    add(&mut snap, 42, 2.34, 274 * (1 << 20));
-    add(&mut snap, 43, 18.5, 512 * (1 << 20));
-    add(&mut snap, 44, 32.0, 2 * GIB);
+        },
+        ProcTick {
+            pid: 42,
+            ppid: 41,
+            name: "syswatch-gui".into(),
+            cpu_pct: 16.0,
+            mem_rss: 274 * (1 << 20),
+            ..Default::default()
+        },
+        ProcTick {
+            pid: 43,
+            ppid: 42,
+            name: "nettop".into(),
+            cpu_pct: 160.0,
+            mem_rss: 8 * (1 << 20),
+            ..Default::default()
+        },
+    ];
+    let forest = Forest::new(&snap);
+    let shown = SelfUse::of(&snap, &forest, 42).expect("SysWatch application");
+    let table = crate::procs::ProcessTable::expanded(&snap);
+    let row = table
+        .rows
+        .iter()
+        .find(|row| matches!(&row.key, RowKey::Helper(_, path) if path == &[crate::process_tree::application(&snap.procs[1]).0]))
+        .expect("SysWatch helper row");
+    assert_eq!(shown.cpu, row.cpu.as_str());
+    assert_eq!(shown.memory, row.memory.as_str());
+    assert_eq!(shown.cpu, "11%");
+    assert_eq!(shown.memory, "282.0 MB");
+    assert_eq!(shown.cpu_tone, Tone::Warn);
+    assert_eq!(shown.memory_tone, Tone::Muted);
+    assert!(shown.tip.contains("CPU 11%"));
+    assert_eq!(SelfUse::of(&snap, &forest, 999), None);
 
-    let idle = SelfUse::of(&snap, 42).expect("self process present");
-    assert_eq!(idle.cpu, "2.3%");
-    assert_eq!(idle.cpu_tone, Tone::Muted);
-    assert_eq!(idle.memory, "274.0 MB");
-    assert_eq!(idle.memory_tone, Tone::Muted);
-    assert_eq!(
-        idle.tip,
-        "SysWatch: 2.3% of one core\n0.1% of machine · 274.0 MB RSS"
-    );
-
-    let busy = SelfUse::of(&snap, 43).expect("busy process present");
-    assert_eq!(busy.cpu, "18.5%");
-    assert_eq!(busy.cpu_tone, Tone::Warn);
-    assert_eq!(busy.memory_tone, Tone::Muted);
-
-    let hot = SelfUse::of(&snap, 44).expect("hot process present");
-    assert_eq!(hot.cpu, "32.0%");
+    snap.procs[2].cpu_pct = 480.0;
+    snap.procs[2].mem_rss = GIB;
+    let hot = SelfUse::of(&snap, &forest, 42).unwrap();
     assert_eq!(hot.cpu_tone, Tone::Critical);
-    assert_eq!(hot.memory, "2.0 GB");
     assert_eq!(hot.memory_tone, Tone::Memory);
 
-    assert_eq!(SelfUse::of(&snap, 999), None);
+    snap.procs.pop();
+    let forest = Forest::new(&snap);
+    let solo = SelfUse::of(&snap, &forest, 42).unwrap();
+    assert_eq!(solo.cpu, "1%");
+    assert_eq!(solo.cpu_tone, Tone::Muted);
+    assert_eq!(solo.memory, "274.0 MB");
 
     snap.host.cpu_cores = 0;
     snap.cpu.per_core.clear();
-    let no_cores = SelfUse::of(&snap, 42).expect("still formats without core count");
-    assert_eq!(
-        no_cores.tip,
-        "SysWatch: 2.3% of one core\n274.0 MB resident memory"
-    );
+    let unknown = SelfUse::of(&snap, &forest, 42).unwrap();
+    assert_eq!(unknown.cpu, "n/a");
 }

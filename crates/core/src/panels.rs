@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::collect::{MemPressureLevel, PowerTick, PressureTick, Snapshot};
 use crate::format;
 use crate::history::{History, Track};
-use crate::process_tree::RowKey;
+use crate::process_tree::{Forest, GroupMode, RowKey, Tree};
 use crate::row_history::Use;
 use crate::series::{perceptual, Series};
 use crate::tone::Tone;
@@ -480,42 +480,34 @@ impl RowUse {
     }
 }
 
-/// What the running SysWatch process itself uses on this computer.
+/// What the running SysWatch application row uses on this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelfUse {
-    /// Share of one CPU core, formatted to one decimal place (e.g. `2.3%`).
+    /// Share of whole-machine CPU, formatted like a process row.
     pub cpu: String,
-    /// Emphasis for SysWatch's own per-core CPU load.
+    /// Emphasis for SysWatch's whole-machine CPU load.
     pub cpu_tone: Tone,
     /// Resident memory in 1024-based units (e.g. `274.0 MB`).
     pub memory: String,
     /// Emphasis for SysWatch's own resident memory.
     pub memory_tone: Tone,
-    /// Hover explanation naming per-core and whole-machine CPU shares plus RSS.
+    /// Hover explanation of the scope, CPU share and RSS.
     pub tip: String,
 }
 
 impl SelfUse {
-    /// Extract `pid`'s own CPU and resident memory from `snap`, if present.
-    pub fn of(snap: &Snapshot, pid: u32) -> Option<Self> {
-        let process = snap.procs.iter().find(|process| process.pid == pid)?;
-        let core_pct = process.cpu_pct.max(0.0);
-        let cpu = format!("{core_pct:.1}%");
-        let cpu_tone = if core_pct >= crate::tone::CPU_WARN {
-            Tone::Critical
-        } else if core_pct >= crate::tone::LABEL_ACTIVE {
-            Tone::Warn
-        } else {
-            Tone::Muted
+    /// Read the application row containing SysWatch from the local process tree.
+    pub fn of(snap: &Snapshot, forest: &Forest, pid: u32) -> Option<Self> {
+        let totals = Tree::new(snap, forest, GroupMode::Project).application_totals(pid)?;
+        let cpu = crate::procs::cpu_span(totals.cpu_pct).text.into_owned();
+        let cpu_tone = match totals.cpu_pct {
+            Some(pct) if pct >= crate::tone::CPU_WARN => Tone::Critical,
+            Some(pct) if pct >= crate::tone::LABEL_ACTIVE => Tone::Warn,
+            _ => Tone::Muted,
         };
-        let memory = format::bytes(process.mem_rss);
-        let memory_tone = Tone::memory(process.mem_rss);
-        let tip = match crate::process_tree::machine_pct(snap, core_pct) {
-            Some(whole) => format!(
-                "SysWatch: {core_pct:.1}% of one core\n{whole:.1}% of machine · {memory} RSS"
-            ),
-            None => format!("SysWatch: {core_pct:.1}% of one core\n{memory} resident memory"),
-        };
+        let memory = format::bytes(totals.mem_rss);
+        let memory_tone = Tone::memory(totals.mem_rss);
+        let tip = format!("SysWatch and grouped helpers\nCPU {cpu} · {memory} RSS");
         Some(Self {
             cpu,
             cpu_tone,
