@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 23:54
+last_modified: 2026-12-01 23:56
 status: current
 ---
 
@@ -225,16 +225,19 @@ The folder starts at `~`, the home directory of the account running the scan.
 Enter an absolute path or a path beginning with `~/` to inspect another
 folder. The list shows immediate children first. The map and list update as
 the scan adds bytes from deeper entries. Each folder's size includes its
-descendants. Click a folder in the map or list to scan its
-own contents. **Up** scans the parent again, and **Disk activity** returns to
-the charts.
+descendants. **Last modified** shows the newest modification date in the
+folder and its scanned descendants, in UTC. That date can advance while the
+scan runs. Click a folder in the map or list to scan its own contents. **Up**
+scans the parent again, and **Disk activity** returns to the charts.
 
 The map sizes tiles by allocated bytes. The list includes smaller entries
 that share an **Other usage** tile with the folder's own allocation.
-Scans count each hard-linked inode once, leave nested mounts and symlink
-targets outside the scan, and label results as partial if entries cannot be
-read. Shared filesystem extents and snapshots can make actual reclaimable
-space differ from a scan's totals.
+Scans count each hard-linked inode once within the current scan. For example,
+if Bun linked a package file into both its cache and `node_modules`, the
+first copy encountered gets the bytes. Scans leave nested mounts and symlink
+targets outside the scope and label results as partial if entries cannot be
+read. Hard links, copy-on-write clones and snapshots can make actual
+reclaimable space differ from a scan's totals.
 
 Scans run on demand while monitoring continues. **Cancel** stops the walk and
 leaves the results collected so far visible. The analyzer keeps rows for the

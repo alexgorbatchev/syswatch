@@ -130,9 +130,35 @@ pub fn clock(t: std::time::SystemTime) -> String {
     )
 }
 
+/// A calendar date in UTC for a signed Unix timestamp.
+pub fn date_utc(seconds: i64) -> Option<String> {
+    let seconds = libc::time_t::try_from(i128::from(seconds)).ok()?;
+    let mut date = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: both pointers are valid and gmtime_r initializes date on success.
+    let date = unsafe {
+        if libc::gmtime_r(&seconds, date.as_mut_ptr()).is_null() {
+            return None;
+        }
+        date.assume_init()
+    };
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        i64::from(date.tm_year) + 1900,
+        date.tm_mon + 1,
+        date.tm_mday
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modification_dates_accept_signed_unix_times() {
+        assert_eq!(date_utc(-1).as_deref(), Some("1969-12-31"));
+        assert_eq!(date_utc(1_700_000_000).as_deref(), Some("2023-11-14"));
+        assert_eq!(date_utc(i64::MAX), None);
+    }
 
     const GIB: u64 = 1024 * 1024 * 1024;
     const TIB: u64 = GIB * 1024;

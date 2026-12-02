@@ -601,11 +601,11 @@ for command; do :; done
 token=$(printf '%s\n' "$command" | sed -n 's/^token=//p')
 test -n "$token" || exit 255
 printf '%s\000' "$token"
-printf '0 1 1 1 d 8 .\0000 1 2 1 d 8 ./Projects\0000 1 4 1 d 8 ./Downloads\0000 1 6 1 d 8 ./Library\000children\000'
-printf '0 1 3 1 f 41943040 ./Projects/archive\000'
-printf '0 1 5 1 f 12582912 ./Downloads/sdk.tar\000'
+printf '0 1 1 1 d 8 1700000000 .\0000 1 2 1 d 8 1664000000 ./Projects\0000 1 4 1 d 8 1701000000 ./Downloads\0000 1 6 1 d 8 1708000000 ./Library\000children\000'
+printf '0 1 3 1 f 41943040 1676000000 ./Projects/archive\000'
+printf '0 1 5 1 f 12582912 1758000000 ./Downloads/sdk.tar\000'
 sleep 2
-printf '0 1 7 1 f 8388608 ./Library/toolchain\000done\000'
+printf '0 1 7 1 f 8388608 1756000000 ./Library/toolchain\000done\000'
 "#,
     )?;
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700))?;

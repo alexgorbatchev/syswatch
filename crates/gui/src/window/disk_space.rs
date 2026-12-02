@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use ely_core::buttons::{Button, ButtonVariant};
 use ely_core::forms::{Input, InputEvent, TextInput};
-use ely_core::theme::{ActiveTheme as _, ControlSize};
+use ely_core::primitives::{Icon, IconName};
+use ely_core::theme::{ActiveTheme as _, ControlSize, IconSize};
 use gpui::{
     div, prelude::*, px, relative, AnyElement, App, Context, Entity, EventEmitter, Render,
     ScrollHandle, Task, Window,
@@ -24,6 +25,8 @@ use crate::theme::Hue;
 
 const PAGE: usize = 30;
 const MAP_HEIGHT: f32 = 240.;
+const MODIFIED_WIDTH: f32 = 112.;
+const SIZE_WIDTH: f32 = 82.;
 
 pub(super) struct Back;
 
@@ -303,8 +306,28 @@ impl Analysis {
                 .py_1()
                 .border_b_1()
                 .border_color(colors.border)
-                .child(label(name))
-                .child(quiet(format::bytes(entry.bytes), cx).flex_none())
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .child(div().w(px(14.)).flex_none().when(entry.directory, |slot| {
+                            slot.child(
+                                Icon::new(IconName::ChevronRight)
+                                    .size(IconSize::Xs)
+                                    .color(colors.fg_muted),
+                            )
+                        }))
+                        .child(label(name)),
+                )
+                .child(column(
+                    format::date_utc(entry.modified).unwrap_or_else(|| "—".into()),
+                    MODIFIED_WIDTH,
+                    cx,
+                ))
+                .child(column(format::bytes(entry.bytes), SIZE_WIDTH, cx))
                 .when(entry.directory, |row| {
                     row.cursor_pointer()
                         .hover(|style| style.bg(colors.focus.opacity(0.1)))
@@ -339,6 +362,24 @@ impl Analysis {
                             },
                             cx,
                         ))
+                    })
+                    .when(!usage.entries.is_empty(), |panel| {
+                        panel.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .px_2()
+                                .py_1()
+                                .border_b_1()
+                                .border_color(colors.border)
+                                .child(quiet("Name", cx).pl(px(22.)).flex_1().min_w_0())
+                                .child(
+                                    column("Last modified", MODIFIED_WIDTH, cx)
+                                        .debug_selector(|| "space-modified-header".into()),
+                                )
+                                .child(column("Size", SIZE_WIDTH, cx)),
+                        )
                     })
                     .children(rows)
                     .when(usage.entries.len() > PAGE, |panel| {
@@ -490,4 +531,12 @@ fn label(text: String) -> gpui::Div {
         .whitespace_nowrap()
         .text_ellipsis_start()
         .child(text)
+}
+
+fn column(text: impl IntoElement, width: f32, cx: &App) -> gpui::Div {
+    quiet(text, cx)
+        .w(px(width))
+        .flex_none()
+        .whitespace_nowrap()
+        .text_right()
 }

@@ -181,6 +181,8 @@ fn disk_space_scans_a_folder_and_drills_at_narrow_width(cx: &mut TestAppContext)
     menu::wait("allocated-space results", cx, |cx| {
         cx.debug_bounds("space-directory").is_some()
     });
+    let modified = cx.debug_bounds("space-modified-header").unwrap();
+    assert!(modified.left() > px(0.) && modified.right() < px(700.));
     press("space-directory", cx);
     menu::wait("folder contents", cx, |cx| {
         cx.debug_bounds("space-file").is_some()

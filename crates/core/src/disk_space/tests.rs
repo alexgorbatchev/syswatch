@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn both_scanners_roll_up_the_newest_modification_even_for_shared_files() {
+    use std::fs::{File, FileTimes};
+    use std::time::SystemTime;
+
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    let nested = first.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir(&second).unwrap();
+    let file = nested.join("file");
+    fs::write(&file, [1; 8192]).unwrap();
+    fs::hard_link(&file, second.join("link")).unwrap();
+    let leaves = [
+        (&first, SystemTime::UNIX_EPOCH),
+        (&second, SystemTime::UNIX_EPOCH),
+        (&nested, SystemTime::UNIX_EPOCH),
+        (
+            &file,
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+        ),
+    ];
+    for (path, time) in leaves {
+        File::open(path)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(time))
+            .unwrap();
+    }
+    for remote in [false, true] {
+        let stop = AtomicBool::new(false);
+        let mut usage = Usage::default();
+        let publish = |update| usage.apply(update);
+        if remote {
+            let mut shell = Command::new("sh");
+            shell.arg("-c");
+            scan_shell(shell, root.path(), &stop, publish).unwrap();
+        } else {
+            local(root.path(), &stop, publish).unwrap();
+        }
+        assert_eq!(usage.entries.len(), 2);
+        for entry in &usage.entries {
+            assert_eq!(entry.modified, 1_700_000_000, "remote = {remote}");
+        }
+    }
+}
+
+#[test]
 fn both_scanners_publish_sibling_rows_before_descendant_totals() {
     let root = tempfile::tempdir().unwrap();
     let mut paths = vec![root.path().to_owned()];
@@ -166,6 +213,7 @@ fn rolls_up_more_than_two_million_descendants_into_one_row() {
                     links: 1,
                     directory: true,
                     count: 1,
+                    modified: 0,
                 },
             )
             .unwrap();
@@ -180,6 +228,7 @@ fn rolls_up_more_than_two_million_descendants_into_one_row() {
                     links: 1,
                     directory: false,
                     count: 1,
+                    modified: 0,
                 },
             )
             .unwrap();

@@ -39,6 +39,7 @@ pub struct Entry {
     pub component: OsString,
     pub directory: bool,
     pub bytes: u64,
+    pub modified: i64,
 }
 
 pub struct Tile {
@@ -50,16 +51,26 @@ pub struct Tile {
 #[derive(Debug, Default)]
 pub struct Update {
     entries: Vec<Entry>,
-    growth: HashMap<usize, u64>,
+    growth: HashMap<usize, Growth>,
     bytes: u64,
     partial: bool,
+}
+
+#[derive(Debug, Default)]
+struct Growth {
+    bytes: u64,
+    modified: Option<i64>,
 }
 
 impl Usage {
     pub fn apply(&mut self, update: Update) {
         self.entries.extend(update.entries);
-        for (at, bytes) in update.growth {
-            self.entries[at].bytes = self.entries[at].bytes.saturating_add(bytes);
+        for (at, growth) in update.growth {
+            let entry = &mut self.entries[at];
+            entry.bytes = entry.bytes.saturating_add(growth.bytes);
+            if let Some(modified) = growth.modified {
+                entry.modified = entry.modified.max(modified);
+            }
         }
         self.bytes = self.bytes.saturating_add(update.bytes);
         self.partial |= update.partial;
@@ -165,6 +176,7 @@ struct Blocks {
     links: u64,
     directory: bool,
     count: u64,
+    modified: i64,
 }
 
 impl From<fs::Metadata> for Blocks {
@@ -175,6 +187,7 @@ impl From<fs::Metadata> for Blocks {
             links: meta.nlink(),
             directory: meta.is_dir(),
             count: meta.blocks(),
+            modified: meta.mtime(),
         }
     }
 }
@@ -230,14 +243,14 @@ impl<Publish: FnMut(Update)> Rollup<Publish> {
                     component: name.to_owned(),
                     bytes,
                     directory: blocks.directory,
+                    modified: blocks.modified,
                 });
             } else {
                 let Some(&at) = self.directories.get(name) else {
                     self.partial();
                     return Ok(false);
                 };
-                let total = self.update.growth.entry(at).or_default();
-                *total = total.saturating_add(bytes);
+                self.add_growth(at, bytes, Some(blocks.modified));
             }
         } else if !relative.as_os_str().is_empty() {
             return Err(io::Error::other("Unexpected path in scan"));
@@ -267,12 +280,17 @@ impl<Publish: FnMut(Update)> Rollup<Publish> {
             }
         }
         let bytes = blocks.saturating_mul(512);
-        let total = self.update.growth.entry(row).or_default();
-        *total = total.saturating_add(bytes);
+        self.add_growth(row, bytes, batch.modified);
         self.update.bytes = self.update.bytes.saturating_add(bytes);
         self.update.partial |= batch.partial;
         self.changed = true;
         self.publish_due();
+    }
+
+    fn add_growth(&mut self, row: usize, bytes: u64, modified: Option<i64>) {
+        let growth = self.update.growth.entry(row).or_default();
+        growth.bytes = growth.bytes.saturating_add(bytes);
+        growth.modified = growth.modified.max(modified);
     }
 
     fn publish_due(&mut self) {
@@ -444,6 +462,7 @@ struct LocalBatch {
     blocks: u64,
     links: Vec<(u64, u64)>,
     partial: bool,
+    modified: Option<i64>,
 }
 
 fn walk_branch(
@@ -471,17 +490,22 @@ fn walk_branch(
         match children.next() {
             Some(Ok(entry)) => match entry.metadata() {
                 Ok(meta) if meta.dev() != device => {}
-                Ok(meta) if meta.is_dir() => {
-                    batch.blocks = batch.blocks.saturating_add(meta.blocks());
-                    if let Some(path) = share(entry.path()) {
-                        match fs::read_dir(path) {
-                            Ok(children) => stack.push(children),
-                            Err(_) => batch.partial = true,
+                Ok(meta) => {
+                    batch.modified = batch.modified.max(Some(meta.mtime()));
+                    if !meta.is_dir() && meta.nlink() > 1 {
+                        batch.links.push((meta.ino(), meta.blocks()));
+                    } else {
+                        batch.blocks = batch.blocks.saturating_add(meta.blocks());
+                    }
+                    if meta.is_dir() {
+                        if let Some(path) = share(entry.path()) {
+                            match fs::read_dir(path) {
+                                Ok(children) => stack.push(children),
+                                Err(_) => batch.partial = true,
+                            }
                         }
                     }
                 }
-                Ok(meta) if meta.nlink() > 1 => batch.links.push((meta.ino(), meta.blocks())),
-                Ok(meta) => batch.blocks = batch.blocks.saturating_add(meta.blocks()),
                 Err(_) => batch.partial = true,
             },
             Some(Err(_)) => batch.partial = true,
@@ -650,7 +674,7 @@ fn receive_scan(
 
 fn parse(record: Vec<u8>) -> io::Result<(PathBuf, Blocks)> {
     let bad = || io::Error::other("Invalid disk usage record from SSH host");
-    let mut fields = record.splitn(7, |&byte| byte == b' ');
+    let mut fields = record.splitn(8, |&byte| byte == b' ');
     let number = |field: Option<&[u8]>, base| {
         let value = std::str::from_utf8(field.ok_or_else(bad)?).map_err(|_| bad())?;
         u64::from_str_radix(value, base).map_err(|_| bad())
@@ -671,6 +695,10 @@ fn parse(record: Vec<u8>) -> io::Result<(PathBuf, Blocks)> {
         links,
         directory,
         count: number(fields.next(), 10)?,
+        modified: std::str::from_utf8(fields.next().ok_or_else(bad)?)
+            .map_err(|_| bad())?
+            .parse()
+            .map_err(|_| bad())?,
     };
     let path = PathBuf::from(OsString::from_vec(fields.next().ok_or_else(bad)?.to_vec()));
     Ok((path, blocks))

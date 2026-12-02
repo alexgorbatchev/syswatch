@@ -599,16 +599,16 @@ case "$*" in
     '. -prune -printf ') exit 0 ;;
     *-prune*)
         if test "${PWD##*/}" = remote-folder; then
-            printf '0 1 2 1 d 8 .\0000 1 3 1 f 8 ./late-file\000'
+            printf '0 1 2 1 d 8 1700000000 .\0000 1 3 1 f 8 1700000000 ./late-file\000'
         else
-            printf '0 1 1 1 d 8 .\0000 1 2 1 d 8 ./remote-folder\0000 1 4 1 f 8 ./sibling\000'
+            printf '0 1 1 1 d 8 1700000000 .\0000 1 2 1 d 8 1700000000 ./remote-folder\0000 1 4 1 f 8 1700000000 ./sibling\000'
         fi
         exit 0 ;;
 esac
 test "${PWD##*/}" != remote-folder || exit 0
 for attempt in $(seq 100); do
     if test -f "$SYSWATCH_DISK_LAB/release"; then
-        printf '0 1 3 1 f 8 ./remote-folder/late-file\000'
+        printf '0 1 3 1 f 8 1700000000 ./remote-folder/late-file\000'
         exit 0
     fi
     sleep 0.05
