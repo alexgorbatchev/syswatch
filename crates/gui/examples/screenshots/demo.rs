@@ -362,9 +362,22 @@ fn processes(machine: &mut Machine, build: f32) {
         ("spotify", "/usr/bin/spotify", load(2.5, 380 * MIB)),
         ("pipewire", "/usr/bin/pipewire", load(1.5, 40 * MIB)),
         ("caddy", "/usr/bin/caddy", load(0.3, 48 * MIB)),
+        (
+            "syswatch-gui",
+            "/usr/bin/syswatch-gui",
+            load(2.1, 274 * MIB),
+        ),
     ] {
         machine.add(init, name, exe, &Place::nowhere(), used);
     }
+}
+
+/// PID of the example SysWatch process itself.
+pub fn self_pid(snap: &Snapshot) -> Option<u32> {
+    snap.procs
+        .iter()
+        .find(|process| process.name == "syswatch-gui")
+        .map(|process| process.pid)
 }
 
 /// A repository with worktrees, one of which is tested deep down.

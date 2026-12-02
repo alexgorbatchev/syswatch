@@ -292,3 +292,53 @@ fn a_host_is_its_readings_and_its_fullest_volume() {
     snap.disks.clear();
     assert_eq!(HostPanel::new(&snap, &history, 10).fullest, None);
 }
+
+#[test]
+fn self_use_formats_per_core_cpu_memory_tones_and_tooltip() {
+    let mut snap = snap(3);
+    snap.host.cpu_cores = 16;
+    snap.cpu.per_core = vec![10.0; 16];
+    let add = |snap: &mut Snapshot, pid: u32, cpu_pct: f32, mem_rss: u64| {
+        snap.procs.push(ProcTick {
+            pid,
+            name: "syswatch-gui".into(),
+            cpu_pct,
+            mem_rss,
+            ..Default::default()
+        });
+    };
+    add(&mut snap, 42, 2.34, 274 * (1 << 20));
+    add(&mut snap, 43, 18.5, 512 * (1 << 20));
+    add(&mut snap, 44, 32.0, 2 * GIB);
+
+    let idle = SelfUse::of(&snap, 42).expect("self process present");
+    assert_eq!(idle.cpu, "2.3%");
+    assert_eq!(idle.cpu_tone, Tone::Muted);
+    assert_eq!(idle.memory, "274.0 MB");
+    assert_eq!(idle.memory_tone, Tone::Muted);
+    assert_eq!(
+        idle.tip,
+        "SysWatch: 2.3% of one core\n0.1% of machine · 274.0 MB RSS"
+    );
+
+    let busy = SelfUse::of(&snap, 43).expect("busy process present");
+    assert_eq!(busy.cpu, "18.5%");
+    assert_eq!(busy.cpu_tone, Tone::Warn);
+    assert_eq!(busy.memory_tone, Tone::Muted);
+
+    let hot = SelfUse::of(&snap, 44).expect("hot process present");
+    assert_eq!(hot.cpu, "32.0%");
+    assert_eq!(hot.cpu_tone, Tone::Critical);
+    assert_eq!(hot.memory, "2.0 GB");
+    assert_eq!(hot.memory_tone, Tone::Memory);
+
+    assert_eq!(SelfUse::of(&snap, 999), None);
+
+    snap.host.cpu_cores = 0;
+    snap.cpu.per_core.clear();
+    let no_cores = SelfUse::of(&snap, 42).expect("still formats without core count");
+    assert_eq!(
+        no_cores.tip,
+        "SysWatch: 2.3% of one core\n274.0 MB resident memory"
+    );
+}

@@ -87,15 +87,33 @@ fn main() -> anyhow::Result<()> {
         Some(samples) => sampled(samples),
         None => (0..DEMO_SECONDS).map(demo::at).collect(),
     };
+    let own_pid = match live {
+        Some(_) => Some(std::process::id()),
+        None => taken.first().and_then(demo::self_pid),
+    };
     let mut far = taken.last().cloned().context("a sample")?;
     let full = &taken;
-    for snapshot in taken.clone() {
-        cx.update(|cx| monitor.update(cx, |monitor, cx| monitor.push(snapshot, cx)));
-    }
+    cx.update(|cx| {
+        monitor.update(cx, |monitor, cx| {
+            if let Some(pid) = own_pid {
+                monitor.track_self(pid);
+            }
+            for snapshot in taken.clone() {
+                monitor.push(snapshot, cx);
+            }
+        });
+    });
     // The last of them is enough for what is made of them.
     let taken = &taken[taken.len().saturating_sub(120)..];
     let past = cx.update(|cx| cx.new(|_| Monitor::default()));
-    cx.update(|cx| past.update(cx, |past, cx| example_past(taken, past, cx)));
+    cx.update(|cx| {
+        past.update(cx, |past, cx| {
+            if let Some(pid) = own_pid {
+                past.track_self(pid);
+            }
+            example_past(taken, past, cx);
+        })
+    });
     far.host.hostname = "web".into();
 
     let home = std::env::temp_dir().join(format!("syswatch-screenshots-{}", std::process::id()));
@@ -158,6 +176,9 @@ fn main() -> anyhow::Result<()> {
             cx.update(|cx| {
                 cx.new(|cx| {
                     let mut monitor = Monitor::default();
+                    if let Some(pid) = own_pid {
+                        monitor.track_self(pid);
+                    }
                     for snapshot in full.iter().cloned() {
                         monitor.push(snapshot, cx);
                     }
@@ -536,7 +557,13 @@ fn states() -> Vec<State> {
             "all-hosts-machines",
             dark,
             LARGE,
-            all_hosts(vec![Pick(1300., 22.)]),
+            all_hosts(vec![Pick(1110., 22.)]),
+        ),
+        (
+            "self-usage-tooltip",
+            dark,
+            LARGE,
+            vec![Point(1325., 22.), Rest],
         ),
         (
             "several",
@@ -604,12 +631,7 @@ fn states() -> Vec<State> {
             (640., 400.),
             vec![Run(Command::Settings)],
         ),
-        (
-            "history-range",
-            dark,
-            LARGE,
-            vec![Past, Pick(1135., 22.)],
-        ),
+        ("history-range", dark, LARGE, vec![Past]),
         (
             "history-point",
             dark,

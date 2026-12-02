@@ -13,7 +13,7 @@ use gpui::{Context, EventEmitter, Task};
 use syswatch_core::collect::{CollectorHandle, Probes, Snapshot};
 use syswatch_core::config::HistorySettings;
 use syswatch_core::history::History;
-use syswatch_core::panels::RowUse;
+use syswatch_core::panels::{RowUse, SelfUse};
 use syswatch_core::process_activity::Activity;
 use syswatch_core::process_tree::{ForestCache, RowKey};
 use syswatch_core::recording::Recording;
@@ -47,6 +47,8 @@ pub struct Monitor {
     receive: Vec<Task<()>>,
     terminations: Terminations,
     remote_terminations: VecDeque<Attempt>,
+    /// PID of the running SysWatch process when sampling this computer.
+    self_pid: Option<u32>,
 }
 
 /// The past, while it is shown.
@@ -108,8 +110,20 @@ impl Monitor {
         Self {
             source: Source::Local(collector),
             receive: vec![receive],
+            self_pid: Some(std::process::id()),
             ..Self::default()
         }
+    }
+
+    /// Identify the SysWatch process in synthetic snapshots for self-usage display.
+    pub fn track_self(&mut self, pid: u32) {
+        self.self_pid = Some(pid);
+    }
+
+    /// Current CPU and resident memory of the SysWatch process itself.
+    pub fn self_use(&self) -> Option<SelfUse> {
+        let pid = self.self_pid?;
+        SelfUse::of(self.latest.as_deref()?, pid)
     }
 
     /// Show another machine from now on, keeping what was measured before.

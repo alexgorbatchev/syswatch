@@ -19,6 +19,7 @@ mod menu;
 mod process_activity;
 mod sections;
 mod selection;
+mod self_use;
 mod sort;
 
 const GIB: u64 = 1024 * 1024 * 1024;

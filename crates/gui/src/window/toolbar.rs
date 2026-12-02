@@ -3,15 +3,18 @@
 use ely_core::buttons::{ButtonVariant, IconButton, SegmentedControl};
 use ely_core::data_display::{Badge, Tone as BadgeTone};
 use ely_core::menus::{DropdownMenu, Menu, MenuItem};
-use ely_core::primitives::IconName;
+use ely_core::primitives::{Icon, IconName, Tooltip};
 use ely_core::shell::{drag_region, WindowControls};
-use ely_core::theme::ActiveTheme as _;
+use ely_core::theme::{ActiveTheme as _, IconSize, TextSize};
 use gpui::{div, prelude::*, px, App, Context, Decorations, Entity, IntoElement, Pixels, Window};
+use syswatch_core::panels::SelfUse;
+use syswatch_core::tone::Tone;
 
 use super::{MainWindow, Shown};
 use crate::command::{Command, View, ADD_HOST_KEYS, SETTINGS_KEYS};
 use crate::components::note;
 use crate::layout::TOOLBAR;
+use crate::theme::tone;
 
 /// Whether the app draws its own minimize, maximize and close buttons. macOS
 /// draws its own over the toolbar; a Linux window manager may draw a title bar.
@@ -21,8 +24,10 @@ fn draws_controls(window: &Window) -> bool {
 
 /// Narrower windows leave out the uptime.
 const ROOM_FOR_UPTIME: Pixels = px(1120.);
+/// Very narrow windows leave out SysWatch's own resource readout.
+const ROOM_FOR_SELF: Pixels = px(760.);
 /// How much of a machine's name is shown from each width on.
-const NAMES: [(Pixels, usize); 2] = [(ROOM_FOR_UPTIME, 28), (px(760.), 16)];
+const NAMES: [(Pixels, usize); 2] = [(ROOM_FOR_UPTIME, 28), (ROOM_FOR_SELF, 16)];
 const SHORTEST_NAME: usize = 9;
 
 /// The machines that can be shown.
@@ -143,6 +148,7 @@ pub(super) fn toolbar(
         None => shown.uptime,
     };
     let uptime = said.filter(|_| width >= ROOM_FOR_UPTIME);
+    let self_use = shown.self_use.filter(|_| width >= ROOM_FOR_SELF);
     let (icon, tip) = if paused {
         (IconName::Play, "Resume (P)")
     } else {
@@ -200,7 +206,64 @@ pub(super) fn toolbar(
                         .on_click(move |_, window, cx| shortcuts(window, cx)),
                 ),
         )
+        .children(self_use.map(|usage| self_usage(usage, cx)))
         .children(controls)
+}
+
+fn self_usage(usage: SelfUse, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let subtle = theme.colors.fg_subtle;
+    let color = |on: Tone| match on {
+        Tone::Muted => subtle,
+        on => tone(on, &theme.colors),
+    };
+    let tip = usage.tip;
+    div()
+        .id("self-usage")
+        .debug_selector(|| "self-usage".into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .h(px(24.))
+        .pl_2p5()
+        .pr_1()
+        .border_l_1()
+        .border_color(theme.colors.border)
+        .whitespace_nowrap()
+        .text_size(theme.text_size(TextSize::Xs))
+        .occlude()
+        .tooltip(Tooltip::rich(move |_, cx| {
+            div()
+                .debug_selector(|| "self-usage-tip".into())
+                .font_family(cx.theme().font_family.clone())
+                .flex()
+                .flex_col()
+                .children(tip.lines().map(|line| div().child(line.to_owned())))
+                .into_any_element()
+        }))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_color(color(usage.cpu_tone))
+                .child(Icon::new(IconName::Cpu).size(IconSize::Xs).color(subtle))
+                .child(usage.cpu),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_color(color(usage.memory_tone))
+                .child(
+                    Icon::new(IconName::MemoryStick)
+                        .size(IconSize::Xs)
+                        .color(subtle),
+                )
+                .child(usage.memory),
+        )
 }
 
 fn cut(name: &str, most: usize) -> String {

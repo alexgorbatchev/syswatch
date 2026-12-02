@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 20:32
+last_modified: 2026-12-01 21:12
 status: current
 ---
 
@@ -41,8 +41,11 @@ labels do not fit.
 
 Colours follow the system's light or dark appearance. The toolbar is the window's
 title bar on macOS and on Linux where the app may draw its own; other Linux window
-managers add theirs above it. Windows under 1120 pixels wide leave out
-the uptime.
+managers add theirs above it. The top-right corner of the toolbar shows SysWatch's
+own CPU usage (share of one core, warning from 10% and red from 30%) and resident
+memory on this computer, even while viewing another host or the past; hovering it
+also tells the whole-machine CPU share. Windows under 1120 pixels wide leave out
+the uptime, and windows under 760 pixels wide leave out the self-usage readout.
 
 | Shortcut | Action |
 | :--- | :--- |

@@ -39,6 +39,7 @@ use gpui::{
 };
 use syswatch_core::fleet::Subject as AcrossHosts;
 use syswatch_core::format;
+use syswatch_core::panels::SelfUse;
 use syswatch_core::process_tree::Step;
 use syswatch_core::remote::{Host, Status};
 use syswatch_core::signal::Signal;
@@ -78,6 +79,8 @@ pub struct MainWindow {
     toaster: Entity<Toaster>,
     /// Whether a dialog was over the window at the last frame.
     covered: bool,
+    /// Last displayed self CPU/memory readout from this computer.
+    self_use: Option<SelfUse>,
     focus: FocusHandle,
 }
 
@@ -130,6 +133,8 @@ struct Shown {
     hosts: Vec<(String, bool)>,
     /// Every machine is shown: how many there are and how many are measured.
     all: Option<(usize, usize)>,
+    /// What this SysWatch process itself uses on this computer.
+    self_use: Option<SelfUse>,
 }
 
 impl MainWindow {
@@ -195,6 +200,7 @@ impl MainWindow {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let here = Self::machine(None, monitor, &preferences, cx);
+        let self_use = here.monitor.read(cx).self_use();
         Self {
             machines: vec![here],
             shown: 0,
@@ -207,6 +213,7 @@ impl MainWindow {
             secret: None,
             toaster,
             covered: false,
+            self_use,
             focus,
         }
     }
@@ -257,13 +264,19 @@ impl MainWindow {
     }
 
     /// The toolbar names the machine once it is known, and shows a pause. Readings
-    /// of one that is not shown change nothing.
+    /// of one that is not shown change nothing, except this app's own readout.
     fn changed(&mut self, monitor: &Entity<Monitor>, cx: &mut Context<Self>) {
         let Some(at) = self.machines.iter().position(|m| m.monitor == *monitor) else {
             return;
         };
         let standing = monitor.read(cx).standing();
-        if at == self.shown || standing != self.machines[at].standing {
+        let self_changed = at == 0 && {
+            let now = monitor.read(cx).self_use();
+            let changed = now != self.self_use;
+            self.self_use = now;
+            changed
+        };
+        if at == self.shown || standing != self.machines[at].standing || self_changed {
             self.machines[at].standing = standing;
             cx.notify();
         }
@@ -870,6 +883,7 @@ impl MainWindow {
                 .iter()
                 .map(|host| (host.name.clone(), machine.is(&host.name)))
                 .collect(),
+            self_use: self.machines[0].monitor.read(cx).self_use(),
         }
     }
 
