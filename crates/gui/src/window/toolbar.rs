@@ -1,13 +1,14 @@
 //! The window's title bar: views, the machine and controls.
 
-use ely_core::buttons::{IconButton, SegmentedControl};
+use ely_core::buttons::{IconButton, ToggleButton, ToggleItem};
 use ely_core::data_display::{Badge, Tone as BadgeTone};
 use ely_core::menus::{DropdownMenu, Menu, MenuItem};
 use ely_core::primitives::{Icon, IconName, Tooltip};
 use ely_core::shell::{drag_region, WindowControls};
-use ely_core::theme::{ActiveTheme as _, IconSize, Radius, TextSize};
+use ely_core::theme::{ActiveTheme as _, ControlSize, IconSize, Radius, TextSize};
 use gpui::{
-    div, prelude::*, px, rems, App, Context, Decorations, Entity, IntoElement, Pixels, Window,
+    container_query, div, prelude::*, px, rems, App, Context, Decorations, Entity, IntoElement,
+    Pixels, Window,
 };
 use syswatch_core::panels::SelfUse;
 use syswatch_core::tone::Tone;
@@ -113,25 +114,8 @@ pub(super) fn toolbar(
             main.update(cx, |main, cx| main.run(command, window, cx));
         }
     };
-    let show = main.clone();
-    // One machine is all there is otherwise.
     let several = shown.all.is_some() || !shown.hosts.is_empty();
-    // Reserve room for the full labels even while the strip shows just icons.
-    // Otherwise its compact intrinsic width keeps it compact after the window grows.
-    let views_width = rems(if several { 44. } else { 37.5 });
-    let views = several
-        .then_some(View::AllHosts)
-        .into_iter()
-        .chain(View::ALL)
-        .fold(
-            SegmentedControl::new("views", view.title()),
-            |views, view| views.segment(view.title(), view.title(), Some(view.icon())),
-        )
-        .on_change(move |title, window, cx| {
-            if let Some(view) = View::from_title(title) {
-                show.update(cx, |main, cx| main.run(Command::Show(view), window, cx));
-            }
-        });
+    let views = view_buttons(view, several, main.clone(), cx);
     let width = window.viewport_size().width;
     let shown_name = match shown.all {
         Some(_) => View::AllHosts.title().to_owned(),
@@ -188,19 +172,13 @@ pub(super) fn toolbar(
                 .bg(theme.colors.sunken)
                 .border_1()
                 .border_color(theme.colors.border)
+                .p_0p5()
                 .occlude()
-                .child(
-                    div()
-                        .w(views_width)
-                        .min_w_0()
-                        .m(-theme.hairline())
-                        .child(views),
-                )
+                .child(views)
                 .child(
                     div()
                         .debug_selector(|| "machines".into())
                         .flex_none()
-                        .mx_0p5()
                         .child(machine),
                 ),
         )
@@ -236,6 +214,50 @@ pub(super) fn toolbar(
                 ),
         )
         .children(controls)
+}
+
+/// Choose labels from the space left by the host and status controls.
+fn view_buttons(
+    active: View,
+    several: bool,
+    main: Entity<MainWindow>,
+    cx: &App,
+) -> impl IntoElement {
+    let labeled_width = rems(if several { 43. } else { 36.5 });
+    container_query(move |size, window, _| {
+        let labels = size.width >= labeled_width.to_pixels(window.rem_size());
+        let buttons = several
+            .then_some(View::AllHosts)
+            .into_iter()
+            .chain(View::ALL)
+            .map(|view| {
+                let main = main.clone();
+                let title = view.title();
+                let item = ToggleItem::new(title).icon(view.icon());
+                let item = if labels {
+                    item.label(title)
+                } else {
+                    item.tooltip(title)
+                };
+                let button = ToggleButton::new(title, item, view == active).on_toggle(
+                    move |on, window, cx| {
+                        if on {
+                            main.update(cx, |main, cx| main.run(Command::Show(view), window, cx));
+                        }
+                    },
+                );
+                div().flex().flex_col().flex_auto().child(button)
+            });
+        div()
+            .when(labels, |row| row.debug_selector(|| "labeled-views".into()))
+            .size_full()
+            .flex()
+            .items_center()
+            .children(buttons)
+    })
+    .w(labeled_width)
+    .min_w_0()
+    .h(cx.theme().control_height(ControlSize::default()))
 }
 
 /// A line between groups of the toolbar.

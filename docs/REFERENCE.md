@@ -135,7 +135,8 @@ signalled while it is not connected.
 ## Other computers
 
 The computer menu sits immediately after Processes in the toolbar’s view button
-group. It shows this computer and the saved hosts. Choosing a host connects to it,
+group. One border surrounds the whole group, and the menu button is the same
+height as the views. It shows this computer and the saved hosts. Choosing a host connects to it,
 and it stays connected while others are shown. Each computer keeps its own history,
 selection and pause. A bar over the views names the host they are
 of, with its system, uptime and whether it is measured by SysWatch or with the host's

@@ -37,10 +37,13 @@ fn self_usage_shows_beside_uptime_updates_across_views_and_hides_when_narrow(
     let group = cx
         .debug_bounds("toolbar-navigation")
         .expect("navigation group");
-    let processes = cx.debug_bounds("segment Processes").expect("last view");
+    let processes = cx.debug_bounds("toggle Processes").expect("last view");
     assert!(group.contains(&machines.center()));
-    assert!(processes.right() <= machines.left());
-    assert!(machines.left() - processes.right() <= px(8.));
+    assert_eq!(
+        processes.right(),
+        machines.left(),
+        "adjacent buttons in one group"
+    );
     assert_eq!(machines.top(), processes.top());
     assert_eq!(machines.bottom(), processes.bottom());
     assert!(usage.left() - group.right() > px(100.));

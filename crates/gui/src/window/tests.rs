@@ -318,9 +318,9 @@ fn every_view_shows_by_key_and_by_toolbar(cx: &mut TestAppContext) {
         assert_eq!(shown(&view, cx), View::Overview);
     }
     for (expected, segment) in [
-        (View::Disk, "segment Disk"),
-        (View::Processes, "segment Processes"),
-        (View::Overview, "segment Overview"),
+        (View::Disk, "toggle Disk"),
+        (View::Processes, "toggle Processes"),
+        (View::Overview, "toggle Overview"),
     ] {
         let segment = cx.debug_bounds(segment).expect(segment);
         cx.simulate_click(segment.center(), Modifiers::none());

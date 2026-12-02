@@ -1045,6 +1045,12 @@ fn states() -> Vec<State> {
             vec![Host("web", live(true), true)],
         ),
         (
+            "toolbar-long-host",
+            dark,
+            LARGE,
+            vec![Measured("ci-runner-long-name", 4)],
+        ),
+        (
             "host-lost",
             light,
             LARGE,

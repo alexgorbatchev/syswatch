@@ -310,7 +310,7 @@ fn rows_are_pressed_and_have_a_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_toolbar_shows_all_hosts_once_there_are_any(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(1)));
-    assert!(cx.debug_bounds("segment All Hosts").is_none());
+    assert!(cx.debug_bounds("toggle All Hosts").is_none());
     click_on("machines", cx);
     assert!(item("All Hosts", cx).is_none());
     cx.simulate_keystrokes("escape");
@@ -319,7 +319,7 @@ fn the_toolbar_shows_all_hosts_once_there_are_any(cx: &mut TestAppContext) {
         hosts.add(vec![Host::alias("web")], cx).unwrap()
     });
     cx.run_until_parked();
-    click_on("segment All Hosts", cx);
+    click_on("toggle All Hosts", cx);
     assert_eq!(shown(&view, cx), View::AllHosts);
     click_on("machines", cx);
     assert!(item("Connect", cx).is_none(), "of which one");

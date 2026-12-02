@@ -735,7 +735,7 @@ exec "$here/collector-ssh" "$@"
 #[gpui::test]
 fn narrow_windows_keep_the_machine_menu(cx: &mut TestAppContext) {
     let lab = Lab::new(CONFIG);
-    let (_, _, cx) = lab.open(cx);
+    let (view, _, cx) = lab.open(cx);
     for (width, height, labels_fit) in [
         (1400., 940., true),
         (900., 700., true),
@@ -744,14 +744,16 @@ fn narrow_windows_keep_the_machine_menu(cx: &mut TestAppContext) {
     ] {
         cx.simulate_resize(size(px(width), px(height)));
         cx.run_until_parked();
-        // The view strip uses the measured width on the frame after a resize.
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
         assert_eq!(
-            cx.debug_bounds("segment-label Processes").is_some(),
+            cx.debug_bounds("labeled-views").is_some(),
             labels_fit,
             "{width}"
         );
+        let disk = cx.debug_bounds("toggle Disk").unwrap();
+        let processes = cx.debug_bounds("toggle Processes").unwrap();
+        assert!((disk.right() - processes.left()).abs() <= px(1.));
+        cx.simulate_click(processes.center(), Modifiers::none());
+        assert_eq!(shown(&view, cx), View::Processes);
         let bounds = cx.debug_bounds("machines").expect("the machine menu");
         assert!(bounds.right() < px(width), "{width}: {bounds:?}");
         assert!(bounds.size.width > px(60.), "{width}: it names the machine");
