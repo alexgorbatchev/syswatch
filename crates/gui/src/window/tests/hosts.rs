@@ -595,12 +595,17 @@ fn disk_space_uses_the_remote_home_after_an_ssh_prompt(cx: &mut TestAppContext) 
     lab.write(
         "find",
         r#"#!/bin/sh
-case "$*" in *-prune*) exit 0 ;; esac
-if test "${PWD##*/}" = remote-folder; then
-    printf '0 1 2 1 d 8 .\0000 1 3 1 f 8 ./late-file\000'
-    exit 0
-fi
-printf '0 1 1 1 d 8 .\0000 1 2 1 d 8 ./remote-folder\000'
+case "$*" in
+    '. -prune -printf ') exit 0 ;;
+    *-prune*)
+        if test "${PWD##*/}" = remote-folder; then
+            printf '0 1 2 1 d 8 .\0000 1 3 1 f 8 ./late-file\000'
+        else
+            printf '0 1 1 1 d 8 .\0000 1 2 1 d 8 ./remote-folder\0000 1 4 1 f 8 ./sibling\000'
+        fi
+        exit 0 ;;
+esac
+test "${PWD##*/}" != remote-folder || exit 0
 for attempt in $(seq 100); do
     if test -f "$SYSWATCH_DISK_LAB/release"; then
         printf '0 1 3 1 f 8 ./remote-folder/late-file\000'
@@ -660,7 +665,7 @@ exec "$here/collector-ssh" "$@"
     press("prompt-ok", cx);
     answer.join().unwrap();
     wait("remote disk usage", cx, |cx| {
-        cx.debug_bounds("space-directory").is_some()
+        cx.debug_bounds("space-directory").is_some() && cx.debug_bounds("space-file").is_some()
     });
     assert!(cx.debug_bounds("space-cancel").is_some());
     assert!(!covered(&view, cx));

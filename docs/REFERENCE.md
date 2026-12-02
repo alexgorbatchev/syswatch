@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 23:26
+last_modified: 2026-12-01 23:48
 status: current
 ---
 
@@ -223,8 +223,9 @@ on each computer.
 Open **Disk → Analyze space** on a local or SSH host and press **Scan**.
 The folder starts at `~`, the home directory of the account running the scan.
 Enter an absolute path or a path beginning with `~/` to inspect another
-folder. The map and list update as the scan finds entries. Each folder's
-size includes its descendants. Click a folder in the map or list to scan its
+folder. The list shows immediate children first. The map and list update as
+the scan adds bytes from deeper entries. Each folder's size includes its
+descendants. Click a folder in the map or list to scan its
 own contents. **Up** scans the parent again, and **Disk activity** returns to
 the charts.
 

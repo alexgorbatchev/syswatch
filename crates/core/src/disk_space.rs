@@ -1,6 +1,6 @@
 //! On-demand, allocated usage for one directory on one machine.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, ReadDir};
 use std::io::{self, BufRead, BufReader, Read};
@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::collect::scrubbed;
@@ -22,6 +23,7 @@ const BATCH_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_BATCH: usize = 4096;
 const MAX_RECORD: u64 = 64 * 1024;
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(600);
+const LOCAL_WORKERS: usize = 4;
 
 #[derive(Debug, Default)]
 pub struct Usage {
@@ -165,6 +167,18 @@ struct Blocks {
     count: u64,
 }
 
+impl From<fs::Metadata> for Blocks {
+    fn from(meta: fs::Metadata) -> Self {
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            links: meta.nlink(),
+            directory: meta.is_dir(),
+            count: meta.blocks(),
+        }
+    }
+}
+
 impl<Publish: FnMut(Update)> Rollup<Publish> {
     fn new(publish: Publish) -> Self {
         Self {
@@ -245,6 +259,22 @@ impl<Publish: FnMut(Update)> Rollup<Publish> {
         self.changed = true;
     }
 
+    fn grow(&mut self, row: usize, device: u64, batch: LocalBatch) {
+        let mut blocks = batch.blocks;
+        for (inode, count) in batch.links {
+            if self.links.insert((device, inode)) {
+                blocks = blocks.saturating_add(count);
+            }
+        }
+        let bytes = blocks.saturating_mul(512);
+        let total = self.update.growth.entry(row).or_default();
+        *total = total.saturating_add(bytes);
+        self.update.bytes = self.update.bytes.saturating_add(bytes);
+        self.update.partial |= batch.partial;
+        self.changed = true;
+        self.publish_due();
+    }
+
     fn publish_due(&mut self) {
         if self.last_batch.elapsed() >= BATCH_INTERVAL {
             self.flush();
@@ -273,6 +303,15 @@ fn cancelled() -> io::Error {
 }
 
 pub fn local(scope: &Path, stop: &AtomicBool, publish: impl FnMut(Update)) -> io::Result<()> {
+    local_with_workers(scope, stop, LOCAL_WORKERS, publish)
+}
+
+fn local_with_workers(
+    scope: &Path,
+    stop: &AtomicBool,
+    workers: usize,
+    publish: impl FnMut(Update),
+) -> io::Result<()> {
     let root = match scope {
         scope if scope.is_absolute() => scope.to_owned(),
         scope => dirs::home_dir()
@@ -280,50 +319,187 @@ pub fn local(scope: &Path, stop: &AtomicBool, publish: impl FnMut(Update)) -> io
             .join(home_suffix(scope)?),
     };
     let root = root.canonicalize()?;
+    let blocks = Blocks::from(fs::symlink_metadata(&root)?);
+    let device = blocks.device;
     let mut rollup = Rollup::new(publish);
-    let mut stack: Vec<ReadDir> = Vec::new();
-    let mut next = Some(root.clone());
-    while let Some(path) = next.take() {
+    rollup.add(Path::new("."), blocks)?;
+    let mut branches = Vec::new();
+    for entry in fs::read_dir(root)? {
         if stop.load(Ordering::Relaxed) {
             return Err(cancelled());
         }
-        let metadata = fs::symlink_metadata(&path);
-        match metadata {
-            Ok(meta) => {
-                let relative =
-                    PathBuf::from(".").join(path.strip_prefix(&root).map_err(io::Error::other)?);
-                let blocks = Blocks {
-                    device: meta.dev(),
-                    inode: meta.ino(),
-                    links: meta.nlink(),
-                    directory: meta.is_dir(),
-                    count: meta.blocks(),
-                };
-                if rollup.add(&relative, blocks)? && meta.is_dir() {
-                    match fs::read_dir(&path) {
-                        Ok(children) => stack.push(children),
-                        Err(error) if path == root => return Err(error),
-                        Err(_) => rollup.partial(),
-                    }
-                }
-            }
-            Err(error) if path == root => return Err(error),
-            Err(_) => rollup.partial(),
-        }
-        while let Some(children) = stack.last_mut() {
-            match children.next() {
-                Some(Ok(child)) => {
-                    next = Some(child.path());
-                    break;
-                }
-                Some(Err(_)) => rollup.partial(),
-                None => {
-                    stack.pop();
-                }
-            }
+        let Ok(entry) = entry else {
+            rollup.partial();
+            continue;
+        };
+        let Ok(meta) = entry.metadata() else {
+            rollup.partial();
+            continue;
+        };
+        let row = rollup.children;
+        let directory = meta.is_dir();
+        if rollup.add(&Path::new(".").join(entry.file_name()), meta.into())? && directory {
+            branches.push((row, entry.path()));
         }
     }
-    rollup.finish()
+    rollup.flush();
+    if workers <= 1 || branches.is_empty() {
+        for (row, path) in &branches {
+            walk_branch(path, device, stop, Some, |batch| {
+                rollup.grow(*row, device, batch)
+            });
+        }
+    } else {
+        let work = WalkQueue {
+            state: Mutex::new(WalkState {
+                pending: branches.into(),
+                active: 0,
+            }),
+            ready: Condvar::new(),
+            ahead: workers * 2,
+        };
+        std::thread::scope(|scope| {
+            let (send, receive) = mpsc::sync_channel(workers);
+            for _ in 0..workers {
+                let send = send.clone();
+                let work = &work;
+                scope.spawn(move || {
+                    while let Some((row, path)) = work.take(stop) {
+                        walk_branch(
+                            &path,
+                            device,
+                            stop,
+                            |path| work.share(row, path),
+                            |batch| {
+                                let _ = send.send((row, batch));
+                            },
+                        );
+                        work.done();
+                    }
+                });
+            }
+            drop(send);
+            for (row, batch) in receive {
+                rollup.grow(row, device, batch);
+            }
+        });
+    }
+    rollup.finish()?;
+    if stop.load(Ordering::Relaxed) {
+        return Err(cancelled());
+    }
+    Ok(())
+}
+
+struct WalkQueue {
+    state: Mutex<WalkState>,
+    ready: Condvar,
+    ahead: usize,
+}
+
+struct WalkState {
+    pending: VecDeque<(usize, PathBuf)>,
+    active: usize,
+}
+
+impl WalkQueue {
+    fn take(&self, stop: &AtomicBool) -> Option<(usize, PathBuf)> {
+        let mut state = self.state.lock().unwrap();
+        while !stop.load(Ordering::Relaxed) {
+            if let Some(job) = state.pending.pop_front() {
+                state.active += 1;
+                return Some(job);
+            }
+            if state.active == 0 {
+                break;
+            }
+            state = self.ready.wait(state).unwrap();
+        }
+        None
+    }
+
+    // Return the path for inline traversal if the other workers have enough
+    // jobs already. A deep or wide directory cannot create an unbounded queue.
+    fn share(&self, row: usize, path: PathBuf) -> Option<PathBuf> {
+        let mut state = self.state.lock().unwrap();
+        if state.pending.len() >= self.ahead {
+            return Some(path);
+        }
+        state.pending.push_back((row, path));
+        self.ready.notify_one();
+        None
+    }
+
+    fn done(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.active -= 1;
+        if state.active == 0 {
+            self.ready.notify_all();
+        }
+    }
+}
+
+#[derive(Default)]
+struct LocalBatch {
+    blocks: u64,
+    links: Vec<(u64, u64)>,
+    partial: bool,
+}
+
+fn walk_branch(
+    path: &Path,
+    device: u64,
+    stop: &AtomicBool,
+    mut share: impl FnMut(PathBuf) -> Option<PathBuf>,
+    mut publish: impl FnMut(LocalBatch),
+) {
+    let Ok(root) = fs::read_dir(path) else {
+        publish(LocalBatch {
+            partial: true,
+            ..LocalBatch::default()
+        });
+        return;
+    };
+    let mut stack: Vec<ReadDir> = vec![root];
+    let mut batch = LocalBatch::default();
+    let mut start = Instant::now();
+    let mut count = 0;
+    while let Some(children) = stack.last_mut() {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        match children.next() {
+            Some(Ok(entry)) => match entry.metadata() {
+                Ok(meta) if meta.dev() != device => {}
+                Ok(meta) if meta.is_dir() => {
+                    batch.blocks = batch.blocks.saturating_add(meta.blocks());
+                    if let Some(path) = share(entry.path()) {
+                        match fs::read_dir(path) {
+                            Ok(children) => stack.push(children),
+                            Err(_) => batch.partial = true,
+                        }
+                    }
+                }
+                Ok(meta) if meta.nlink() > 1 => batch.links.push((meta.ino(), meta.blocks())),
+                Ok(meta) => batch.blocks = batch.blocks.saturating_add(meta.blocks()),
+                Err(_) => batch.partial = true,
+            },
+            Some(Err(_)) => batch.partial = true,
+            None => {
+                stack.pop();
+                continue;
+            }
+        }
+        count += 1;
+        if count == MAX_BATCH || (count % 64 == 0 && start.elapsed() >= BATCH_INTERVAL) {
+            publish(std::mem::take(&mut batch));
+            start = Instant::now();
+            count = 0;
+        }
+    }
+    if count != 0 {
+        publish(batch);
+    }
 }
 
 pub fn ssh(
@@ -456,6 +632,7 @@ fn receive_scan(
                 }
                 return rollup.finish();
             }
+            Ok(record) if open && record == b"children" => rollup.flush(),
             Ok(record) if open => {
                 last_record = Instant::now();
                 let (path, blocks) = parse(record)?;
