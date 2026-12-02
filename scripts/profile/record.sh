@@ -3,9 +3,10 @@
 #
 #   record.sh <binary> <seconds> <display-number> <out> [fp|dwarf]
 #
-# Opens the app as idle.sh does, records it with perf after 15 s, and writes
-# <out>.data and <out>.stacks.txt, which the Python scripts beside this one
-# read. Prints the samples of each thread with its number.
+# Opens the app on a private Xvfb display with an empty configuration, records
+# it with perf after 15 s, and writes <out>.data and <out>.stacks.txt, which
+# the Python scripts beside this one read. Prints the samples of each thread
+# with its number.
 #
 # `fp` (the default) follows frame pointers and needs a binary built with them;
 # AGENTS.md beside this script tells how. `dwarf` works on any binary with

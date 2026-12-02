@@ -3,7 +3,7 @@
     stages.py <out.stacks.txt> <thread> <ms-a-second>
 
 <thread> is the main thread's number, which record.sh prints, and <ms-a-second>
-what idle.sh measured for it (1.4% of one core is 14). A sample counts for the
+what measure.py measured for it (1.4% of one core is 14). A sample counts for the
 first stage below that its stack names. One that names none, because a library
 without frame pointers cut the stack, counts for the file it is in: the GPU
 driver, the C library and the clock among them.

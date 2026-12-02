@@ -48,9 +48,15 @@ coverage: core::coverage terminal::coverage gui::coverage profiling::coverage
 # Measure what the app costs while idle, and fail over a budget
 profile: profiling::run
 
-# Measure idle RSS of the Linux release app and fail above 100 MB
+# Measure idle CPU and RSS of the release app and fail above 100 MB
+[linux]
 idle-memory: gui::build
-    xvfb-run -a -s '-screen 0 1600x1000x24' scripts/profile/idle-memory.sh bin/syswatch-gui
+    python3 -I scripts/profile/measure.py --mode xvfb --screen 1600x1000x24 --isolate-env --ready-window '"SysWatch":' --warmup 60 --duration 40 --interval 1 --memmap --max-rss 100MB -- bin/syswatch-gui
+
+# Measure idle CPU and RSS of the release app and fail above 100 MB
+[macos]
+idle-memory: gui::build
+    python3 -I scripts/profile/measure.py --mode plain --isolate-env --warmup 60 --duration 40 --interval 1 --memmap --max-rss 100MB -- bin/syswatch-gui
 
 # Take the pictures of a made-up computer that the README shows
 snaps:

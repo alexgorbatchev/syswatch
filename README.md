@@ -42,7 +42,7 @@
 - Reading other users' processes depends on your permissions. Missing details stay blank rather than estimated.
 - Hosts need nothing installed: the commands they already have measure them, over the one SSH connection. For temperatures, fans and power, and full detail on a Mac, the app can install its own copy in `~/.cache/syswatch` there, and keeps it the same as the app.
 - The past is kept in memory alone and never written to disk. The settings choose how much of it, and estimate the memory that takes.
-- With the overview open and no input, a Linux release build measured **2.9% of one CPU core** and **287 MB (274 MiB) peak resident RAM**. The [measurement](scripts/profile/idle-memory.sh) used default settings under Xvfb and sampled for 40 seconds after a 60-second warm-up. The graphics driver, number of processes and amount of retained history affect the result. Run `just idle-memory` on Linux to check the 100 MB gate.
+- With the overview open and no input, a Linux release build measured **2.9% of one CPU core** and **287 MB (274 MiB) peak resident RAM**. The [measurement](scripts/profile/measure.py) used default settings under Xvfb and sampled for 40 seconds after a 60-second warm-up. The graphics driver, number of processes and amount of retained history affect the result. Run `just idle-memory` to check the 100 MB gate.
 - Configuration is in `~/.config/syswatch`, or `$XDG_CONFIG_HOME/syswatch`, on every platform: `settings.json` and `hosts.json`. Passwords and passphrases are never saved.
 - `syswatch` writes results to stdout and errors to stderr. It exits `0` on success, `1` on failure and `2` on invalid arguments.
 
