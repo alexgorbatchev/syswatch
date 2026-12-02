@@ -8,7 +8,7 @@ use ely_core::primitives::lent;
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
 use gpui::{
     div, point, prelude::*, px, AnyElement, App, Axis, Context, Div, Entity, EventEmitter, Hsla,
-    Pixels, Point, Render, ScrollStrategy, SharedString, StyledText, TextRun,
+    Pixels, Point, Render, ScrollStrategy, SharedString, StyledText, Task, TextRun,
     UniformListScrollHandle, Window,
 };
 use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, Sections as Headers, TreeRow};
@@ -88,6 +88,7 @@ pub struct Processes {
     finder: Option<Finder<RowKey>>,
     preferences: Entity<Preferences>,
     trail: details::Trail<RowKey>,
+    activity_wake: Option<Task<()>>,
 }
 
 /// What rows are in the order of while they are not to move.
@@ -168,6 +169,7 @@ impl Processes {
             finder: None,
             preferences,
             trail: details::Trail::default(),
+            activity_wake: None,
         };
         this.refresh(cx);
         this
@@ -565,12 +567,35 @@ impl Processes {
     fn tree(&mut self, width: Pixels, window: &Window, cx: &mut Context<Self>) -> ColumnTree {
         let sections = Rc::new(self.sections(window, cx));
         let (lines, tints) = (sections.clone(), sections.clone());
-        let monitor = self.monitor.read(cx);
-        let activity =
-            (monitor.look().is_none() && monitor.activity().is_some()).then(|| Tint::new(cx));
+        let headers = self.headers();
+        let now = cx.background_executor().now();
+        let (activity, next_wake) = {
+            let monitor = self.monitor.read(cx);
+            let active = monitor
+                .look()
+                .is_none()
+                .then(|| monitor.activity())
+                .flatten();
+            let tint = active.is_some().then(|| Tint::new(cx));
+            let delay = (!cx.reduce_motion())
+                .then_some(active)
+                .flatten()
+                .and_then(|activity| {
+                    let visible = process_activity::visible_rows(
+                        &self.scroll,
+                        &headers,
+                        self.table.rows.len(),
+                    );
+                    self.table.rows[visible]
+                        .iter()
+                        .filter_map(|row| activity.pulse(row.activity_key())?.next_step(now))
+                        .min()
+                });
+            (tint, delay)
+        };
+        self.activity_wake = process_activity::wake(next_wake, cx);
         let (hovered, hover) = (self.table.clone(), cx.entity());
         let (titled, title_hover) = (self.table.clone(), cx.entity());
-        let headers = self.headers();
         let bar = section::bar(&headers);
         let colors = cx.theme().colors.clone();
         let quiet = colors.fg_subtle;
@@ -650,9 +675,9 @@ impl Processes {
                 };
                 lines.header(row, held, rules.clone(), hover, cx)
             })
-            .behind(move |row, window, cx| {
+            .behind(move |row, _, cx| {
                 let section = tints.tint(row, cx);
-                let level = backgrounds.activity(row, window, cx);
+                let level = backgrounds.activity(row, cx);
                 process_activity::background(row, level, section, cx)
             })
             .on_hover(move |row, over, _, cx| {
@@ -664,7 +689,7 @@ impl Processes {
                     cx.notify();
                 });
             })
-            .cell(move |row, column, window, cx| cells.cell(row, column, window, cx))
+            .cell(move |row, column, _, cx| cells.cell(row, column, cx))
             .selected(self.table.selected)
             .also_selected(move |row| chosen.contains(&row))
             .row_height(ROW)
@@ -853,12 +878,12 @@ struct Painter {
 }
 
 impl Painter {
-    fn activity(&self, row: usize, window: &Window, cx: &App) -> f32 {
+    fn activity(&self, row: usize, cx: &App) -> f32 {
         let Some(tint) = &self.activity else {
             return 0.;
         };
         self.monitor.read(cx).activity().map_or(0., |activity| {
-            tint.strength(activity, self.table.rows[row].activity_key(), window)
+            tint.strength(activity, self.table.rows[row].activity_key())
         })
     }
 
@@ -882,7 +907,7 @@ impl Painter {
             .into_any_element()
     }
 
-    fn cell(&self, at: usize, column: usize, window: &Window, cx: &App) -> AnyElement {
+    fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
         let (cell, width) = self.cells[column];
         let body = match cell.text(row) {
@@ -897,7 +922,7 @@ impl Painter {
                     .child(content)
             }
             None if matches!(cell, Cell::Age | Cell::End) => div(),
-            None => return self.line(at, cell, window, cx),
+            None => return self.line(at, cell, cx),
         };
         if cell.divided() {
             let charted = self.charts && matches!(cell, Cell::Cpu | Cell::Memory);
@@ -910,7 +935,7 @@ impl Painter {
     }
 
     /// What a row used over time.
-    fn line(&self, at: usize, cell: Cell, window: &Window, cx: &App) -> AnyElement {
+    fn line(&self, at: usize, cell: Cell, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
         let monitor = self.monitor.read(cx);
         let history = monitor.charts();
@@ -925,7 +950,7 @@ impl Painter {
         let emphasis = if self.table.chosen.contains(&at) {
             1.
         } else {
-            self.activity(at, window, cx).abs()
+            self.activity(at, cx).abs()
         };
         row_line(series, on, hue, emphasis, &self.colors)
     }

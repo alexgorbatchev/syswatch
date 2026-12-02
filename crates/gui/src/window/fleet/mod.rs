@@ -78,6 +78,7 @@ pub struct Fleet {
     finder: Option<Finder<Key>>,
     preferences: Entity<Preferences>,
     trail: details::Trail<Key>,
+    activity_wake: Option<Task<()>>,
 }
 
 impl EventEmitter<Asked> for Fleet {}
@@ -121,6 +122,7 @@ impl Fleet {
             finder: None,
             preferences,
             trail: details::Trail::default(),
+            activity_wake: None,
         }
     }
 
@@ -132,6 +134,9 @@ impl Fleet {
     /// Show these machines, or be off screen.
     pub(super) fn show(&mut self, members: Option<Vec<Member>>, cx: &mut Context<Self>) {
         self.active = members.is_some();
+        if !self.active {
+            self.activity_wake = None;
+        }
         self.members = members.unwrap_or_default();
         self.watching = self
             .members

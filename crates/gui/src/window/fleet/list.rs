@@ -123,7 +123,7 @@ struct Painter {
 }
 
 impl Painter {
-    fn activity(&self, row: usize, window: &Window, cx: &App) -> f32 {
+    fn activity(&self, row: usize, cx: &App) -> f32 {
         let Some(tint) = &self.activity else {
             return 0.;
         };
@@ -133,7 +133,7 @@ impl Painter {
                 self.machines[at]
                     .read(cx)
                     .activity()
-                    .map_or(0., |activity| tint.strength(activity, key, window))
+                    .map_or(0., |activity| tint.strength(activity, key))
             },
         )
     }
@@ -161,7 +161,7 @@ impl Painter {
             .into_any_element()
     }
 
-    fn cell(&self, at: usize, column: usize, window: &Window, cx: &App) -> AnyElement {
+    fn cell(&self, at: usize, column: usize, cx: &App) -> AnyElement {
         let row = &self.table.rows[at];
         let (cell, width) = self.columns[column];
         let draw = |body: Div| {
@@ -196,7 +196,7 @@ impl Painter {
             let emphasis = if self.table.chosen.contains(&at) {
                 1.
             } else {
-                self.activity(at, window, cx).abs()
+                self.activity(at, cx).abs()
             };
             self.line(at, series, on, hue, emphasis)
         };
@@ -515,10 +515,37 @@ impl Fleet {
             Some(member.monitor.clone())
         });
         let machines: Vec<_> = machines.collect();
-        let activity = machines
+        let now = cx.background_executor().now();
+        let has_activity = machines
             .iter()
-            .any(|monitor| monitor.read(cx).activity().is_some())
-            .then(|| Tint::new(cx));
+            .any(|monitor| monitor.read(cx).activity().is_some());
+        let activity = has_activity.then(|| Tint::new(cx));
+        let next_wake = (!cx.reduce_motion() && has_activity)
+            .then(|| {
+                let visible =
+                    process_activity::visible_rows(&self.scroll, &headers, self.table.rows.len());
+                let mut soonest = None;
+                for row in &self.table.rows[visible] {
+                    row.visit_activity(
+                        |at| machines[at].read(cx).latest()?.host.home.as_deref(),
+                        |at, key| {
+                            if let Some(delay) = machines[at]
+                                .read(cx)
+                                .activity()
+                                .and_then(|activity| activity.pulse(key)?.next_step(now))
+                            {
+                                soonest = Some(match soonest {
+                                    Some(prev) => std::cmp::min(prev, delay),
+                                    None => delay,
+                                });
+                            }
+                        },
+                    );
+                }
+                soonest
+            })
+            .flatten();
+        self.activity_wake = process_activity::wake(next_wake, cx);
         let painter = Rc::new(Painter {
             room: name_room,
             table: self.table.clone(),
@@ -561,9 +588,9 @@ impl Fleet {
                 };
                 lines.header(row, held, rules.clone(), hover, cx)
             })
-            .behind(move |row, window, cx| {
+            .behind(move |row, _, cx| {
                 let section = tints.tint(row, cx);
-                let level = backgrounds.activity(row, window, cx);
+                let level = backgrounds.activity(row, cx);
                 process_activity::background(row, level, section, cx)
             })
             .on_hover(move |row, over, _, cx| {
@@ -575,7 +602,7 @@ impl Fleet {
                     cx.notify();
                 });
             })
-            .cell(move |row, column, window, cx| cells.cell(row, column, window, cx))
+            .cell(move |row, column, _, cx| cells.cell(row, column, cx))
             .selected(self.table.selected)
             .also_selected(move |row| chosen.contains(&row))
             .row_height(ROW)

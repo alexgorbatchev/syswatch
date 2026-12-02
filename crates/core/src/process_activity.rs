@@ -10,6 +10,12 @@ use crate::row_history::RowTotals;
 const RISE: Duration = Duration::from_millis(150);
 const FADE: Duration = Duration::from_millis(4_850);
 const FULL: f32 = 5.;
+/// Minimum interval between redraws while a pulse rises.
+const RISE_STEP: Duration = Duration::from_millis(150);
+/// Minimum interval between redraws while a pulse fades.
+const FADE_STEP: Duration = Duration::from_millis(1_050);
+/// Smallest change in pulse level worth scheduling an extra redraw for.
+const VISIBLE_STEP: f32 = 0.05;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ActivityKey(u64);
@@ -90,6 +96,37 @@ impl Pulse {
 
     pub fn active(self, now: Instant) -> bool {
         now.saturating_duration_since(self.since) < RISE + FADE
+    }
+
+    /// Delay until this pulse changes enough to justify another redraw, or
+    /// `None` once it has finished.
+    pub fn next_step(self, now: Instant) -> Option<Duration> {
+        let total = RISE + FADE;
+        let age = now.saturating_duration_since(self.since);
+        if age >= total {
+            return None;
+        }
+        if age < RISE {
+            return Some((RISE - age).min(RISE_STEP));
+        }
+        let earliest = (age + FADE_STEP).min(total);
+        let current = self.level(now).abs();
+        if earliest == total || (current - self.level(self.since + earliest).abs()) >= VISIBLE_STEP
+        {
+            return Some(earliest - age);
+        }
+        let mut low = earliest.as_millis() as u64;
+        let mut high = total.as_millis() as u64;
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let level = self.level(self.since + Duration::from_millis(mid)).abs();
+            if current - level >= VISIBLE_STEP {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        Some(Duration::from_millis(low) - age)
     }
 }
 
@@ -235,5 +272,48 @@ mod tests {
         let (started, exited) = changed(&first, &moved);
         assert_eq!(started, HashSet::from([2]));
         assert_eq!(exited, HashSet::from([2]));
+    }
+
+    #[test]
+    fn next_step_paces_rise_skips_flat_plateau_and_bounds_redraws() {
+        let start = Instant::now();
+        let trace = |peak: f32| {
+            let pulse = Pulse {
+                from: 0.,
+                peak,
+                since: start,
+            };
+            let mut at = start;
+            let mut steps = Vec::new();
+            while let Some(delay) = pulse.next_step(at) {
+                assert!(delay > Duration::ZERO);
+                at += delay;
+                steps.push(at.duration_since(start));
+                assert!(steps.len() < 100, "pulse must terminate quickly");
+            }
+            assert_eq!(at, start + RISE + FADE);
+            assert_eq!(pulse.level(at), 0.);
+            steps
+        };
+
+        let single = trace(0.2);
+        assert_eq!(single[0], RISE);
+        assert!(
+            single[1] - single[0] >= Duration::from_secs(2),
+            "flat plateau should skip idle redraws: {single:?}"
+        );
+        assert!(
+            single.len() <= 5,
+            "single-process pulse should need <= 5 steps, got {}: {single:?}",
+            single.len()
+        );
+
+        let burst = trace(1.0);
+        assert_eq!(burst[0], RISE);
+        assert!(
+            burst.len() <= 6,
+            "full burst pulse should ride ~1 Hz pacing, got {}: {burst:?}",
+            burst.len()
+        );
     }
 }

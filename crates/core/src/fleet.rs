@@ -105,25 +105,35 @@ pub struct Row {
 
 impl Row {
     /// The live tint for the row, using each contributing machine once.
-    pub fn activity<'a>(
+    pub fn visit_activity<'a>(
         &self,
         mut home: impl FnMut(usize) -> Option<&'a str>,
+        mut visit: impl FnMut(usize, ActivityKey),
+    ) {
+        for (at, row) in self.own.iter().enumerate() {
+            let key = match (row, &self.key) {
+                (Some(row), _) => self.collapsed_from.unwrap_or_else(|| ActivityKey::of(row)),
+                // The group can still be visible on another machine while this one cools.
+                (None, Key::Work(group)) => match work_activity_key(group, || home(at)) {
+                    Some(key) => key,
+                    None => continue,
+                },
+                _ => continue,
+            };
+            visit(at, key);
+        }
+    }
+
+    pub fn activity<'a>(
+        &self,
+        home: impl FnMut(usize) -> Option<&'a str>,
         mut strength: impl FnMut(usize, ActivityKey) -> f32,
     ) -> f32 {
-        self.own
-            .iter()
-            .enumerate()
-            .filter_map(|(at, row)| {
-                let key = match (row, &self.key) {
-                    (Some(row), _) => self.collapsed_from.unwrap_or_else(|| ActivityKey::of(row)),
-                    // The group can still be visible on another machine while this one cools.
-                    (None, Key::Work(group)) => work_activity_key(group, || home(at))?,
-                    _ => return None,
-                };
-                Some(strength(at, key))
-            })
-            .sum::<f32>()
-            .clamp(-1., 1.)
+        let mut total = 0.;
+        self.visit_activity(home, |at, key| {
+            total += strength(at, key);
+        });
+        total.clamp(-1., 1.)
     }
 
     /// The whole label as one string.

@@ -326,8 +326,8 @@ mod tests {
             let drawn = app.seconds(1).allocations;
             let hidden = app.cx.update(|cx| cx.new(|_| Monitor::default()));
             let shown = std::mem::replace(&mut app.machines, vec![("box".into(), hidden)]);
-            // What was told before may still wait to be drawn.
-            app.seconds(2);
+            // What was told before, including 5s activity pulses, may still wait to be drawn.
+            app.seconds(5);
             let taken = app.seconds(1).allocations;
             app.machines = shown;
             assert!(drawn > taken * 4, "{view:?}: {drawn} and {taken}");
