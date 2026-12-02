@@ -43,7 +43,7 @@ Colours follow the system's light or dark appearance. The toolbar is the window'
 title bar on macOS and on Linux where the app may draw its own; other Linux window
 managers add theirs above it. The toolbar shows SysWatch's
 whole-machine CPU usage (warning from 10% and red from 30%) and resident memory
-beside the view switcher.
+at the right, before the uptime and the machine menu.
 The values come from the SysWatch row in the latest local process tree, including
 any helpers grouped into that row. The readout stays live while viewing another
 host or the past. The toolbar shows this computer's uptime at widths of

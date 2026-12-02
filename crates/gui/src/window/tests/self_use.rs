@@ -6,7 +6,7 @@ use super::fleet::open_all;
 use super::*;
 
 #[gpui::test]
-fn self_usage_shows_before_machine_controls_updates_across_views_and_hides_when_narrow(
+fn self_usage_shows_beside_uptime_updates_across_views_and_hides_when_narrow(
     cx: &mut TestAppContext,
 ) {
     let (view, cx) = open_all(cx);
@@ -39,6 +39,17 @@ fn self_usage_shows_before_machine_controls_updates_across_views_and_hides_when_
         "self usage should sit before the machine controls: {usage:?} vs {machines:?}"
     );
     assert!(usage.right() <= px(1400.), "{usage:?}");
+    // It sits at the right, just before what is said of the machines.
+    let said = cx.debug_bounds("toolbar-said").expect("connected count");
+    assert!(
+        usage.right() < said.left() && said.left() - usage.right() <= px(16.),
+        "self usage should sit just before the uptime: {usage:?} vs {said:?}"
+    );
+    let views = cx.debug_bounds("views").expect("view tabs");
+    assert!(
+        usage.left() - views.right() > px(100.),
+        "self usage should leave the view tabs: {usage:?} vs {views:?}"
+    );
 
     // Hovering displays the tooltip without error.
     cx.simulate_mouse_move(usage.center(), None, Modifiers::none());

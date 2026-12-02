@@ -169,15 +169,26 @@ pub(super) fn toolbar(
         .pr_2()
         .border_b_1()
         .border_color(theme.colors.border)
-        .child(div().min_w_0().flex_shrink_1().occlude().child(views))
-        .children(self_use.map(|usage| self_usage(usage, cx)))
+        .child(
+            div()
+                .debug_selector(|| "views".into())
+                .min_w_0()
+                .flex_shrink_1()
+                .occlude()
+                .child(views),
+        )
         .child(
             div()
                 .flex()
                 .flex_1()
                 .min_w_0()
+                .items_center()
                 .justify_end()
-                .children(uptime.map(|uptime| note(uptime, cx))),
+                .gap_3()
+                .children(self_use.map(|usage| self_usage(usage, cx)))
+                .children(uptime.map(|uptime| {
+                    note(uptime, cx).debug_selector(|| "toolbar-said".into())
+                })),
         )
         .child(
             div()
@@ -226,9 +237,9 @@ fn self_usage(usage: SelfUse, cx: &App) -> impl IntoElement {
         .items_center()
         .gap_2()
         .h(px(24.))
-        .pl_2p5()
-        .pr_1()
-        .border_l_1()
+        .pl_1()
+        .pr_2p5()
+        .border_r_1()
         .border_color(theme.colors.border)
         .whitespace_nowrap()
         .text_size(theme.text_size(TextSize::Xs))

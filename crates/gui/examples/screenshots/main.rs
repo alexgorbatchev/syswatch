@@ -674,7 +674,7 @@ fn states() -> Vec<State> {
             "self-usage-tooltip",
             dark,
             LARGE,
-            vec![Point(1325., 22.), Rest],
+            vec![Point(1040., 22.), Rest],
         ),
         (
             "several",
