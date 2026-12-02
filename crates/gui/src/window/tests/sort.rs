@@ -55,6 +55,24 @@ fn uneven_ages() -> Snapshot {
 const BY_CPU: [&str; 3] = ["owner/repo02", "owner/repo01", "owner/repo00"];
 const BY_MEMORY: [&str; 3] = ["owner/repo00", "owner/repo01", "owner/repo02"];
 
+fn near_rule(rule: &'static str, value: &'static str, cx: &mut VisualTestContext) {
+    let rule = cx.debug_bounds(rule).expect(rule);
+    let readout = cx.debug_bounds(value).expect(value);
+    assert_eq!(readout.left() - rule.left(), px(5.), "{value} inset");
+    assert!(readout.right() <= rule.right(), "{value} fits");
+}
+
+#[gpui::test]
+fn charted_readouts_start_next_to_their_left_rule(cx: &mut TestAppContext) {
+    let mut snap = machine(1);
+    snap.procs.truncate(1);
+    snap.procs[0].cpu_pct = 3200.;
+    snap.procs[0].mem_rss = u64::MAX;
+    let (_, _, cx) = open(cx, Some(snap));
+    near_rule("process-rule-Cpu-0", "process-value-Cpu-0", cx);
+    near_rule("process-rule-Memory-0", "process-value-Memory-0", cx);
+}
+
 #[gpui::test]
 fn every_process_column_has_information_that_leaves_sorting_alone(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(uneven()));
@@ -108,6 +126,8 @@ fn all_hosts_explain_their_cpu_columns_at_both_widths(cx: &mut TestAppContext) {
     assert!(host.right() < memory.left());
     let chart = column("fleet-line-Memory-0", cx);
     assert_eq!(chart.right() - memory.right(), px(6.));
+    near_rule("fleet-rule-Cpu(0)-0", "fleet-value-Cpu(0)-0", cx);
+    near_rule("fleet-rule-Memory-0", "fleet-value-Memory-0", cx);
     cx.simulate_resize(size(px(620.), px(900.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("head-info-host-web").is_none());

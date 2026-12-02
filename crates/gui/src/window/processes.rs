@@ -609,6 +609,7 @@ impl Processes {
                 .iter()
                 .map(|(cell, width, _)| (*cell, *width))
                 .collect(),
+            charts,
             colors: colors.clone(),
             activity,
         });
@@ -846,6 +847,7 @@ struct Painter {
     room: usize,
     monitor: Entity<Monitor>,
     cells: Vec<(Cell, Pixels)>,
+    charts: bool,
     colors: Palette,
     activity: Option<Tint>,
 }
@@ -884,15 +886,24 @@ impl Painter {
         let row = &self.table.rows[at];
         let (cell, width) = self.cells[column];
         let body = match cell.text(row) {
-            Some((content, on)) => div()
-                .whitespace_nowrap()
-                .text_color(self.color(at, on))
-                .child(content),
+            Some((content, on)) => {
+                #[cfg(test)]
+                let content = div()
+                    .debug_selector(|| format!("process-value-{cell:?}-{at}"))
+                    .child(content);
+                div()
+                    .whitespace_nowrap()
+                    .text_color(self.color(at, on))
+                    .child(content)
+            }
             None if matches!(cell, Cell::Age | Cell::End) => div(),
             None => return self.line(at, cell, window, cx),
         };
         if cell.divided() {
-            head::divided(body, width, self.colors.border).into_any_element()
+            let charted = self.charts && matches!(cell, Cell::Cpu | Cell::Memory);
+            head::readout(body, width, self.colors.border, charted)
+                .debug_selector(|| format!("process-rule-{cell:?}-{at}"))
+                .into_any_element()
         } else {
             body.into_any_element()
         }
@@ -937,7 +948,7 @@ pub(super) fn row_line(
     };
     div()
         .w_full()
-        .pl_3()
+        .pl_1p5()
         .pr(head::CHART_END)
         .h(ROW - px(8.))
         .child(chart([Trace::up(series, color)], None))

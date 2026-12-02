@@ -117,6 +117,7 @@ struct Painter {
     machines: Vec<Entity<Monitor>>,
     names: Vec<String>,
     columns: Vec<(Cell, Pixels)>,
+    charts: bool,
     colors: Palette,
     activity: Option<Tint>,
 }
@@ -165,12 +166,19 @@ impl Painter {
         let (cell, width) = self.columns[column];
         let draw = |body: Div| {
             if cell.divided() {
-                head::divided(body, width, self.colors.border).into_any_element()
+                let charted = self.charts && matches!(cell, Cell::Cpu(_) | Cell::Memory);
+                head::readout(body, width, self.colors.border, charted)
+                    .debug_selector(|| format!("fleet-rule-{cell:?}-{at}"))
+                    .into_any_element()
             } else {
                 body.into_any_element()
             }
         };
         let text = |content: String, on: Tone| {
+            #[cfg(test)]
+            let content = div()
+                .debug_selector(|| format!("fleet-value-{cell:?}-{at}"))
+                .child(content);
             draw(
                 div()
                     .whitespace_nowrap()
@@ -517,6 +525,7 @@ impl Fleet {
             machines,
             names,
             columns: cells,
+            charts,
             colors: colors.clone(),
             activity,
         });

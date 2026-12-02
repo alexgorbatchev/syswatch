@@ -5,7 +5,7 @@ use std::rc::Rc;
 use ely_core::primitives::{Icon, IconName, Tooltip};
 use ely_core::theme::{ActiveTheme as _, IconSize};
 use gpui::{
-    div, point, prelude::*, px, rems, size, AnyElement, App, Bounds, Hsla, Pixels, Rems, Role,
+    div, point, prelude::*, px, rems, size, AnyElement, App, Bounds, Div, Hsla, Pixels, Rems, Role,
     SharedString,
 };
 use gpui_components::{Align, Column};
@@ -25,8 +25,9 @@ pub(super) const BUSIEST: &str =
 pub(super) const MEMORY: &str =
     "Combined resident memory of the processes in this row. The line shows recent usage.";
 pub(super) const RULE: Pixels = px(7.);
-pub(super) const CPU_WITH_CHART: Pixels = px(46.);
-pub(super) const MEMORY_WITH_CHART: Pixels = px(76.);
+pub(super) const CPU_WITH_CHART: Pixels = px(38.);
+// Ten Maple Mono characters at 13 px, plus the divider and left padding.
+pub(super) const MEMORY_WITH_CHART: Pixels = px(84.);
 pub(super) const CHART_END: Rems = rems(0.375);
 const RULE_INSET: Pixels = px(5.);
 
@@ -115,6 +116,10 @@ pub(super) fn divided<T: Styled>(cell: T, width: Pixels, color: Hsla) -> T {
         .h_full()
         .border_l_1()
         .border_color(color)
+}
+
+pub(super) fn readout(cell: Div, width: Pixels, color: Hsla, charted: bool) -> Div {
+    divided(cell, width, color).when(charted, |cell| cell.justify_start().pl_1())
 }
 
 /// Where the rules continue through a section heading. The names stretch, so
