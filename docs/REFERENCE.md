@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 20:21
+last_modified: 2026-12-01 20:32
 status: current
 ---
 
@@ -318,6 +318,7 @@ kind build on each other. The background fades over five seconds.
 - **CPU** is a whole-machine percentage: one busy core of eight is 13%. It is
   amber from 30% and red from 70%.
 - **Memory** is resident memory summed over the row, gray below 1 GB (1024³ bytes).
+  Units advance by 1024, through EB.
 - The lines beside CPU and memory are the past of every row, open or not, over the same
   time as [charts](#charts) and on a square-root scale of the machine. Idle rows and memory under 1 GB draw them in gray.
   Windows too narrow for names and lines leave the lines out.
@@ -326,7 +327,7 @@ Point at the (i) beside any app column heading for its explanation. Thin vertica
 lines separate the measurements and continue through section headings. **Name** and
 **# procs** share one section. CPU and memory values are right-aligned in their
 cells. When charts are visible, their headings align with the right ends of
-their charts.
+their charts, and the memory value cell fits nine characters.
 
 Labels are light gray below 10% CPU, normal from 10% and red from 30%. Container IDs,
 `(deleted)` and `[system]` stay gray. `(deleted)` means the running executable

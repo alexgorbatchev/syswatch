@@ -26,8 +26,9 @@ pub(super) const MEMORY: &str =
     "Combined resident memory of the processes in this row. The line shows recent usage.";
 pub(super) const RULE: Pixels = px(7.);
 pub(super) const CPU_WITH_CHART: Pixels = px(38.);
-// Ten Maple Mono characters at 13 px, plus the divider and left padding.
-pub(super) const MEMORY_WITH_CHART: Pixels = px(84.);
+// The divided cell gains 2 px, giving nine 13 px Maple Mono characters room
+// beside 5 px of border and padding.
+pub(super) const MEMORY_WITH_CHART: Pixels = px(74.);
 pub(super) const CHART_END: Rems = rems(0.375);
 const RULE_INSET: Pixels = px(5.);
 

@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-/// `34.9 GB`, in 1024-based units.
+/// `34.9 GB`, in 1024-based units, at most nine characters.
 pub fn bytes(value: u64) -> String {
-    const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
+    const UNITS: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
     let mut scaled = value as f64;
     let mut unit = 0;
     while scaled >= 1024.0 && unit + 1 < UNITS.len() {
@@ -121,13 +121,16 @@ mod tests {
     const TIB: u64 = GIB * 1024;
 
     #[test]
-    fn bytes_roll_over_at_1024_and_stop_at_petabytes() {
+    fn bytes_roll_over_at_1024_and_fit_in_nine_characters() {
         assert_eq!(bytes(0), "0 B");
         assert_eq!(bytes(1023), "1023 B");
         assert_eq!(bytes(1024), "1.0 KB");
         assert_eq!(bytes(2 * GIB), "2.0 GB");
         assert_eq!(bytes(3 * TIB), "3.0 TB");
-        assert!(bytes(u64::MAX).ends_with(" PB"));
+        let eib = 1 << 60;
+        assert_eq!(bytes(eib - (eib >> 16)), "1024.0 PB");
+        assert_eq!(bytes(eib), "1.0 EB");
+        assert_eq!(bytes(u64::MAX), "16.0 EB");
     }
 
     #[test]

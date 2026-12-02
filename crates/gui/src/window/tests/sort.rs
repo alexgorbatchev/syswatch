@@ -67,10 +67,13 @@ fn charted_readouts_are_right_aligned(cx: &mut TestAppContext) {
     let mut snap = machine(1);
     snap.procs.truncate(1);
     snap.procs[0].cpu_pct = 3200.;
-    snap.procs[0].mem_rss = u64::MAX;
+    // This rounds to "1024.0 GB", a nine-character reading.
+    snap.procs[0].mem_rss = 1024 * GIB - 1;
     let (_, _, cx) = open(cx, Some(snap));
     right_aligned("process-rule-Cpu-0", "process-value-Cpu-0", cx);
     right_aligned("process-rule-Memory-0", "process-value-Memory-0", cx);
+    let memory = cx.debug_bounds("process-rule-Memory-0").unwrap();
+    assert_eq!(memory.size.width, px(76.));
 }
 
 #[gpui::test]

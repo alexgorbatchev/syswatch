@@ -4,7 +4,7 @@ description: Use when finding which projects, tools, containers or processes are
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-28 13:40
-  last_modified: 2026-12-01 11:17
+  last_modified: 2026-12-01 20:32
   status: current
 ---
 
@@ -47,7 +47,7 @@ host:box groups:66 pids:339 cpu:43.7% mem:34.9GB/124.9GB
 ```
 
 - Levels run repository or directory, checkout or folder in it, tool, helper, process. Checkouts of a repository that share a folder below the home directory or root share a row of it and nest in it, labelled by the rest of their path. Directories outside repositories that share a folder at the top of the home directory or root share a row and nest in it. `Docker` groups containers, then their processes. Programs without a known working directory group by application.
-- `cpu` is a share of the whole machine, so one busy core of 32 is 3%. `n/a` means the core count is unknown. `mem` is resident memory in 1024-based units, summed over the row.
+- `cpu` is a share of the whole machine, so one busy core of 32 is 3%. `n/a` means the core count is unknown. `mem` is resident memory in 1024-based units through EB, summed over the row.
 - `procs` appears when a row holds more than one process; `pid` appears on rows that are a single process.
 - `[system]` marks rows made only of operating system helpers. `(deleted)` marks a program whose executable, or a directory that, was replaced or removed while processes use it.
 - Top-level rows list tools before system rows, then by the larger of their CPU and memory shares (30% or more, 10–30%, 2–10%, less), repositories first within these, then by name.
