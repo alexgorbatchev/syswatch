@@ -1,12 +1,14 @@
 //! The window's title bar: views, the machine and controls.
 
-use ely_core::buttons::{ButtonVariant, IconButton, SegmentedControl};
+use ely_core::buttons::{IconButton, SegmentedControl};
 use ely_core::data_display::{Badge, Tone as BadgeTone};
 use ely_core::menus::{DropdownMenu, Menu, MenuItem};
 use ely_core::primitives::{Icon, IconName, Tooltip};
 use ely_core::shell::{drag_region, WindowControls};
-use ely_core::theme::{ActiveTheme as _, IconSize, TextSize};
-use gpui::{div, prelude::*, px, App, Context, Decorations, Entity, IntoElement, Pixels, Window};
+use ely_core::theme::{ActiveTheme as _, IconSize, Radius, TextSize};
+use gpui::{
+    div, prelude::*, px, rems, App, Context, Decorations, Entity, IntoElement, Pixels, Window,
+};
 use syswatch_core::panels::SelfUse;
 use syswatch_core::tone::Tone;
 
@@ -114,6 +116,9 @@ pub(super) fn toolbar(
     let show = main.clone();
     // One machine is all there is otherwise.
     let several = shown.all.is_some() || !shown.hosts.is_empty();
+    // Reserve room for the full labels even while the strip shows just icons.
+    // Otherwise its compact intrinsic width keeps it compact after the window grows.
+    let views_width = rems(if several { 44. } else { 37.5 });
     let views = several
         .then_some(View::AllHosts)
         .into_iter()
@@ -136,12 +141,12 @@ pub(super) fn toolbar(
         Some((_, most)) => cut(&shown_name, *most),
         None => cut(&shown_name, SHORTEST_NAME),
     };
-    let machine = DropdownMenu::new("machines", name, machines(&shown, main))
-        .icon(match shown.remote || shown.all.is_some() {
+    let machine = DropdownMenu::new("machines", name, machines(&shown, main)).icon(
+        match shown.remote || shown.all.is_some() {
             false => IconName::Monitor,
             true => IconName::Server,
-        })
-        .variant(ButtonVariant::Ghost);
+        },
+    );
     // The name matters more.
     let said = match shown.all {
         Some((machines, live)) => Some(format!("{live} of {machines} connected")),
@@ -175,11 +180,29 @@ pub(super) fn toolbar(
         .border_color(theme.colors.border)
         .child(
             div()
-                .debug_selector(|| "views".into())
+                .debug_selector(|| "toolbar-navigation".into())
+                .flex()
                 .min_w_0()
-                .flex_shrink_1()
+                .items_center()
+                .rounded(theme.radius(Radius::Lg))
+                .bg(theme.colors.sunken)
+                .border_1()
+                .border_color(theme.colors.border)
                 .occlude()
-                .child(views),
+                .child(
+                    div()
+                        .w(views_width)
+                        .min_w_0()
+                        .m(-theme.hairline())
+                        .child(views),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "machines".into())
+                        .flex_none()
+                        .mx_0p5()
+                        .child(machine),
+                ),
         )
         .child(div().flex_1().min_w_0())
         .children(self_use.map(|usage| self_usage(usage, cx)))
@@ -191,14 +214,6 @@ pub(super) fn toolbar(
                 .child(note(uptime, cx))
         }))
         .children(either.then(|| divider("divider-said", cx)))
-        .child(
-            div()
-                .debug_selector(|| "machines".into())
-                .flex_none()
-                .occlude()
-                .child(machine),
-        )
-        .child(divider("divider-machines", cx))
         .when(paused, |bar| {
             bar.child(Badge::new("Paused").tone(BadgeTone::Warning))
         })

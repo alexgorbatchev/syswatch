@@ -716,13 +716,13 @@ fn states() -> Vec<State> {
             "all-hosts-machines",
             dark,
             LARGE,
-            all_hosts(vec![Pick(1110., 22.)]),
+            all_hosts(vec![Pick(770., 22.)]),
         ),
         (
             "self-usage-tooltip",
             dark,
             LARGE,
-            vec![Point(1040., 22.), Rest],
+            vec![Point(1140., 22.), Rest],
         ),
         (
             "several",

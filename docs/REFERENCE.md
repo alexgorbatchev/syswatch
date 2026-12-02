@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-01 23:58
+last_modified: 2026-12-02 15:10
 status: current
 ---
 
@@ -43,7 +43,7 @@ Colours follow the system's light or dark appearance. The toolbar is the window'
 title bar on macOS and on Linux where the app may draw its own; other Linux window
 managers add theirs above it. The toolbar shows SysWatch's
 whole-machine CPU usage (warning from 10% and red from 30%) and resident memory
-at the right, before the uptime and the machine menu.
+at the right, before the uptime.
 The values come from the SysWatch row in the latest local process tree, including
 any helpers grouped into that row. The readout stays live while viewing another
 host or the past. The toolbar shows this computer's uptime at widths of
@@ -134,9 +134,10 @@ signalled while it is not connected.
 
 ## Other computers
 
-The computer menu in the toolbar shows this computer and the saved hosts. Choosing a
-host connects to it, and it stays connected while others are shown. Each computer
-keeps its own history, selection and pause. A bar over the views names the host they are
+The computer menu sits immediately after Processes in the toolbar’s view button
+group. It shows this computer and the saved hosts. Choosing a host connects to it,
+and it stays connected while others are shown. Each computer keeps its own history,
+selection and pause. A bar over the views names the host they are
 of, with its system, uptime and whether it is measured by SysWatch or with the host's
 own commands, and leads back to this computer. Where SysWatch can be installed, the bar
 offers it with a button whose tooltip tells what it adds.

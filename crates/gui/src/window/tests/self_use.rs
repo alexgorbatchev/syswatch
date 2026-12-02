@@ -34,35 +34,26 @@ fn self_usage_shows_beside_uptime_updates_across_views_and_hides_when_narrow(
 
     let usage = cx.debug_bounds("self-usage").expect("shown on All Hosts");
     let machines = cx.debug_bounds("machines").expect("machines dropdown");
-    assert!(
-        usage.right() < machines.left(),
-        "self usage should sit before the machine controls: {usage:?} vs {machines:?}"
-    );
+    let group = cx
+        .debug_bounds("toolbar-navigation")
+        .expect("navigation group");
+    let processes = cx.debug_bounds("segment Processes").expect("last view");
+    assert!(group.contains(&machines.center()));
+    assert!(processes.right() <= machines.left());
+    assert!(machines.left() - processes.right() <= px(8.));
+    assert_eq!(machines.top(), processes.top());
+    assert_eq!(machines.bottom(), processes.bottom());
+    assert!(usage.left() - group.right() > px(100.));
     assert!(usage.right() <= px(1400.), "{usage:?}");
-    // It sits at the right, just before what is said of the machines.
+
     let said = cx.debug_bounds("toolbar-said").expect("connected count");
-    assert!(
-        usage.right() < said.left() && said.left() - usage.right() <= px(32.),
-        "self usage should sit just before the uptime: {usage:?} vs {said:?}"
-    );
-    // Lines part the readout, what is said, the machine menu and the controls.
-    let mut line = |name| cx.debug_bounds(name).expect(name);
-    let (own, after, beyond) = (
-        line("divider-self"),
-        line("divider-said"),
-        line("divider-machines"),
-    );
+    let own = cx.debug_bounds("divider-self").expect("line before uptime");
+    let after = cx
+        .debug_bounds("divider-said")
+        .expect("line before actions");
     assert!(usage.right() <= own.left() && own.right() <= said.left());
-    assert!(said.right() <= after.left() && after.right() <= machines.left());
-    assert!(
-        machines.right() <= beyond.left(),
-        "{machines:?} vs {beyond:?}"
-    );
-    let views = cx.debug_bounds("views").expect("view tabs");
-    assert!(
-        usage.left() - views.right() > px(100.),
-        "self usage should leave the view tabs: {usage:?} vs {views:?}"
-    );
+    assert!(said.left() - usage.right() <= px(32.));
+    assert!(said.right() <= after.left());
 
     // Hovering displays the tooltip without error.
     cx.simulate_mouse_move(usage.center(), None, Modifiers::none());
@@ -108,14 +99,13 @@ fn self_usage_shows_beside_uptime_updates_across_views_and_hides_when_narrow(
     cx.simulate_resize(size(px(760.), px(940.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("self-usage").is_some());
-    // Without the uptime, one line is left before the machine menu.
+    // Without the uptime, one line is left before the actions.
     assert!(cx.debug_bounds("divider-self").is_none());
     assert!(cx.debug_bounds("divider-said").is_some());
     cx.simulate_resize(size(px(740.), px(940.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("self-usage").is_none());
     assert!(cx.debug_bounds("divider-said").is_none());
-    assert!(cx.debug_bounds("divider-machines").is_some());
 }
 
 struct TooltipExample(std::sync::mpsc::Sender<gpui::SharedString>);
