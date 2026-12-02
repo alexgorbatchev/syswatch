@@ -4,7 +4,7 @@ use gpui::{
     canvas, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, Bounds, Canvas,
     Hsla, PathBuilder, Pixels, Point, Window,
 };
-use syswatch_core::series::Series;
+use syswatch_core::series::{curve_slope, Series};
 
 const LINE: Pixels = px(1.5);
 const HAIRLINE: Pixels = px(1.);
@@ -91,7 +91,7 @@ pub fn chart(traces: impl AsRef<[Trace]> + 'static, grid: Option<Hsla>) -> Canva
 }
 
 /// Where a trace is drawn: the whole chart, or its half of a mirrored one.
-fn half(bounds: Bounds<Pixels>, growth: Growth, mirrored: bool) -> Bounds<Pixels> {
+pub(super) fn half(bounds: Bounds<Pixels>, growth: Growth, mirrored: bool) -> Bounds<Pixels> {
     if !mirrored {
         return bounds;
     }
@@ -103,16 +103,22 @@ fn half(bounds: Bounds<Pixels>, growth: Growth, mirrored: bool) -> Bounds<Pixels
     Bounds::new(point(bounds.left(), top), size(bounds.size.width, height))
 }
 
+/// Map a height from the top of a trace to the center of its stroke.
+pub(super) fn trace_y(bounds: Bounds<Pixels>, height: f32) -> Pixels {
+    bounds.top() + LINE / 2. + (bounds.size.height - LINE).max(px(0.)) * height
+}
+
 /// The trace's points, oldest first, kept a line's width inside `bounds`.
 fn points(series: &Series, growth: Growth, bounds: Bounds<Pixels>) -> Vec<Point<Pixels>> {
-    let reach = (bounds.size.height - LINE).max(px(0.));
     let points = series.shares().zip(&series.places).map(|(share, place)| {
-        let rise = LINE / 2. + reach * share as f32;
-        let y = match growth {
-            Growth::Up => bounds.bottom() - rise,
-            Growth::Down => bounds.top() + rise,
+        let height = match growth {
+            Growth::Up => 1. - share as f32,
+            Growth::Down => share as f32,
         };
-        point(bounds.left() + bounds.size.width * *place, y)
+        point(
+            bounds.left() + bounds.size.width * *place,
+            trace_y(bounds, height),
+        )
     });
     level(points)
 }
@@ -152,14 +158,8 @@ fn curves(points: &[Point<Pixels>]) -> impl Iterator<Item = Curve> + '_ {
         .map(|pair| (pair[1].y - pair[0].y) / (pair[1].x - pair[0].x))
         .collect();
     let slope = move |index: usize| -> f32 {
-        let before = index.checked_sub(1).and_then(|at| secants.get(at));
-        match (before, secants.get(index)) {
-            // A turn is level: anything else would overshoot it.
-            (Some(before), Some(after)) if before * after <= 0. => 0.,
-            (Some(before), Some(after)) => 2. * before * after / (before + after),
-            (Some(only), None) | (None, Some(only)) => *only,
-            (None, None) => 0.,
-        }
+        let secant = |at| secants.get(at).copied().map(f64::from);
+        curve_slope(index.checked_sub(1).and_then(secant), secant(index)) as f32
     };
     points.windows(2).enumerate().map(move |(index, pair)| {
         let (from, to) = (pair[0], pair[1]);

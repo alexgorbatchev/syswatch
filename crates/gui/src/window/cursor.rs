@@ -5,7 +5,6 @@ use std::time::{Duration, SystemTime};
 
 use ely_core::theme::ActiveTheme as _;
 use gpui::{App, Entity, Hsla, Stateful};
-use syswatch_core::axis::{Axis, RECENT};
 use syswatch_core::format;
 
 use super::dashboard::Dashboard;
@@ -20,8 +19,6 @@ pub(super) struct Cursor {
     at: Option<SystemTime>,
     /// The ends of the stretch, where it does not end now.
     ends: Option<(String, String)>,
-    /// When the last minutes of such a stretch began.
-    began: Option<String>,
     on_point: OnPoint,
     on_pick: OnPlace,
 }
@@ -40,7 +37,6 @@ impl Cursor {
         let marks = Marks {
             pointed,
             shown: shown.look().and_then(|look| place(look.at)),
-            recent: axis.as_ref().and_then(Axis::recent),
         };
         let time = |share| history.moment(share);
         let ended = shown.look().is_some() || !shown.is_live();
@@ -55,7 +51,6 @@ impl Cursor {
                 .and_then(time)
                 .or_else(|| marks.shown.and(shown.look()).map(|look| look.at)),
             ends: ended.then(|| (clock(0.), clock(1.))),
-            began: ended.then(|| clock(marks.recent.unwrap_or_default())),
             on_point: Rc::new(move |at, _, cx| {
                 view.update(cx, |view, cx| view.point_at(at, cx));
             }),
@@ -97,15 +92,6 @@ impl Cursor {
     pub fn time(&self) -> Option<(f32, String)> {
         let place = self.marks.pointed.or(self.marks.shown)?;
         Some((place, format::clock(self.at?)))
-    }
-
-    /// Where the last minutes begin, and when that was.
-    pub fn recent(&self) -> Option<(f32, String)> {
-        let label = match &self.began {
-            Some(began) => began.clone(),
-            None => format!("{}m ago", RECENT.as_secs() / 60),
-        };
-        Some((self.marks.recent?, label))
     }
 
     /// What is written at the ends of the axis.

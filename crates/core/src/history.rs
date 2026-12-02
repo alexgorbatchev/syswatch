@@ -1,14 +1,15 @@
 //! Bounded series behind the graphs.
 //!
 //! The last minutes are kept second by second. What is older is put together in
-//! steps, up to an hour.
+//! five-minute steps across the configured window.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::axis::{Axis, KEPT, RECENT, STEP};
+use crate::axis::{Axis, RECENT, STEP};
 use crate::collect::Snapshot;
+use crate::config::HistorySettings;
 use crate::process_activity::{self, Changes};
 use crate::process_tree::{Forest, RowKey};
 use crate::row_history::{look, RowTotals, Rows, Use};
@@ -39,7 +40,7 @@ fn step_of(t: SystemTime, step: Duration) -> SystemTime {
 #[derive(Debug, Clone, Default)]
 struct Times {
     recent: VecDeque<SystemTime>,
-    /// When each step began, its last sample, and how many it has.
+    /// Time of the first and last sample in each step, and its sample count.
     older: VecDeque<(SystemTime, SystemTime, u32)>,
 }
 
@@ -68,6 +69,9 @@ struct Looks {
 
 #[derive(Clone, Default)]
 pub struct History {
+    settings: HistorySettings,
+    /// Earliest time still covered, including the ends of averaged buckets.
+    since: Option<SystemTime>,
     times: Times,
     /// Aggregate CPU, 0..=100.
     pub cpu: Track,
@@ -103,6 +107,14 @@ fn put(steps: &mut VecDeque<Looks>, step: Duration, looks: Looks) {
 }
 
 impl History {
+    /// Resize the rolling window immediately, including when sampling is paused.
+    pub fn set_range(&mut self, settings: HistorySettings) {
+        self.settings = settings;
+        if let Some(now) = self.newest() {
+            self.trim(now);
+        }
+    }
+
     pub fn push(&mut self, snap: &Snapshot) {
         self.push_with(snap, &Forest::new(snap));
     }
@@ -135,7 +147,10 @@ impl History {
     pub fn push_with(&mut self, snap: &Snapshot, forest: &Forest) {
         if self.newest().is_some_and(|newest| snap.t < newest) {
             // The clock was set back, and the past is no longer in order.
-            *self = Self::default();
+            *self = Self {
+                settings: self.settings,
+                ..Self::default()
+            };
         }
         // The first snapshot may precede the core count.
         let cores = self.cores.len().max(snap.cpu.per_core.len());
@@ -162,6 +177,7 @@ impl History {
         }
         self.put_together(snap.t);
         self.push_rows(snap, forest);
+        self.trim(snap.t);
     }
 
     fn tracks(&mut self) -> impl Iterator<Item = &mut Track> {
@@ -177,7 +193,7 @@ impl History {
         .chain(&mut self.cores)
     }
 
-    /// Move what is no longer recent into steps, and drop what is too old.
+    /// Move what is no longer recent into steps.
     fn put_together(&mut self, now: SystemTime) {
         while let Some(&t) = self.times.recent.front() {
             if between(t, now) <= RECENT {
@@ -185,10 +201,10 @@ impl History {
             }
             self.times.recent.pop_front();
             let step = step_of(t, STEP);
-            let begins = self.times.older.back().is_none_or(|back| back.0 != step);
+            let begins = self.times.older.back().is_none_or(|back| back.0 < step);
             match self.times.older.back_mut() {
                 Some(back) if !begins => (back.1, back.2) = (t, back.2 + 1),
-                _ => self.times.older.push_back((step, t, 1)),
+                _ => self.times.older.push_back((t, t, 1)),
             }
             for track in self.tracks() {
                 let value = track.recent.pop_front().unwrap_or_default();
@@ -196,15 +212,6 @@ impl History {
                     Some(sum) if !begins => *sum += value,
                     _ => track.older.push_back(value),
                 }
-            }
-        }
-        while let Some(&(step, last, _)) = self.times.older.front() {
-            if between(middle(step, last), now) <= KEPT {
-                break;
-            }
-            self.times.older.pop_front();
-            for track in self.tracks() {
-                track.older.pop_front();
             }
         }
     }
@@ -226,8 +233,27 @@ impl History {
             };
             put(&mut self.recent_rows, ROW_STEP, looks);
         }
+    }
+
+    fn trim(&mut self, now: SystemTime) {
+        // Off still has a live chart of the most recent readings.
+        let keep = self.settings.keep().max(RECENT);
+        let first = self.since.unwrap_or(now);
+        let since = now
+            .checked_sub(keep)
+            .map_or(first, |cutoff| first.max(cutoff));
+        self.since = Some(since);
+        while let Some(&(first, last, _)) = self.times.older.front() {
+            if middle(first, last) >= since {
+                break;
+            }
+            self.times.older.pop_front();
+            for track in self.tracks() {
+                track.older.pop_front();
+            }
+        }
         while let Some(front) = self.recent_rows.front() {
-            if between(front.last, snap.t) <= RECENT {
+            if between(front.last, now) <= RECENT {
                 break;
             }
             if let Some(looks) = self.recent_rows.pop_front() {
@@ -235,7 +261,7 @@ impl History {
             }
         }
         while let Some(front) = self.older_rows.front() {
-            if between(middle(front.from, front.last), snap.t) <= KEPT {
+            if middle(front.from, front.last) >= since {
                 break;
             }
             self.older_rows.pop_front();
@@ -244,11 +270,7 @@ impl History {
 
     /// The stretch charts show. `None` before the first sample.
     pub fn axis(&self) -> Option<Axis> {
-        let first = match self.times.older.front() {
-            Some((step, last, _)) => middle(*step, *last),
-            None => *self.times.recent.front()?,
-        };
-        Some(Axis::new(first, self.newest()?))
+        Some(Axis::new(self.since?, self.newest()?))
     }
 
     /// A series, oldest first.
@@ -350,24 +372,12 @@ impl History {
         }
     }
 
-    /// The moment of the sample at a share of the axis from its start.
+    /// Time under the pointer, independent of the granularity of chart points.
     pub fn moment(&self, share: f32) -> Option<SystemTime> {
         let t = self.axis()?.time(share);
-        let first = self.nearest(SystemTime::UNIX_EPOCH)?;
-        // Samples are a little early or late.
-        (t + Duration::from_secs(1) >= first)
-            .then(|| self.nearest(t))
-            .flatten()
-    }
-
-    /// The moment of the sample nearest to `t`.
-    pub fn nearest(&self, t: SystemTime) -> Option<SystemTime> {
-        let off = |other: &SystemTime| between(*other, t).max(between(t, *other));
-        let older = self.times.older.iter();
-        let older = older.map(|(step, last, _)| middle(*step, *last));
-        older
-            .chain(self.times.recent.iter().copied())
-            .min_by_key(off)
+        let first = self.since?;
+        // Allow a click within a second of the first sample as the chart fills.
+        (between(t, first) <= Duration::from_secs(1)).then_some(t.max(first))
     }
 
     /// The newest sample's time.
@@ -477,8 +487,9 @@ mod tests {
         let points = history.points(&history.cpu);
         assert!(points.len() <= 301 + 13, "{}", points.len());
         let covered = between(points[0].0, time(8_999));
-        assert!(covered <= KEPT && covered > KEPT - STEP * 2, "{covered:?}");
-        assert!(history.axis().unwrap().covers() <= KEPT);
+        let keep = HistorySettings::default().keep();
+        assert!(covered <= keep && covered > keep - STEP * 2, "{covered:?}");
+        assert!(history.axis().unwrap().covers() == keep);
         for track in [&history.cpu, &history.disk_write, &history.cores[1]] {
             assert_eq!(history.points(track).len(), points.len());
         }
@@ -598,7 +609,7 @@ mod tests {
         assert_eq!(all.len(), history.points(&history.cpu).len());
         assert_eq!(all.last(), Some(&(1., 999.)));
         assert!(all.is_sorted_by(|a, b| a.0 < b.0));
-        let recent = history.axis().unwrap().recent().unwrap();
+        let recent = history.axis().unwrap().place(time(699)).unwrap();
         assert!(all[2].0 < recent && all[3].0 >= recent - 0.001);
         // Three seconds a point, the highest of them.
         let few = history.placed(&history.cpu, 120);
@@ -618,21 +629,14 @@ mod tests {
     }
 
     #[test]
-    fn moments_are_those_of_samples() {
-        let history = after(1_000);
-        let half = Duration::from_millis(400);
-        assert_eq!(history.nearest(time(900) + half), Some(time(900)));
-        assert_eq!(history.nearest(time(650)), Some(time(649)));
-        assert_eq!(history.nearest(time(99_999)), Some(time(999)));
-        assert_eq!(History::default().nearest(time(1)), None);
-        assert_eq!(history.moment(1.), Some(time(999)));
-        assert_eq!(
-            history.moment(0.),
-            Some(time(149) + Duration::from_millis(500))
-        );
-        // Before the first sample there is nothing.
+    fn clicks_between_averages_use_the_time_under_the_pointer() {
+        let history = after(1_001);
+        assert_eq!(history.moment(0.25), Some(time(250)));
+        assert_eq!(history.moment(0.), Some(time(0)));
+        assert_eq!(history.moment(1.), Some(time(1_000)));
+        assert_eq!(History::default().moment(0.), None);
         let young = after(10);
         assert_eq!(young.moment(0.5), None);
-        assert_eq!(young.moment(0.99), Some(time(8)));
+        assert_eq!(young.moment(1.), Some(time(9)));
     }
 }

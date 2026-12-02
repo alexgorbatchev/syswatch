@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-02 15:10
+last_modified: 2026-12-02 15:44
 status: current
 ---
 
@@ -287,16 +287,15 @@ signed with a key made in `.state/` the first time.
 
 ## Charts
 
-Every chart shows the same stretch of the past, with the newest sample at the right
-edge. The last five minutes are told second by second and fill the chart until there is
-more. What is older moves together at its start, where each point is the average of five
-minutes, up to an hour and not quite half the chart. A line marks where the last five
-minutes begin. The first minute fills the chart from its right edge.
+Charts for a machine share a linear time axis. Equal widths represent equal amounts
+of time, with the newest reading at the right. The axis starts at one minute and grows
+with the available data up to the **Keep** range in Settings. The most recent five
+minutes retain individual readings. Older chart points are five-minute averages.
 
 Lines curve through every point and never past one. Where a chart has no room for every
 second, a point is the highest sample of those it stands for. Peaks are the highest point
-visible, and averages are of every sample visible. The time under a chart is what its
-whole axis covers, from measured sample times, and is blank before two samples exist.
+visible, and averages are of every sample visible. The labels below a chart show the
+time covered by its axis.
 
 CPU and memory use fixed axes, so the space above the trace is headroom. Network
 and disk scale to their visible peak; the scale rises at once and falls slowly.
@@ -316,7 +315,8 @@ Pressure is Linux pressure stall information averaged over ten seconds: time at
 least some tasks waited, not a percentage of slowdown. It turns red at 10% and is
 left out where the platform has none.
 
-Point at a chart to read its values at a moment. Every chart of the view marks it.
+Point at a chart to read the value on its curve at that time. Between chart points,
+the readout follows the interpolated line. Every chart in the view marks the same time.
 
 ## History
 
@@ -338,16 +338,15 @@ moments are and how long they are kept:
 | Record every | 1, 2, 5, 10 or 30 seconds | 5 seconds |
 | Keep | Off, 15, 30, 45, 60 or 120 minutes | 60 minutes |
 
-Pressing a chart shows the last moment by then; `[` and `]` reach the ones between
-points. In Settings, **Estimated RAM** shows the approximate snapshot storage for
-the selected range, based on recently compressed blocks on the computers being
-measured. The estimate appears after 21 recorded samples and includes an
-allowance for the open block and the time index. Live charts use additional memory
-and cover one hour. Earlier retained snapshots are accessible with the step controls.
+Click a chart to inspect the last snapshot recorded at or before that time, even
+between averaged chart points. In Settings, **Estimated RAM** shows the approximate
+snapshot storage for the selected range, based on recently compressed blocks on
+the computers being measured. The estimate appears after 21 recorded samples and includes an
+allowance for the open block and the time index. Live charts use additional memory.
 
 Choosing Off clears retained snapshots, returns to the live view, and stops
-recording new snapshots. Live charts continue sampling. Turning history back on starts
-a new history from that point.
+recording new snapshots. Charts continue to show the latest five minutes of live readings.
+Turning history back on starts a new history from that point.
 
 The past is only ever in memory. It is never written to disk and ends with the app;
 samples taken while sampling is paused do not exist.

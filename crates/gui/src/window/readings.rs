@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use ely_core::theme::{ActiveTheme as _, Palette, TextSize};
-use gpui::{div, prelude::*, px, relative, App, Div, FontWeight, Hsla, Pixels};
+use gpui::{div, prelude::*, px, App, Div, FontWeight, Hsla, Pixels};
 use syswatch_core::collect::MemPressureLevel;
 use syswatch_core::format;
 use syswatch_core::series::Series;
@@ -79,8 +79,6 @@ pub(super) struct Frame {
 
 /// The share of an axis that a time at one end may take.
 const END: f32 = 0.35;
-/// The share of an axis that the time at its start takes at most.
-const CLEAR: f32 = 0.25;
 
 /// A chart and its axes, filling the space it is given.
 pub(super) fn framed(traces: Vec<Trace>, frame: Frame, cursor: &Cursor, cx: &App) -> Div {
@@ -132,17 +130,12 @@ pub(super) fn framed(traces: Vec<Trace>, frame: Frame, cursor: &Cursor, cx: &App
                     .inset_0(),
             ),
         )
-        .child(axis((from, until), cursor.recent(), cursor.time(), cx))
+        .child(axis((from, until), cursor.time(), cx))
 }
 
 /// The ends of a time axis and a time on it, which takes the place of an end it
 /// would be over.
-fn axis(
-    ends: (String, String),
-    recent: Option<(f32, String)>,
-    time: Option<(f32, String)>,
-    cx: &App,
-) -> Div {
+fn axis(ends: (String, String), time: Option<(f32, String)>, cx: &App) -> Div {
     let (from, until) = ends;
     let place = time.as_ref().map(|(place, _)| *place);
     let end = |text: String, covered: bool| quiet(if covered { String::new() } else { text }, cx);
@@ -153,23 +146,6 @@ fn axis(
         .justify_between()
         .child(end(from, place.is_some_and(|place| place < END)))
         .child(end(until, place.is_some_and(|place| place > 1. - END)))
-        // Where the axis is no longer even, once that is clear of its start.
-        .children(
-            recent
-                .filter(|(recent, _)| {
-                    let before = recent - END / 2.;
-                    let covered = |place| place > before && place < recent + END;
-                    *recent > CLEAR && !place.is_some_and(covered)
-                })
-                .map(|(recent, label)| {
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .left(relative(recent))
-                        .debug_selector(|| "axis-recent".into())
-                        .child(quiet(label, cx))
-                }),
-        )
         .children(time.map(|(place, time)| {
             let before = |share: f32| {
                 let mut space = div();

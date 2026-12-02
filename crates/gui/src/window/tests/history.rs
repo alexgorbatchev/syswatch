@@ -202,46 +202,65 @@ fn only_charts_that_go_on_end_now(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn what_is_older_is_marked_where_it_begins(cx: &mut TestAppContext) {
-    let (view, monitor, cx) = open_past(cx);
-    let cursors = monitor.clone();
-    let began = move |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            let dashboard = &view.read(cx).machines[0].dashboard;
-            let cursor = Cursor::new(None, dashboard, &cursors, cx);
-            cursor.recent().expect("a mark").1
-        })
+fn graph_clicks_follow_the_selected_history_range(cx: &mut TestAppContext) {
+    let (_, monitor, cx) = open(cx, None);
+    let keep = |minutes, cx: &mut VisualTestContext| {
+        monitor.update(cx, |monitor, cx| {
+            monitor.keep(
+                HistorySettings {
+                    keep_secs: minutes * 60,
+                    every_secs: 5,
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
     };
-    assert!(cx.debug_bounds("axis-recent").is_none(), "all is recent");
+    keep(120, cx);
     monitor.update(cx, |monitor, cx| {
-        for second in (240..3_600).step_by(2) {
+        for second in (0..=7_200).step_by(5) {
             let mut sample = past(60);
             sample.t = at(second);
             monitor.push(sample, cx);
         }
     });
     cx.run_until_parked();
-    let mark = cx.debug_bounds("axis-recent").expect("a mark");
-    let chart = cx.debug_bounds("disk-chart").unwrap();
-    assert!(mark.top() >= chart.bottom());
-    let place = (mark.left() - chart.left()) / chart.size.width;
-    assert!((place - 0.45).abs() < 0.02, "{place}");
-    assert_eq!(began(cx), "5m ago");
-    // A place before it is far longer ago.
-    pick("cpu-chart", 0.2, cx);
-    let clear = "it is clear of the time";
-    assert!(cx.debug_bounds("axis-recent").is_some(), "{clear}");
-    let clock = syswatch_core::format::clock(at(3_298));
-    assert_eq!(began(cx), clock);
-    let early = looked_at(&monitor, cx).expect("a moment");
-    assert!((1_000..2_200).contains(&early), "{early}");
-    pick("cpu-chart", 0.6, cx);
-    let late = looked_at(&monitor, cx).expect("a moment");
-    assert!(late > 3_300, "{late}");
-    assert!(
-        cx.debug_bounds("axis-recent").is_none(),
-        "the time is there"
-    );
+    for minutes in [120, 60, 45, 30, 15] {
+        keep(minutes, cx);
+        monitor.read_with(cx, |monitor, _| {
+            assert_eq!(
+                monitor.charts().axis().unwrap().covers().as_secs(),
+                minutes * 60
+            );
+        });
+        pick("cpu-chart", 0.25, cx);
+        let expected = 7_200 - 45 * minutes;
+        let picked = looked_at(&monitor, cx).unwrap();
+        assert!(
+            picked.abs_diff(expected) <= 5,
+            "{minutes}m: {picked}, expected {expected}"
+        );
+        // Leave a recent moment selected as the next range takes effect.
+        pick("cpu-chart", 0.99, cx);
+    }
+    keep(0, cx);
+    monitor.update(cx, |monitor, cx| monitor.push(past(7_205), cx));
+    cx.run_until_parked();
+    pick("cpu-chart", 0.5, cx);
+    assert_eq!(looked_at(&monitor, cx), None);
+    monitor.read_with(cx, |monitor, _| {
+        assert_eq!(monitor.charts().newest(), Some(at(7_205)));
+        assert_eq!(monitor.charts().axis().unwrap().covers().as_secs(), 300);
+    });
+    keep(15, cx);
+    monitor.update(cx, |monitor, cx| monitor.push(past(7_210), cx));
+    cx.run_until_parked();
+    pick("cpu-chart", 0.5, cx);
+    assert_eq!(looked_at(&monitor, cx), None, "before recording resumed");
+    monitor.update(cx, |monitor, cx| monitor.push(past(7_215), cx));
+    cx.run_until_parked();
+    pick("cpu-chart", 0.99, cx);
+    assert_eq!(looked_at(&monitor, cx), Some(7_210));
 }
 
 #[gpui::test]

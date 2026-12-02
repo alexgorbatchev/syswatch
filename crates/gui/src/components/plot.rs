@@ -8,11 +8,8 @@ use gpui::{
     Stateful, Window,
 };
 
-use super::chart::{chart, Growth, Trace};
+use super::chart::{chart, half, trace_y, Growth, Trace};
 
-/// How much of the colour of the place pointed at is in the line before the last
-/// minutes.
-const RECENT: f32 = 0.4;
 const MARK: Pixels = px(1.);
 const DOT: Pixels = px(7.);
 
@@ -28,8 +25,6 @@ pub struct Marks {
     pub pointed: Option<f32>,
     /// The moment shown.
     pub shown: Option<f32>,
-    /// Where the last minutes begin, after what is older.
-    pub recent: Option<f32>,
 }
 
 /// The place `x` is at.
@@ -38,15 +33,6 @@ fn share(x: Pixels, bounds: Bounds<Pixels>) -> f32 {
         return 1.;
     }
     ((x - bounds.left()) / bounds.size.width).clamp(0., 1.)
-}
-
-/// A height in a trace's own part of a chart, as a share of the whole of it.
-fn within(trace: &Trace, height: f32, mirrored: bool) -> f32 {
-    match (mirrored, trace.growth()) {
-        (false, _) => height,
-        (true, Growth::Up) => height / 2.,
-        (true, Growth::Down) => 0.5 + height / 2.,
-    }
 }
 
 /// `traces` over a grid, with marks in `quiet` and `strong`.
@@ -64,12 +50,9 @@ pub fn plot(
     let mirrored = traces.iter().any(|trace| trace.growth() == Growth::Down);
     let heights: Vec<_> = traces
         .iter()
-        .map(|trace| {
-            let height = marks.pointed.and_then(|at| trace.height(at));
-            (
-                trace.color(),
-                height.map(|height| within(trace, height, mirrored)),
-            )
+        .filter_map(|trace| {
+            let height = trace.height(marks.pointed?)?;
+            Some((trace.color(), trace.growth(), height))
         })
         .collect();
     div()
@@ -98,19 +81,15 @@ pub fn plot(
                             color,
                         ));
                     };
-                    if let Some(share) = marks.recent {
-                        line(share, quiet.opacity(RECENT));
-                    }
                     if let Some(share) = marks.shown {
                         line(share, strong);
                     }
                     let Some(share) = marks.pointed else { return };
                     line(share, quiet);
-                    for (color, height) in heights {
-                        let Some(height) = height else { continue };
+                    for (color, growth, height) in heights {
                         let center = point(
-                            x(share) + MARK / 2.,
-                            bounds.top() + bounds.size.height * height,
+                            bounds.left() + bounds.size.width * share,
+                            trace_y(half(bounds, growth, mirrored), height),
                         );
                         let dot = Bounds::centered_at(center, size(DOT, DOT));
                         window.paint_quad(fill(dot, color).corner_radii(DOT / 2.));

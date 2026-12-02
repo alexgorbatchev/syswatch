@@ -141,7 +141,7 @@ impl Recording {
     }
     pub fn nearest(&self, t: SystemTime) -> Option<SystemTime> {
         let at = self.moments.partition_point(|m| m.t <= t);
-        Some(self.moments.get(at.saturating_sub(1))?.t)
+        Some(self.moments.get(at.checked_sub(1)?)?.t)
     }
     pub fn step(&self, t: SystemTime, by: isize) -> Option<SystemTime> {
         let at = self.moments.partition_point(|m| m.t < t);
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(recording.nearest(at(12)), Some(at(10)));
         assert_eq!(recording.nearest(at(10)), Some(at(10)));
         assert_eq!(recording.nearest(at(999)), Some(at(20)));
-        assert_eq!(recording.nearest(SystemTime::UNIX_EPOCH), Some(at(0)));
+        assert_eq!(recording.nearest(SystemTime::UNIX_EPOCH), None);
         assert_eq!(Recording::default().nearest(at(0)), None);
         assert_eq!(recording.step(at(10), 1), Some(at(15)));
         assert_eq!(recording.step(at(10), -1), Some(at(5)));

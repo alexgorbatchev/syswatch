@@ -21,6 +21,15 @@ pub struct Series {
 /// How far from a point, as a share of the axis, it can be pointed at.
 const REACH: f32 = 0.01;
 
+/// Tangent shared by the plotted Bézier and its hover readout.
+pub fn curve_slope(before: Option<f64>, after: Option<f64>) -> f64 {
+    match (before, after) {
+        (Some(a), Some(b)) if a * b > 0. => 2. * a * b / (a + b),
+        (Some(slope), None) | (None, Some(slope)) => slope,
+        _ => 0.,
+    }
+}
+
 impl Series {
     /// A series on a meaningful ceiling, such as 100% or installed memory.
     /// These never auto-scale: the empty space above the trace is the reading.
@@ -59,16 +68,28 @@ impl Series {
     /// What is drawn at a share of the axis, from its start, if anything is.
     pub fn at(&self, share: f32) -> Option<f64> {
         let after = self.places.partition_point(|place| *place < share);
-        let before = after.checked_sub(1);
-        let off = |at: usize| Some((self.places.get(at)? - share).abs());
-        let nearest = match (before, before.and_then(off), off(after)) {
-            (Some(before), Some(earlier), Some(later)) if earlier <= later => before,
-            (Some(before), Some(_), None) => before,
-            (None, None, Some(later)) if later > REACH => return None,
-            (_, _, Some(_)) => after,
-            _ => return None,
+        if after == 0 {
+            let first = *self.places.first()?;
+            return (first - share <= REACH).then(|| self.values[0]);
+        }
+        if after == self.places.len() {
+            return self.values.last().copied();
+        }
+        let before = after - 1;
+        let secant = |i: usize| {
+            let width = f64::from(self.places.get(i + 1)? - self.places[i]);
+            Some((self.values[i + 1] - self.values[i]) / width)
         };
-        self.values.get(nearest).copied()
+        let width = f64::from(self.places[after] - self.places[before]);
+        let t = f64::from(share - self.places[before]) / width;
+        let a = self.values[before];
+        let b = self.values[after];
+        let slope = secant(before);
+        let leaving = curve_slope(before.checked_sub(1).and_then(secant), slope);
+        let arriving = curve_slope(slope, secant(after));
+        // Cubic Hermite interpolation with the same endpoint tangents as the line.
+        let bend = (1. - t) * (width * leaving - (b - a)) + t * ((b - a) - width * arriving);
+        Some(a + t * (b - a) + t * (1. - t) * bend)
     }
 
     /// Two directions of one flow share a ceiling, or a small upload would
@@ -167,8 +188,8 @@ mod tests {
     fn values_are_found_where_they_are_drawn() {
         let series = Series::fixed([(0.5, 1.0), (0.6, 2.0), (1.0, 3.0)], 0.0, 100.0);
         assert_eq!(series.at(1.0), Some(3.0));
-        assert_eq!(series.at(0.81), Some(3.0), "the nearer one's");
-        assert_eq!(series.at(0.79), Some(2.0));
+        // The midpoint of the curved segment from 2 to 3.
+        assert!((series.at(0.8).unwrap() - 2.575).abs() < 1e-6);
         assert_eq!(series.at(0.5), Some(1.0));
         assert_eq!(series.at(0.495), Some(1.0));
         assert_eq!(series.at(0.4), None, "before the first");
