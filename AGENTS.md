@@ -24,7 +24,7 @@ over SSH, with their own commands or with a copy of the CLI.
 - Full validation: `just check`, which includes the profiling gate, `just profile`.
   Coverage gate: `just coverage`.
 - Find where idle CPU goes, on Linux: read `scripts/profile/AGENTS.md` first.
-- Render the app's states to PNG without a display, of a made-up computer:
+- Render the app's states to PNG without a display using `gpui-screenshots`, of a made-up computer:
   `just gui screenshots capture <directory> [state ...]` (`list` prints states,
   `live <state>` opens a window); `just snaps` renews those in the README.
   `just gui screenshots-live capture <directory> [state ...]` shows this computer,
@@ -239,8 +239,11 @@ over SSH, with their own commands or with a copy of the CLI.
   excluding `scripts/`. Use red/green tests, then temporarily disable the change
   and confirm the tests fail. Report checks and coverage actually measured.
 - Test aggregation without double counting, navigation, stable selection and
-  narrow windows where the change affects them. Use `just gui screenshots` for
-  visual verification of the app and termctrl for the CLI.
+  narrow windows where the change affects them. Use the GUI and mobile screenshot
+  recipes for visual verification. Render the same scene, size, and theme before
+  and after a change, then compare with `agent-snip image diff <before.png> <after.png>`.
+  Use `agent-snip screen capture` when OS window behavior matters and termctrl
+  for the CLI. Review live captures for machine data before sharing evidence.
 - Use `rg` or codegraph for searches, `.tmp/` for temporary artifacts, and
   `.workspaces/` for worktrees. Never use heredocs.
 - Preserve unrelated work and unowned files. Stop and resync on concurrent index
