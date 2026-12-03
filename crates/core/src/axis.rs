@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 /// What is told second by second.
 pub const RECENT: Duration = Duration::from_secs(300);
-/// What older samples are put together in.
+/// What older looks at the processes are put together in. Chart series use shorter steps.
 pub const STEP: Duration = Duration::from_secs(300);
 /// The least a chart shows, so that the first samples do not leap across it.
 const LEAST: Duration = Duration::from_secs(60);

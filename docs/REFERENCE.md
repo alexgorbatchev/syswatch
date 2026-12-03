@@ -290,10 +290,12 @@ signed with a key made in `.state/` the first time.
 Charts for a machine share a linear time axis. Equal widths represent equal amounts
 of time, with the newest reading at the right. The axis starts at one minute and grows
 with the available data up to the **Keep** range in Settings. The most recent five
-minutes retain individual readings. Older chart points are five-minute averages.
+minutes retain individual readings. Older chart readings are kept in ten-second steps.
 
-Lines curve through every point and never past one. Where a chart has no room for every
-second, a point is the highest sample of those it stands for. Peaks are the highest point
+Lines curve through every point and never past one. Every point of a chart stands for the
+same length of time, its share of the axis rounded up to one of a few lengths and never
+shorter than ten seconds once older steps are on the axis, so the line is equally dense
+from end to end. A point is the highest sample of those it stands for, recent or older. Peaks are the highest point
 visible, and averages are of every sample visible. The labels below a chart show the
 time covered by its axis.
 

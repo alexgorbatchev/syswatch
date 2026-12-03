@@ -1,7 +1,8 @@
 //! Bounded series behind the graphs.
 //!
 //! The last minutes are kept second by second. What is older is put together in
-//! five-minute steps across the configured window.
+//! ten-second steps for the charts, and five-minute steps for rows, across the
+//! configured window.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -36,6 +37,31 @@ fn step_of(t: SystemTime, step: Duration) -> SystemTime {
     t - Duration::from_nanos((since.as_nanos() % step.as_nanos()) as u64)
 }
 
+/// What older samples of the charts' series are put together in. Rows, which
+/// hold every process, use the longer [`STEP`].
+const TRACK_STEP: Duration = Duration::from_secs(10);
+
+/// Lengths a chart point may have, each a multiple of the shorter ones from ten
+/// seconds on, so that a point changes seldom as the axis grows.
+const POINT_LENGTHS: [u64; 9] = [1, 2, 5, 10, 20, 30, 60, 120, 300];
+
+/// How long every point of a chart stands for, where `detail` points span the
+/// whole axis and none is shorter than `shortest`, the step of the oldest samples
+/// on it. Every point stands for the same time, so no stretch of the chart is
+/// drawn denser than another. Points begin with multiples of their length, so
+/// they keep their samples as newer ones arrive.
+fn point_length(covers: Duration, detail: usize, shortest: Duration) -> Duration {
+    let wanted = covers
+        .as_secs()
+        .div_ceil(detail.max(1) as u64)
+        .max(shortest.as_secs());
+    let length = POINT_LENGTHS
+        .into_iter()
+        .find(|&length| length >= wanted)
+        .unwrap_or(STEP.as_secs());
+    Duration::from_secs(length)
+}
+
 /// Samples of several series, second by second and then in steps.
 #[derive(Debug, Clone, Default)]
 struct Times {
@@ -48,8 +74,8 @@ struct Times {
 #[derive(Debug, Clone, Default)]
 pub struct Track {
     recent: VecDeque<f64>,
-    /// The sum of each step.
-    older: VecDeque<f64>,
+    /// The sum and the highest sample of each step.
+    older: VecDeque<(f64, f64)>,
 }
 
 impl Track {
@@ -156,7 +182,7 @@ impl History {
         let cores = self.cores.len().max(snap.cpu.per_core.len());
         let before = Track {
             recent: self.times.recent.iter().map(|_| 0.).collect(),
-            older: self.times.older.iter().map(|_| 0.).collect(),
+            older: self.times.older.iter().map(|_| (0., 0.)).collect(),
         };
         self.cores.resize(cores, before);
         self.times.recent.push_back(snap.t);
@@ -200,7 +226,7 @@ impl History {
                 break;
             }
             self.times.recent.pop_front();
-            let step = step_of(t, STEP);
+            let step = step_of(t, TRACK_STEP);
             let begins = self.times.older.back().is_none_or(|back| back.0 < step);
             match self.times.older.back_mut() {
                 Some(back) if !begins => (back.1, back.2) = (t, back.2 + 1),
@@ -209,8 +235,11 @@ impl History {
             for track in self.tracks() {
                 let value = track.recent.pop_front().unwrap_or_default();
                 match track.older.back_mut() {
-                    Some(sum) if !begins => *sum += value,
-                    _ => track.older.push_back(value),
+                    Some((sum, highest)) if !begins => {
+                        *sum += value;
+                        *highest = highest.max(value);
+                    }
+                    _ => track.older.push_back((value, value)),
                 }
             }
         }
@@ -276,7 +305,7 @@ impl History {
     /// A series, oldest first.
     pub fn points(&self, track: &Track) -> Vec<Point> {
         let older = self.times.older.iter().zip(&track.older);
-        let older = older.map(|((step, last, count), sum)| {
+        let older = older.map(|((step, last, count), (sum, _))| {
             (middle(*step, *last), sum / f64::from((*count).max(1)))
         });
         let recent = self.times.recent.iter().copied();
@@ -291,24 +320,26 @@ impl History {
         let Some(axis) = self.axis() else {
             return Vec::new();
         };
-        // Points begin with multiples of their length, so they keep their samples
-        // as newer ones arrive.
-        let step = RECENT.as_secs().div_ceil(detail.max(1) as u64).max(1);
-        let step = Duration::from_secs(step);
-        let recent = self.times.recent.front().copied();
-        let mut placed: Vec<(f32, f64)> = Vec::with_capacity(detail + self.times.older.len() + 2);
+        let shortest = match self.times.older.is_empty() {
+            true => Duration::from_secs(1),
+            false => TRACK_STEP,
+        };
+        let step = point_length(axis.covers(), detail, shortest);
+        // A step stands at its last sample with its highest, as its seconds did
+        // while they were recent, so nothing moves as they are put together.
+        let older = self.times.older.iter().zip(&track.older);
+        let older = older.map(|((_, last, _), (_, highest))| (*last, *highest));
+        let recent = self.times.recent.iter().copied();
+        let samples = older.chain(recent.zip(track.recent.iter().copied()));
+        let mut placed: Vec<(f32, f64)> = Vec::with_capacity(detail + 2);
         let mut open = None;
-        for (t, value) in self.points(track) {
+        for (t, value) in samples {
             let Some(place) = axis.place(t) else {
                 continue;
             };
-            let point = recent
-                .is_some_and(|recent| t >= recent)
-                .then(|| step_of(t, step));
+            let point = Some(step_of(t, step));
             match placed.last_mut() {
-                Some(last) if point.is_some() && open == point => {
-                    *last = (place, last.1.max(value));
-                }
+                Some(last) if open == point => *last = (place, last.1.max(value)),
                 _ => placed.push((place, value)),
             }
             open = point;
@@ -320,7 +351,8 @@ impl History {
     pub fn average(&self, track: &Track) -> f64 {
         let older = self.times.older.iter().map(|(_, _, count)| *count as usize);
         let count = older.sum::<usize>() + self.times.recent.len();
-        let sum: f64 = track.older.iter().chain(&track.recent).sum();
+        let older = track.older.iter().map(|(sum, _)| sum);
+        let sum: f64 = older.chain(&track.recent).sum();
         sum / count.max(1) as f64
     }
 
@@ -469,12 +501,12 @@ mod tests {
     fn what_is_older_is_put_together() {
         let history = after(1_000);
         let points = history.points(&history.cpu);
-        // Seconds 699 to 999, and 0 to 698 in three steps.
-        assert_eq!(points.len(), 301 + 3);
-        assert_eq!(points[0], (time(149) + Duration::from_millis(500), 149.5));
-        assert_eq!(points[1], (time(449) + Duration::from_millis(500), 449.5));
-        assert_eq!(points[2], (time(649), 649.));
-        assert_eq!(points[3], (time(699), 699.));
+        // Seconds 699 to 999, and 0 to 698 in steps of ten seconds.
+        assert_eq!(points.len(), 301 + 70);
+        assert_eq!(points[0], (time(4) + Duration::from_millis(500), 4.5));
+        assert_eq!(points[1], (time(14) + Duration::from_millis(500), 14.5));
+        assert_eq!(points[69], (time(694), 694.));
+        assert_eq!(points[70], (time(699), 699.));
         assert_eq!(points.last(), Some(&(time(999), 999.)));
         assert_eq!(history.average(&history.cpu), 499.5, "of every sample");
         assert!(points.is_sorted_by_key(|point| point.0));
@@ -485,10 +517,13 @@ mod tests {
     fn an_hour_is_kept() {
         let history = after(9_000);
         let points = history.points(&history.cpu);
-        assert!(points.len() <= 301 + 13, "{}", points.len());
+        assert!(points.len() <= 301 + 331, "{}", points.len());
         let covered = between(points[0].0, time(8_999));
         let keep = HistorySettings::default().keep();
-        assert!(covered <= keep && covered > keep - STEP * 2, "{covered:?}");
+        assert!(
+            covered <= keep && covered > keep - TRACK_STEP * 2,
+            "{covered:?}"
+        );
         assert!(history.axis().unwrap().covers() == keep);
         for track in [&history.cpu, &history.disk_write, &history.cores[1]] {
             assert_eq!(history.points(track).len(), points.len());
@@ -605,27 +640,63 @@ mod tests {
     #[test]
     fn points_are_placed_and_put_together_for_small_charts() {
         let history = after(1_000);
-        let all = history.placed(&history.cpu, 400);
-        assert_eq!(all.len(), history.points(&history.cpu).len());
-        assert_eq!(all.last(), Some(&(1., 999.)));
+        // Before anything is put together, every second has room.
+        let young = after(200);
+        let all = young.placed(&young.cpu, 300);
+        assert_eq!(all.len(), 200);
+        assert_eq!(all.last(), Some(&(1., 199.)));
         assert!(all.is_sorted_by(|a, b| a.0 < b.0));
-        let recent = history.axis().unwrap().place(time(699)).unwrap();
-        assert!(all[2].0 < recent && all[3].0 >= recent - 0.001);
-        // Three seconds a point, the highest of them.
+        // No point is shorter than an older step: ten seconds a point, the
+        // highest of them, recent or not.
         let few = history.placed(&history.cpu, 120);
-        assert_eq!(few.len(), 3 + 101);
-        assert_eq!(few[few.len() - 2].1, 998.);
-        // Newer samples move no other point.
+        let values = |points: &[(f32, f64)]| points.iter().map(|point| point.1).collect::<Vec<_>>();
+        let tens: Vec<f64> = (0..100).map(|ten| f64::from(ten * 10 + 9)).collect();
+        assert_eq!(values(&few), tens);
+        assert_eq!(few.last(), Some(&(1., 999.)));
+        // Newer samples change no other point, as seconds are put together too.
         let mut later = history.clone();
         later.push(&snap(1_000));
         let later = later.placed(&later.cpu, 120);
-        let values = |points: &[(f32, f64)]| points.iter().map(|point| point.1).collect::<Vec<_>>();
-        assert_eq!(values(&few)[5..100], values(&later)[5..100]);
+        assert_eq!(values(&later)[..100], tens[..]);
         let mut spike = later_spike(&history);
         spike.push(&snap(1_004));
         let spike = spike.placed(&spike.cpu, 120);
-        assert_eq!(spike[spike.len() - 2].1, 5_000., "also before lower ones");
+        assert_eq!(
+            spike.last().map(|point| point.1),
+            Some(5_000.),
+            "also before lower ones"
+        );
         assert!(History::default().placed(&Track::default(), 10).is_empty());
+    }
+
+    #[test]
+    fn points_are_evenly_spread_across_recent_and_older_samples() {
+        for (seconds, detail, length) in [(3_600, 100, 60.), (900, 300, 10.), (1_000, 120, 10.)] {
+            let history = after(seconds);
+            let covers = history.axis().unwrap().covers().as_secs_f32();
+            let points = history.placed(&history.cpu, detail);
+            // An hour across 100 points is a minute a point, the last five
+            // minutes included, not a band of seconds crammed at the end.
+            let gaps = points.windows(2).map(|pair| pair[1].0 - pair[0].0);
+            for gap in gaps {
+                assert!(
+                    (gap * covers - length).abs() < 0.5,
+                    "{seconds} {detail}: {gap}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_is_as_long_as_its_share_of_the_axis_rounded_up() {
+        let secs = Duration::from_secs;
+        let second = secs(1);
+        assert_eq!(point_length(secs(60), 300, second), secs(1));
+        assert_eq!(point_length(secs(300), 100, second), secs(5));
+        assert_eq!(point_length(secs(900), 300, TRACK_STEP), secs(10));
+        assert_eq!(point_length(secs(999), 120, TRACK_STEP), secs(10));
+        assert_eq!(point_length(secs(3_600), 100, TRACK_STEP), secs(60));
+        assert_eq!(point_length(secs(7_200), 0, TRACK_STEP), STEP);
     }
 
     #[test]
