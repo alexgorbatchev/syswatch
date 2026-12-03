@@ -70,7 +70,7 @@ over SSH, with their own commands or with a copy of the CLI.
   axis, readouts and picking a moment stay as they are. Draw a bar for every equal stretch
   of time, from multiples of its length so finished ones keep their height, as high as the
   highest reading of its stretch; only the newest shows the latest reading, with the
-  highest it reached held as a cap. Round the end of a bar that it grows to with a 1.5 px
+  highest it reached held as a cap. Round the end of a bar that it grows to with a 1 px
   corner: its top on a chart that grows up, and the top of the upper half and the bottom of
   the lower half on a mirrored one. Rows and the small charts of cores stay lines.
 - Show every subsystem and the shared project/application tree on the overview,

@@ -315,7 +315,7 @@ one of 3 px, as it stands for more time. A finished bar is as high as the highes
 reading it stood for, drawn fainter. The newest bar, which is not over yet, is as high as the
 newest reading and moves up and down with it, in full colour, while a cap above it holds the
 highest reading of its time, which only rises until the bar is over. Bars have a corner
-of 1.5 px, round at the end they grow to and square at their baseline: the top of a chart
+of 1 px, round at the end they grow to and square at their baseline: the top of a chart
 that grows up, and the top of the upper half and the bottom of the lower half of Network and
 Disk, whose bars keep clear of the middle of their chart.
 

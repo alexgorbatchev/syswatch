@@ -39,7 +39,7 @@ const BAR_DETAIL: usize = 600;
 /// Between bars, at least.
 const BAR_GAP: f32 = 1.;
 /// The radius of the round end of a bar.
-const ROUND: f32 = 1.5;
+const ROUND: f32 = 1.;
 /// How thick the peak held above the newest bar is.
 const CAP: f32 = 2.;
 /// What a mirrored chart's bars keep from its middle, and from it where it is small.
@@ -611,23 +611,17 @@ mod tests {
             all.map(f32::from)
         };
         // Top and top for what grows up, bottom and bottom for what grows down.
-        assert_eq!(
-            radii(rounding(Growth::Up, part(5., 30.))),
-            [1.5, 1.5, 0., 0.]
-        );
-        assert_eq!(
-            radii(rounding(Growth::Down, part(5., 30.))),
-            [0., 0., 1.5, 1.5]
-        );
+        for width in [3., 5.] {
+            let up = radii(rounding(Growth::Up, part(width, 30.)));
+            assert_eq!(up, [1., 1., 0., 0.]);
+            let down = radii(rounding(Growth::Down, part(width, 30.)));
+            assert_eq!(down, [0., 0., 1., 1.]);
+        }
         // Never more than half the width, or the height of a part.
-        assert_eq!(
-            radii(rounding(Growth::Up, part(3., 30.))),
-            [1.5, 1.5, 0., 0.]
-        );
-        assert_eq!(
-            radii(rounding(Growth::Down, part(5., 1.))),
-            [0., 0., 1., 1.]
-        );
+        let narrow = radii(rounding(Growth::Up, part(1., 30.)));
+        assert_eq!(narrow, [0.5, 0.5, 0., 0.]);
+        let low = radii(rounding(Growth::Down, part(5., 0.5)));
+        assert_eq!(low, [0., 0., 0.5, 0.5]);
         assert_eq!(radii(rounding(Growth::Up, part(5., 0.))), [0.; 4]);
     }
 
