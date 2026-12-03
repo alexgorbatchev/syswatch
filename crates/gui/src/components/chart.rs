@@ -328,7 +328,8 @@ pub(super) fn blocks(
         ((share * deep * scale).round().max(1.) / scale).min(deep.max(0.))
     };
     let spacing = bars.spacing * across;
-    let oldest = (across - width) / spacing;
+    // A rounded pitch can fit an extra slot belonging to an earlier time window.
+    let oldest = (1.0_f32.next_up() / bars.spacing).floor();
     let width = (width * scale).round();
     let pitch = (spacing * scale).round().max(width + 1.);
     let left = (f32::from(bounds.left()) * scale).round();
@@ -691,6 +692,50 @@ mod tests {
                 assert_eq!(pixels(part.right()), right - age * pitch);
             }
             assert_eq!(drawn.len(), 7);
+        }
+    }
+
+    fn oldest_bar_left(start: i64, seconds: i64, across: f32, width: f32) -> Pixels {
+        let slots: Vec<_> = (start..=start + seconds).collect();
+        let points = slots
+            .iter()
+            .map(|t| ((t - start) as f32 / seconds as f32, 7.));
+        let series = Series::fixed(points, 7., 10.).timed(syswatch_core::series::Timing {
+            step: 1,
+            slots,
+            covers: seconds as f64,
+            until: (start + seconds) as f64,
+            latest: 7.,
+        });
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(across), px(40.)));
+        let bars = series.bars((width + BAR_GAP) / across).unwrap();
+        blocks(&bars, 10., Growth::Up, bounds, width, 1.)[0]
+            .0
+            .left()
+    }
+
+    #[test]
+    fn oldest_bar_stays_on_the_pixel_grid_as_history_grows() {
+        for seconds in 66..=68 {
+            for width in [3., 5.] {
+                // The same 34 slots fit at a seven-pixel pitch on every frame.
+                assert_eq!(
+                    oldest_bar_left(1, seconds, 240., width),
+                    px(240. - width - 33. * 7.)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_partial_oldest_interval_does_not_blink_as_the_window_rolls() {
+        for start in 0..4 {
+            for width in [3., 5.] {
+                assert_eq!(
+                    oldest_bar_left(start, 67, 246., width),
+                    px(246. - width - 33. * 7.)
+                );
+            }
         }
     }
 
