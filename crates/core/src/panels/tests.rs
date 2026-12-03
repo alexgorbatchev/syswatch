@@ -67,6 +67,25 @@ fn cpu_reports_the_machine_and_its_graph_on_a_fixed_axis() {
 }
 
 #[test]
+fn bars_bridge_sampling_jitter_but_keep_real_gaps() {
+    let mut history = History::default();
+    for (ms, usage_pct) in [(100_950, 40.), (102_050, 62.), (104_050, 72.)] {
+        let mut sample = snap(0);
+        sample.t += Duration::from_millis(ms);
+        sample.cpu.usage_pct = usage_pct;
+        history.push(&sample);
+    }
+    let graph = CpuPanel::new(&snap(0), &history, 600).graph;
+    let bars = graph.bars(0.015).unwrap();
+    let ages: Vec<_> = bars.bars.iter().map(|bar| bar.age).collect();
+    assert_eq!(ages, [4, 3, 2, 0]);
+    assert_eq!(bars.bars[0].peak, 40.);
+    assert!((bars.bars[1].peak - 51.).abs() < 0.001);
+    assert_eq!(bars.bars[2].peak, 62.);
+    assert_eq!(bars.latest, 72.);
+}
+
+#[test]
 fn vitals_take_the_hottest_zone_and_fastest_fan() {
     let zone = |temp_c| ThermalZone {
         name: "cpu".into(),

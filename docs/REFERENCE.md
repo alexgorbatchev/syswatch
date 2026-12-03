@@ -311,7 +311,9 @@ or 45 s that a bar of its width needs to fill the chart, never shorter than the
 steps an older reading is kept in unless there is room to draw between two of them.
 Bars begin with multiples of that time, so a bar that is over keeps its height as newer ones
 arrive and the chart advances one bar at a time. A bar of 5 px advances less often than
-one of 3 px, as it stands for more time. A finished bar is as high as the highest
+one of 3 px, as it stands for more time. A slightly late sample can leave an empty
+bar between two readings. The chart interpolates that bar across short timing jitter
+and leaves longer interruptions visible. A finished bar is as high as the highest
 reading it stood for, drawn fainter. The newest bar, which is not over yet, is as high as the
 newest reading and moves up and down with it, in full colour, while a cap above it holds the
 highest reading of its time, which only rises until the bar is over. Bars have a corner

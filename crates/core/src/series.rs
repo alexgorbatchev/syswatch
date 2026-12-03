@@ -54,7 +54,8 @@ pub struct Bar {
 /// A series as bars.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bars {
-    /// Oldest first. A stretch that was not measured has no bar.
+    /// Oldest first. Short sampling jitter is interpolated, with gaps where
+    /// readings were further apart.
     pub bars: Vec<Bar>,
     /// How far a bar is from the next, as a share of the axis.
     pub spacing: f32,
@@ -144,13 +145,34 @@ impl Series {
         let step = timing.step.max(1) as i64;
         let bin = |slot: i64| (slot * step).div_euclid(length);
         let newest = timing.slots.last().map_or(0, |slot| bin(*slot));
+        let time = |place: f32| timing.until - (1. - f64::from(place)) * timing.covers;
         let mut bars: Vec<Bar> = Vec::with_capacity(self.values.len());
-        for (value, slot) in self.values.iter().zip(&timing.slots) {
-            let age = (newest - bin(*slot)).max(0) as u32;
+        for (index, (value, slot)) in self.values.iter().zip(&timing.slots).enumerate() {
+            let bucket = bin(*slot);
+            let age = (newest - bucket).max(0) as u32;
             match bars.last_mut() {
-                Some(last) if last.age == age => last.peak = last.peak.max(*value),
-                _ => bars.push(Bar { age, peak: *value }),
+                Some(last) if last.age == age => {
+                    last.peak = last.peak.max(*value);
+                    continue;
+                }
+                Some(last) if last.age.checked_sub(age) == Some(2) => {
+                    let before = time(self.places[index - 1]);
+                    let after = time(self.places[index]);
+                    let middle = (bucket as f64 - 0.5) * length as f64;
+                    // A slightly late sample can straddle an entire bin even
+                    // though less than one and a half point intervals elapsed.
+                    if before < middle && middle < after && after - before < 1.5 * step as f64 {
+                        let way = (middle - before) / (after - before);
+                        let previous = self.values[index - 1];
+                        bars.push(Bar {
+                            age: age + 1,
+                            peak: previous + way * (*value - previous),
+                        });
+                    }
+                }
+                _ => {}
             }
+            bars.push(Bar { age, peak: *value });
         }
         bars
     }
