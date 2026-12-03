@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-03 12:16
+last_modified: 2026-12-03 13:26
 status: current
 ---
 
@@ -301,16 +301,17 @@ time covered by its axis.
 
 Under **Charts** in Settings the large charts, on the overview's cards, the pages of
 each subsystem and the tiles of All Hosts, are drawn as **Lines** (the default) or as
-tiny bars of **3 px** or **5 px** in the same colours as lines. Bars have the same
-width and spacing on each chart, rounded to device pixels.
+tiny bars of **3 px** or **5 px** in the same colours as lines. In either bar mode,
+process rows, their details and the small CPU core charts use **1 px** bars.
+Bars have the same width and spacing on each chart, rounded to device pixels.
 Bars are only a way of drawing: the history, the axis, the readouts under the pointer
 and the press that picks a moment are the same. The pointer guide moves freely and
-shows a 3 px dot at the tip of each solid bar it crosses. The lines of rows, and of the small
-charts of cores, stay lines.
+shows a 3 px dot at the tip of each solid bar it crosses.
 
-Every bar stands for the same length of time, one of a few round lengths such as 5 s
-or 45 s that a bar of its width needs to fill the chart, never shorter than the
-steps an older reading is kept in unless there is room to draw between two of them.
+In large charts every bar stands for the same length of time, one of a few round
+lengths such as 5 s or 45 s that a bar of its width needs to fill the chart. The
+bar covers at least the steps an older reading is kept in unless there is room
+to draw between two of them.
 Bars begin with multiples of that time, so a bar that is over keeps its height as newer ones
 arrive and the chart advances one bar at a time. A bar of 5 px advances less often than
 one of 3 px, as it stands for more time. A slightly late sample can leave an empty
@@ -326,8 +327,8 @@ Disk, whose bars keep clear of the middle of their chart.
 CPU and memory use fixed axes, so the space above the trace is headroom. Network
 and disk scale to their visible peak; the scale rises at once and falls slowly.
 Download and upload, and reads and writes, mirror around one axis and share one
-scale. Core charts and the lines of rows use a square-root scale so light
-activity stays visible.
+scale. CPU core charts and the CPU and memory histories for process rows use a
+square-root scale so light activity stays visible.
 
 A colour identifies what a chart shows. Cores turn amber from 80%. Memory bars turn
 amber from 80% and red from 95%, volumes from 85% and 95%. Free memory never does.
@@ -383,8 +384,8 @@ samples taken while sampling is paused do not exist.
 In **Settings**, choose **System**, **Light**, or **Dark** under **Theme**.
 System follows the computer’s appearance and is the default. The choice takes effect
 immediately and is saved in `settings.json`, whose path is under the title of
-**Settings**. **Charts** chooses **Lines**, **3 px bars** or **5 px bars** for the
-large charts (see Charts); lines are the default.
+**Settings**. **Charts** chooses **Lines**, **3 px bars** or **5 px bars** (see
+Charts). Lines are the default.
 
 Configuration files are in `syswatch` in `$XDG_CONFIG_HOME`, which is `~/.config`
 unless set to an absolute path, on Linux and on macOS alike:

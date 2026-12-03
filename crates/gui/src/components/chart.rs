@@ -5,23 +5,23 @@ use gpui::{
     Canvas, Corners, Global, Hsla, PathBuilder, Pixels, Point, Window,
 };
 use syswatch_core::config::ChartStyle;
-use syswatch_core::series::{curve_slope, Bars, Series};
+use syswatch_core::series::{curve_slope, Bar, Bars, Series};
 
 const LINE: Pixels = px(1.5);
 const HAIRLINE: Pixels = px(1.);
 const LINE_DOT: Pixels = px(7.);
 
-/// How the large charts are drawn, for the whole app.
+/// How charts are drawn across the app.
 struct Style(ChartStyle);
 
 impl Global for Style {}
 
-/// Draw the large charts like this from now on.
+/// Draw charts like this from now on.
 pub fn set_style(style: ChartStyle, cx: &mut App) {
     cx.set_global(Style(style));
 }
 
-/// How the large charts are drawn. Lines, until it is set.
+/// How charts are drawn. Lines, until it is set.
 pub fn style(cx: &App) -> ChartStyle {
     cx.try_global::<Style>()
         .map_or(ChartStyle::Lines, |style| style.0)
@@ -37,6 +37,7 @@ pub fn detail(lines: usize, cx: &App) -> usize {
 }
 
 const BAR_DETAIL: usize = 600;
+const COMPACT_BAR: u32 = 1;
 /// Between bars, at least.
 const BAR_GAP: f32 = 1.;
 /// The radius of the round end of a bar.
@@ -65,8 +66,8 @@ pub struct Trace {
     series: Series,
     color: Hsla,
     growth: Growth,
-    /// Drawn as a line, whatever the style of the large charts.
-    lines: bool,
+    /// Uses 1 px bars in either bar mode.
+    compact: bool,
 }
 
 impl Trace {
@@ -75,7 +76,7 @@ impl Trace {
             series,
             color,
             growth: Growth::Up,
-            lines: false,
+            compact: false,
         }
     }
 
@@ -86,20 +87,23 @@ impl Trace {
         }
     }
 
-    /// For a chart too small for bars to be told apart.
-    pub fn lines(self) -> Self {
+    /// Use the compact style even if this series has a clock.
+    pub fn compact(self) -> Self {
         Self {
-            lines: true,
+            compact: true,
             ..self
         }
     }
 
-    /// The width of its bars, if it is drawn as bars in `style`: that takes the
-    /// clock of its points, which only the series of the panels keep.
+    /// Bar width in logical pixels. Series without a clock are compact histories.
     pub fn bar(&self, style: ChartStyle) -> Option<u32> {
-        style
-            .bar()
-            .filter(|_| !self.lines && self.series.timing.is_some())
+        style.bar().map(|width| {
+            if self.compact || self.series.timing.is_none() {
+                COMPACT_BAR
+            } else {
+                width
+            }
+        })
     }
 
     pub fn color(&self) -> Hsla {
@@ -161,7 +165,7 @@ pub(super) fn paint_chart(
                 } else {
                     part
                 };
-                trace.paint_bars(part, width as f32, pointed.map(|(_, x)| x), window)
+                trace.paint_bars(part, width, pointed.map(|(_, x)| x), window)
             }
             None => {
                 trace.paint(part, window);
@@ -392,33 +396,84 @@ pub(super) fn rounding(growth: Growth, part: Bounds<Pixels>) -> Corners<Pixels> 
     }
 }
 
+/// Fit compact bars to the chart's pixel grid. Keep the highest point in each
+/// bin and sample the existing curve where a bin falls between points.
+fn compact_bars(series: &Series, across: f32, scale: f32) -> Option<Bars> {
+    let spacing = (scale.round() * 2.).max(2.) / (scale * across);
+    let age = |place: f32| ((1. - place) / spacing).round() as u32;
+    let oldest = age(*series.places.first()?);
+    let newest = age(*series.places.last()?);
+    let last = *series.values.last()?;
+    let latest = series.timing.as_ref().map_or(last, |timing| timing.latest);
+    let mut samples = series.places.iter().zip(&series.values).peekable();
+    let mut bars = Vec::with_capacity((oldest - newest + 1) as usize);
+    for bin in (newest..=oldest).rev() {
+        let mut peak: Option<f64> = None;
+        while let Some(&(&place, &value)) = samples.peek() {
+            if age(place) < bin {
+                break;
+            }
+            peak = Some(peak.map_or(value, |old| old.max(value)));
+            samples.next();
+        }
+        if let Some(peak) = peak.or_else(|| series.at(1. - spacing * bin as f32)) {
+            bars.push(Bar {
+                age: bin,
+                peak: if bin == 0 { peak.max(latest) } else { peak },
+            });
+        }
+    }
+    Some(Bars {
+        bars,
+        spacing,
+        latest,
+    })
+}
+
 impl Trace {
     /// Bars of `width` pixels, each for as long as there is room for. The newest is
     /// the reading as it is now, with the highest it has been held above.
     fn paint_bars(
         &self,
         bounds: Bounds<Pixels>,
-        width: f32,
+        width: u32,
         pointed: Option<Pixels>,
         window: &mut Window,
     ) -> Option<Bounds<Pixels>> {
         let across = f32::from(bounds.size.width);
-        if across <= width {
+        if across <= width as f32 {
             return None;
         }
-        let bars = self.series.bars((width + BAR_GAP) / across)?;
         let scale = window.scale_factor();
+        let bars = if width == COMPACT_BAR {
+            compact_bars(&self.series, across, scale)?
+        } else {
+            self.series.bars((width as f32 + BAR_GAP) / across)?
+        };
         let parts = blocks(
             &bars,
             self.series.ceiling,
             self.growth,
             bounds,
-            width,
+            width as f32,
             scale,
         );
-        for (part, shade) in &parts {
-            let bar = fill(*part, self.color.opacity(shade.opacity()));
-            window.paint_quad(bar.corner_radii(rounding(self.growth, *part)));
+        let paint = |&(part, shade): &(Bounds<Pixels>, Shade), window: &mut Window| {
+            let bar = fill(part, self.color.opacity(shade.opacity()));
+            window.paint_quad(bar.corner_radii(rounding(self.growth, part)));
+        };
+        let (past, newest) =
+            parts.split_at(parts.partition_point(|(_, shade)| *shade == Shade::Past));
+        // Past bars do not overlap. The live reading and its cap do, so paint them in order.
+        if !past.is_empty() {
+            window.paint_layer(bounds, |window| {
+                for part in past {
+                    paint(part, window);
+                }
+            });
+        }
+        for part in newest {
+            paint(part, window);
         }
         pointed.and_then(|x| bar_dot(&parts, self.growth, x))
     }
@@ -734,15 +789,39 @@ mod tests {
     }
 
     #[test]
-    fn only_clocked_series_are_drawn_as_bars_and_only_where_asked() {
+    fn bar_modes_draw_compact_histories_at_one_pixel() {
         let clocked = timed(series(&[1.0, 2.0], 2));
         let trace = Trace::up(clocked.clone(), gpui::red());
         assert_eq!(trace.bar(ChartStyle::Bars3), Some(3));
         assert_eq!(trace.bar(ChartStyle::Bars5), Some(5));
         assert_eq!(trace.bar(ChartStyle::Lines), None);
-        assert_eq!(trace.lines().bar(ChartStyle::Bars3), None);
+        let compact = trace.compact();
+        assert_eq!(compact.bar(ChartStyle::Bars3), Some(1));
+        assert_eq!(compact.bar(ChartStyle::Bars5), Some(1));
+        assert_eq!(compact.bar(ChartStyle::Lines), None);
         let plain = Trace::down(series(&[1.0, 2.0], 2), gpui::red());
-        assert_eq!(plain.bar(ChartStyle::Bars3), None);
+        assert_eq!(plain.bar(ChartStyle::Bars3), Some(1));
+        assert_eq!(plain.bar(ChartStyle::Bars5), Some(1));
+        assert_eq!(plain.bar(ChartStyle::Lines), None);
+    }
+
+    #[test]
+    fn compact_bars_preserve_peaks_and_show_the_latest_reading() {
+        let points = [(0.4, 2.), (0.77, 5.), (0.83, 3.), (0.96, 8.), (1., 4.)];
+        let series = Series::fixed(points, 0., 8.);
+        let bars = compact_bars(&series, 10., 2.).unwrap();
+        assert_eq!(bars.spacing, 0.2);
+        assert_eq!(bars.latest, 4.);
+        let peaks: Vec<_> = bars.bars.iter().map(|bar| (bar.age, bar.peak)).collect();
+        assert_eq!(
+            peaks,
+            [(3, 2.), (2, series.at(0.6).unwrap()), (1, 5.), (0, 8.)]
+        );
+
+        let bars = compact_bars(&timed(series), 10., 2.).unwrap();
+        assert_eq!(bars.latest, 1.);
+        assert_eq!(bars.bars.last().unwrap().peak, 8.);
+        assert!(compact_bars(&Series::default(), 10., 2.).is_none());
     }
 
     #[gpui::test]

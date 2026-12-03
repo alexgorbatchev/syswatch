@@ -157,11 +157,10 @@ fn core(data: &Core, cx: &App) -> Div {
                 .child(quiet(format!("Core {}", data.index), cx))
                 .child(quiet(format!("{:.0}%", data.usage), cx).text_color(colors.fg)),
         )
-        .child(
-            div()
-                .h(CORE_CHART)
-                .child(chart([Trace::up(data.graph.clone(), color).lines()], None)),
-        )
+        .child(div().h(CORE_CHART).child(chart(
+            [Trace::up(data.graph.clone(), color).compact()],
+            None,
+        )))
         .child(div().h(px(1.)).bg(colors.border))
 }
 
