@@ -18,7 +18,7 @@ use gpui::{
     KeyUpEvent, Keystroke, PlatformInput, WindowAppearance,
 };
 use syswatch_core::collect::{Collector, Probes, Snapshot};
-use syswatch_core::config::SettingsFile;
+use syswatch_core::config::{ChartStyle, SettingsFile};
 use syswatch_core::process_tree::Step;
 use syswatch_core::remote::askpass::{self, Listener};
 use syswatch_core::remote::{Event, Helpers, Host, HostFile, Measure, Ssh, Status};
@@ -53,6 +53,8 @@ enum Do {
     Past,
     /// Have the details this wide.
     Width(f32),
+    /// Draw the large charts like this.
+    Charts(ChartStyle),
     /// Point at a place of the window.
     Point(f32, f32),
     /// Press it there.
@@ -198,7 +200,10 @@ fn main() -> anyhow::Result<()> {
             name if name.starts_with("all-hosts") => fleet.clone(),
             _ => hosts.clone(),
         };
-        let file = if steps.iter().any(|step| matches!(step, Do::Width(_))) {
+        let file = if steps
+            .iter()
+            .any(|step| matches!(step, Do::Width(_) | Do::Charts(_)))
+        {
             None
         } else if name.starts_with("settings-picked-") {
             Some(SettingsFile::new(home.join(name).join("settings.json")))
@@ -295,6 +300,9 @@ fn main() -> anyhow::Result<()> {
                 Do::Past => {}
                 Do::Width(width) => cx.update(|cx| {
                     set.update(cx, |set, cx| set.set_details_width(px(width), cx));
+                }),
+                Do::Charts(style) => cx.update(|cx| {
+                    set.update(cx, |set, cx| set.set_charts(style, cx));
                 }),
                 Do::Point(x, y) => point_at((x, y), 0, false, handle, &mut cx)?,
                 Do::Pick(x, y) => point_at((x, y), 1, false, handle, &mut cx)?,
@@ -427,8 +435,8 @@ fn main() -> anyhow::Result<()> {
 
 fn states() -> Vec<State> {
     use Do::{
-        Ask, Host, LetIn, Measured, Offer, Past, Phone, Pick, Point, Press, Rest, Run, Twice, Type,
-        Width,
+        Ask, Charts, Host, LetIn, Measured, Offer, Past, Phone, Pick, Point, Press, Rest, Run,
+        Twice, Type, Width,
     };
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
     let toggle = || Run(Command::Move(Step::Toggle));
@@ -483,6 +491,36 @@ fn states() -> Vec<State> {
     };
     vec![
         ("overview", dark, LARGE, vec![]),
+        (
+            "overview-bars",
+            dark,
+            LARGE,
+            vec![Charts(ChartStyle::Bars3)],
+        ),
+        (
+            "overview-bars-light",
+            light,
+            LARGE,
+            vec![Charts(ChartStyle::Bars5)],
+        ),
+        (
+            "cpu-bars",
+            dark,
+            LARGE,
+            vec![Charts(ChartStyle::Bars3), Run(Command::Show(View::Cpu))],
+        ),
+        (
+            "network-bars",
+            light,
+            LARGE,
+            vec![Charts(ChartStyle::Bars3), Run(Command::Show(View::Network))],
+        ),
+        (
+            "disk-bars",
+            dark,
+            LARGE,
+            vec![Charts(ChartStyle::Bars5), Run(Command::Show(View::Disk))],
+        ),
         ("expanded", dark, LARGE, expand()),
         ("expanded-light", light, LARGE, expand()),
         ("cpu", dark, LARGE, show(View::Cpu)),
@@ -703,6 +741,12 @@ fn states() -> Vec<State> {
         ("all-hosts", dark, LARGE, all_hosts(vec![toggle(), next(), toggle()])),
         ("all-hosts-light", light, LARGE, all_hosts(vec![])),
         (
+            "all-hosts-bars",
+            dark,
+            LARGE,
+            all_hosts(vec![Charts(ChartStyle::Bars3)]),
+        ),
+        (
             "all-hosts-menu",
             dark,
             LARGE,
@@ -784,18 +828,24 @@ fn states() -> Vec<State> {
         ("shortcuts", dark, LARGE, vec![Run(Command::Shortcuts)]),
         ("settings", dark, LARGE, vec![Run(Command::Settings)]),
         ("settings-light", light, LARGE, vec![Run(Command::Settings)]),
+        (
+            "settings-charts",
+            dark,
+            LARGE,
+            vec![Charts(ChartStyle::Bars5), Run(Command::Settings)],
+        ),
         ("settings-helper", dark, LARGE, vec![Run(Command::Settings)]),
         (
             "settings-picked-light",
             dark,
             LARGE,
-            vec![Run(Command::Settings), Pick(817., 344.)],
+            vec![Run(Command::Settings), Pick(817., 388.)],
         ),
         (
             "settings-picked-dark",
             light,
             LARGE,
-            vec![Run(Command::Settings), Pick(868., 344.)],
+            vec![Run(Command::Settings), Pick(868., 388.)],
         ),
         (
             "settings-smallest",

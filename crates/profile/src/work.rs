@@ -8,6 +8,7 @@ use gpui::{
     px, size, AppContext as _, Entity, HeadlessAppContext, PlatformTextSystem, WindowHandle,
 };
 use syswatch_core::collect::{Collector, Probes};
+use syswatch_core::config::ChartStyle;
 use syswatch_core::remote::{Event, Host, Measure, Ssh, Status};
 use syswatch_gui::command::{Command, View};
 use syswatch_gui::hosts::Hosts;
@@ -167,10 +168,11 @@ fn processes() -> u32 {
 fn drawing(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
     let mut app = App::open(size, text)?;
     let mut rows = Vec::new();
-    for (name, view, budget) in [
+    for (name, view, style, budget) in [
         (
             "Overview",
             View::Overview,
+            ChartStyle::Lines,
             Budget {
                 time: Duration::from_millis(25),
                 // Includes Network and Disk readouts and mirrored lines beside CPU and Memory.
@@ -180,12 +182,32 @@ fn drawing(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
         (
             "All Hosts",
             View::AllHosts,
+            ChartStyle::Lines,
             Budget {
                 time: Duration::from_millis(44),
                 allocations: Some(104_000),
             },
         ),
+        (
+            "Overview, bars",
+            View::Overview,
+            ChartStyle::Bars3,
+            Budget {
+                time: Duration::from_millis(25),
+                allocations: Some(48_000),
+            },
+        ),
+        (
+            "All Hosts, bars",
+            View::AllHosts,
+            ChartStyle::Bars3,
+            Budget {
+                time: Duration::from_millis(60),
+                allocations: Some(98_000),
+            },
+        ),
     ] {
+        app.charts(style);
         app.show(view)?;
         // What is drawn for the first time is not drawn again.
         app.seconds(SECONDS);
@@ -208,6 +230,7 @@ fn drawing(size: Size, text: Text) -> anyhow::Result<Vec<Row>> {
 struct App {
     /// Every machine, by name. They go before the app they are of.
     machines: Vec<(String, Entity<Monitor>)>,
+    preferences: Entity<Preferences>,
     cx: HeadlessAppContext,
     window: WindowHandle<MainWindow>,
     processes: u32,
@@ -239,10 +262,10 @@ impl App {
         cx.update(|cx| hosts.update(cx, |hosts, cx| hosts.add(saved, cx)))
             .map_err(anyhow::Error::msg)?;
         let preferences = cx.update(|cx| cx.new(|_| Preferences::new(None)));
-        let (monitor, saved) = (own.clone(), hosts);
+        let (monitor, saved, kept) = (own.clone(), hosts, preferences.clone());
         // Wide enough for the lines of every row on every machine.
         let window = cx.open_window(size(px(2400.), px(940.)), |window, cx| {
-            cx.new(|cx| MainWindow::new(monitor, saved, preferences, window, cx))
+            cx.new(|cx| MainWindow::new(monitor, saved, kept, window, cx))
         })?;
         cx.run_until_parked();
         let mut machines = vec![("box".to_owned(), own)];
@@ -265,12 +288,22 @@ impl App {
         let mut app = Self {
             cx,
             window,
+            preferences,
             machines,
             processes: size_.processes,
             second: 0,
         };
         app.past(size_.past);
         Ok(app)
+    }
+
+    /// Draw the large charts like this.
+    fn charts(&mut self, style: ChartStyle) {
+        self.cx.update(|cx| {
+            self.preferences
+                .update(cx, |preferences, cx| preferences.set_charts(style, cx));
+        });
+        self.cx.run_until_parked();
     }
 
     fn show(&mut self, view: View) -> anyhow::Result<()> {
@@ -368,7 +401,9 @@ mod tests {
             [
                 "Programs sampling starts",
                 "Overview (60 processes a machine)",
-                "All Hosts (60 processes a machine)"
+                "All Hosts (60 processes a machine)",
+                "Overview, bars (60 processes a machine)",
+                "All Hosts, bars (60 processes a machine)"
             ]
         );
         // Linux samples without starting programs.

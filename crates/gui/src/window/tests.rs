@@ -848,6 +848,67 @@ fn theme_can_be_changed_from_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn charts_can_be_bars_from_settings(cx: &mut TestAppContext) {
+    use syswatch_core::config::{ChartStyle, SettingsFile};
+
+    fn open<'a>(
+        cx: &'a mut TestAppContext,
+        file: &SettingsFile,
+    ) -> (Entity<MainWindow>, &'a mut VisualTestContext) {
+        let hosts = cx.new(|_| no_hosts());
+        let monitor = cx.new(|_| Monitor::default());
+        // A few seconds, for the charts to have points to draw.
+        let mut samples = vec![machine(3), machine(3), machine(3)];
+        for (second, sample) in samples.iter_mut().enumerate() {
+            sample.t += std::time::Duration::from_secs(second as u64);
+        }
+        for sample in samples {
+            monitor.update(cx, |monitor, cx| monitor.push(sample, cx));
+        }
+        let preferences = cx.new(|_| Preferences::new(Some(file.clone())));
+        let (view, cx) = cx
+            .add_window_view(|window, cx| MainWindow::new(monitor, hosts, preferences, window, cx));
+        cx.simulate_resize(size(px(1400.), px(940.)));
+        cx.run_until_parked();
+        (view, cx)
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let file = SettingsFile::new(folder.path().join("syswatch/settings.json"));
+    cx.update(|cx| crate::init(cx).unwrap());
+    let choose = |key, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(key).expect(key);
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.run_until_parked();
+    };
+    let settings = |view: &Entity<MainWindow>, cx: &mut VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.run(Command::Settings, window, cx)
+        });
+        cx.run_until_parked();
+    };
+    let drawn = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::components::style(cx));
+
+    let (view, window) = open(cx, &file);
+    assert_eq!(drawn(window), ChartStyle::Lines);
+    settings(&view, window);
+    choose("segment bars3", window);
+    assert_eq!(drawn(window), ChartStyle::Bars3);
+    assert_eq!(file.load().unwrap().charts, ChartStyle::Bars3);
+    choose("segment bars5", window);
+    assert_eq!(drawn(window), ChartStyle::Bars5);
+    assert_eq!(file.load().unwrap().charts, ChartStyle::Bars5);
+    window.update(|window, _| window.remove_window());
+
+    // A new window draws them as they were left, and bars can be left again.
+    let (reopened, window) = open(cx, &file);
+    assert_eq!(drawn(window), ChartStyle::Bars5);
+    settings(&reopened, window);
+    choose("segment lines", window);
+    assert_eq!(drawn(window), ChartStyle::Lines);
+    assert_eq!(file.load().unwrap().charts, ChartStyle::Lines);
+}
+
+#[gpui::test]
 fn closing_takes_the_shortcut_and_leaves_the_tree_alone(cx: &mut TestAppContext) {
     let (view, _, cx) = open(cx, Some(machine(3)));
     view.update_in(cx, |view, window, cx| {

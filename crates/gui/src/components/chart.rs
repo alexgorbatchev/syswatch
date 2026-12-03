@@ -1,13 +1,48 @@
 //! Area charts.
 
 use gpui::{
-    canvas, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, Bounds, Canvas,
-    Hsla, PathBuilder, Pixels, Point, Window,
+    canvas, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, App, Bounds,
+    Canvas, Global, Hsla, PathBuilder, Pixels, Point, Window,
 };
-use syswatch_core::series::{curve_slope, Series};
+use syswatch_core::config::ChartStyle;
+use syswatch_core::series::{curve_slope, Bars, Series};
 
 const LINE: Pixels = px(1.5);
 const HAIRLINE: Pixels = px(1.);
+
+/// How the large charts are drawn, for the whole app.
+struct Style(ChartStyle);
+
+impl Global for Style {}
+
+/// Draw the large charts like this from now on.
+pub fn set_style(style: ChartStyle, cx: &mut App) {
+    cx.set_global(Style(style));
+}
+
+/// How the large charts are drawn. Lines, until it is set.
+pub fn style(cx: &App) -> ChartStyle {
+    cx.try_global::<Style>()
+        .map_or(ChartStyle::Lines, |style| style.0)
+}
+
+/// Points to ask for in a series that a chart draws, where `lines` do for lines.
+/// Bars need a point for each of the many they may have across a wide chart.
+pub fn detail(lines: usize, cx: &App) -> usize {
+    match style(cx) {
+        ChartStyle::Lines => lines,
+        _ => BAR_DETAIL,
+    }
+}
+
+const BAR_DETAIL: usize = 600;
+/// Between bars, at least.
+const BAR_GAP: f32 = 1.;
+/// How thick the peak held above the newest bar is.
+const CAP: f32 = 2.;
+/// What a mirrored chart's bars keep from its middle, and from it where it is small.
+const SPLIT: (Pixels, Pixels) = (px(2.), px(1.));
+const SMALL: Pixels = px(20.);
 /// The area's opacity at its line and at its baseline.
 const AREA: (f32, f32) = (0.32, 0.04);
 /// Grid lines, as shares of the height. The middle is a mirrored chart's baseline.
@@ -26,6 +61,8 @@ pub struct Trace {
     series: Series,
     color: Hsla,
     growth: Growth,
+    /// Drawn as a line, whatever the style of the large charts.
+    lines: bool,
 }
 
 impl Trace {
@@ -34,6 +71,7 @@ impl Trace {
             series,
             color,
             growth: Growth::Up,
+            lines: false,
         }
     }
 
@@ -42,6 +80,22 @@ impl Trace {
             growth: Growth::Down,
             ..Self::up(series, color)
         }
+    }
+
+    /// For a chart too small for bars to be told apart.
+    pub fn lines(self) -> Self {
+        Self {
+            lines: true,
+            ..self
+        }
+    }
+
+    /// The width of its bars, if it is drawn as bars in `style`: that takes the
+    /// clock of its points, which only the series of the panels keep.
+    pub fn bar(&self, style: ChartStyle) -> Option<u32> {
+        style
+            .bar()
+            .filter(|_| !self.lines && self.series.timing.is_some())
     }
 
     pub fn color(&self) -> Hsla {
@@ -76,18 +130,45 @@ impl Trace {
 pub fn chart(traces: impl AsRef<[Trace]> + 'static, grid: Option<Hsla>) -> Canvas<()> {
     canvas(
         |_, _, _| (),
-        move |bounds, (), window, _| {
+        move |bounds, (), window, cx| {
             let traces = traces.as_ref();
+            let style = style(cx);
             let mirrored = traces.iter().any(|trace| trace.growth == Growth::Down);
             if let Some(color) = grid {
                 paint_grid(bounds, color, window);
             }
             for trace in traces {
-                trace.paint(half(bounds, trace.growth, mirrored), window);
+                let part = half(bounds, trace.growth, mirrored);
+                match trace.bar(style) {
+                    Some(bar) => {
+                        let part = if mirrored {
+                            apart(part, trace.growth)
+                        } else {
+                            part
+                        };
+                        trace.paint_bars(part, bar as f32, window);
+                    }
+                    None => trace.paint(part, window),
+                }
             }
         },
     )
     .size_full()
+}
+
+/// The part of a mirrored chart that a trace's bars keep to, clear of its middle.
+fn apart(part: Bounds<Pixels>, growth: Growth) -> Bounds<Pixels> {
+    let split = if part.size.height < SMALL {
+        SPLIT.1
+    } else {
+        SPLIT.0
+    };
+    let mut part = part;
+    part.size.height -= split;
+    if growth == Growth::Down {
+        part.origin.y += split;
+    }
+    part
 }
 
 /// Where a trace is drawn: the whole chart, or its half of a mirrored one.
@@ -172,7 +253,108 @@ fn curves(points: &[Point<Pixels>]) -> impl Iterator<Item = Curve> + '_ {
     })
 }
 
+/// How strongly a part of a bar is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shade {
+    /// A bar that is over, at the highest of what it stands for.
+    Past,
+    /// The newest bar, which is as high as the newest reading.
+    Live,
+    /// The way from the newest reading up to the highest it has been, which a
+    /// cap marks the top of.
+    Held,
+    /// The highest that the newest bar's reading has been, held above it.
+    Peak,
+}
+
+impl Shade {
+    fn opacity(self) -> f32 {
+        match self {
+            Self::Held => 0.22,
+            Self::Past => 0.6,
+            Self::Live => 0.9,
+            Self::Peak => 1.,
+        }
+    }
+}
+
+/// The parts of `bars` drawn in `bounds` that a bar `width` pixels wide keeps to,
+/// the newest at the right edge and the others as far from it as time says. A bar
+/// is at least a device pixel high, so that one nothing was read in still shows.
+pub(super) fn blocks(
+    bars: &Bars,
+    ceiling: f64,
+    growth: Growth,
+    bounds: Bounds<Pixels>,
+    width: f32,
+    scale: f32,
+) -> Vec<(Bounds<Pixels>, Shade)> {
+    let (across, deep) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let tall = |value: f64| -> f32 {
+        let share = match ceiling {
+            ceiling if ceiling > 0. => (value / ceiling).clamp(0., 1.) as f32,
+            _ => 0.,
+        };
+        ((share * deep * scale).round().max(1.) / scale).min(deep.max(0.))
+    };
+    let spacing = bars.spacing * across;
+    let block = |x: f32, from: f32, high: f32, shade| {
+        let top = match growth {
+            Growth::Up => bounds.bottom() - px(from + high),
+            Growth::Down => bounds.top() + px(from),
+        };
+        let left = bounds.left() + px(x);
+        (
+            Bounds::new(point(left, top), size(px(width), px(high))),
+            shade,
+        )
+    };
+    let mut blocks = Vec::with_capacity(bars.bars.len() + 1);
+    for bar in &bars.bars {
+        let x = across - width - bar.age as f32 * spacing;
+        if x < 0. {
+            continue;
+        }
+        // A bar between device pixels is blurred.
+        let x = (x * scale).round() / scale;
+        if bar.age > 0 {
+            blocks.push(block(x, 0., tall(bar.peak), Shade::Past));
+            continue;
+        }
+        let peak = tall(bar.peak);
+        blocks.push(block(x, 0., peak, Shade::Held));
+        blocks.push(block(x, 0., tall(bars.latest), Shade::Live));
+        let cap = CAP.min(peak);
+        blocks.push(block(x, peak - cap, cap, Shade::Peak));
+    }
+    blocks
+}
+
 impl Trace {
+    /// Bars of `width` pixels, each for as long as there is room for. The newest is
+    /// the reading as it is now, with the highest it has been held above.
+    fn paint_bars(&self, bounds: Bounds<Pixels>, width: f32, window: &mut Window) {
+        let across = f32::from(bounds.size.width);
+        if across <= width {
+            return;
+        }
+        let Some(bars) = self.series.bars((width + BAR_GAP) / across) else {
+            return;
+        };
+        let scale = window.scale_factor();
+        let parts = blocks(
+            &bars,
+            self.series.ceiling,
+            self.growth,
+            bounds,
+            width,
+            scale,
+        );
+        for (part, shade) in parts {
+            window.paint_quad(fill(part, self.color.opacity(shade.opacity())));
+        }
+    }
+
     fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
         let points = points(&self.series, self.growth, bounds);
         let [first, .., last] = points[..] else {
@@ -302,6 +484,146 @@ mod tests {
         spaced
             .map(|(index, &y)| point(px(index as f32 * 9.), px(y)))
             .collect()
+    }
+
+    fn bars_of(peaks: &[(u32, f64)], latest: f64) -> Bars {
+        Bars {
+            bars: peaks
+                .iter()
+                .map(|&(age, peak)| syswatch_core::series::Bar { age, peak })
+                .collect(),
+            spacing: 0.1,
+            latest,
+        }
+    }
+
+    /// Where blocks are, and how high, as numbers.
+    fn seen(blocks: &[(Bounds<Pixels>, Shade)]) -> Vec<(f32, f32, f32, Shade)> {
+        let seen = blocks.iter().map(|(part, shade)| {
+            let (left, top) = (f32::from(part.origin.x), f32::from(part.origin.y));
+            (left, top, f32::from(part.size.height), *shade)
+        });
+        seen.collect()
+    }
+
+    #[test]
+    fn bars_stand_in_a_row_from_the_right_edge() {
+        let bars = bars_of(&[(2, 2.), (1, 4.), (0, 8.)], 6.);
+        let up = blocks(&bars, 8., Growth::Up, bounds(), 3., 1.);
+        // Nine pixels from one bar to the next, the newest flush right.
+        assert_eq!(
+            seen(&up),
+            [
+                (79., 51.5, 10., Shade::Past),
+                (88., 40.5, 21., Shade::Past),
+                (97., 20., 41.5, Shade::Held),
+                (97., 30.5, 31., Shade::Live),
+                (97., 20., 2., Shade::Peak),
+            ]
+        );
+        let down = blocks(&bars, 8., Growth::Down, bounds(), 3., 1.);
+        let tops: Vec<_> = seen(&down).iter().map(|block| block.1).collect();
+        assert_eq!(tops, [20., 20., 20., 20., 59.5]);
+    }
+
+    #[test]
+    fn a_bar_is_a_device_pixel_high_and_stays_on_the_pixels() {
+        let bars = bars_of(&[(1, 0.), (0, 0.)], 0.);
+        let heights = |scale| -> Vec<f32> {
+            let blocks = blocks(&bars, 8., Growth::Up, bounds(), 3., scale);
+            seen(&blocks).iter().map(|block| block.2).collect()
+        };
+        assert_eq!(heights(1.), [1., 1., 1., 1.]);
+        assert_eq!(heights(2.), [0.5, 0.5, 0.5, 0.5]);
+        let flat = blocks(&bars, 0., Growth::Up, bounds(), 3., 1.);
+        assert!(seen(&flat).iter().all(|block| block.2 == 1.));
+        // 87 - 9.225 = 77.775 is 78 on the pixels of a 2x display.
+        let moved = Bars {
+            spacing: 0.1025,
+            ..bars_of(&[(1, 4.), (0, 4.)], 4.)
+        };
+        let drawn = blocks(&moved, 8., Growth::Up, bounds(), 3., 2.);
+        let lefts: Vec<f32> = seen(&drawn).iter().map(|block| block.0).collect();
+        assert_eq!(lefts[0], 88.);
+        assert!(
+            lefts.iter().all(|left| (left * 2.).fract() == 0.),
+            "{lefts:?}"
+        );
+    }
+
+    #[test]
+    fn what_is_older_than_the_chart_is_not_drawn() {
+        let bars = bars_of(&[(40, 8.), (9, 8.), (0, 8.)], 8.);
+        let blocks = blocks(&bars, 8., Growth::Up, bounds(), 3., 1.);
+        let lefts: Vec<f32> = seen(&blocks).iter().map(|block| block.0).collect();
+        assert_eq!(lefts, [16., 97., 97., 97.]);
+    }
+
+    #[test]
+    fn the_peak_is_held_above_the_newest_bar_alone() {
+        let high = blocks(&bars_of(&[(0, 8.)], 2.), 8., Growth::Up, bounds(), 5., 1.);
+        let parts = seen(&high);
+        assert_eq!(parts.len(), 3);
+        assert_eq!((parts[0].2, parts[0].3), (41.5, Shade::Held));
+        assert_eq!((parts[1].2, parts[1].3), (10., Shade::Live));
+        assert_eq!((parts[2].2, parts[2].3), (2., Shade::Peak));
+        assert_eq!(f32::from(high[0].0.size.width), 5.);
+        let older = blocks(&bars_of(&[(1, 8.)], 2.), 8., Growth::Up, bounds(), 3., 1.);
+        assert!(seen(&older).iter().all(|block| block.3 == Shade::Past));
+        assert!(Shade::Held.opacity() < Shade::Past.opacity());
+        assert!(Shade::Past.opacity() < Shade::Live.opacity());
+        assert!(Shade::Live.opacity() < Shade::Peak.opacity());
+    }
+
+    #[test]
+    fn mirrored_bars_keep_clear_of_the_middle() {
+        let up = apart(half(bounds(), Growth::Up, true), Growth::Up);
+        let down = apart(half(bounds(), Growth::Down, true), Growth::Down);
+        assert_eq!(down.top() - up.bottom(), px(4.));
+        assert_eq!(
+            (up.top(), down.bottom()),
+            (bounds().top(), bounds().bottom())
+        );
+        let small = Bounds::new(point(px(0.), px(0.)), size(px(90.), px(30.)));
+        let up = apart(half(small, Growth::Up, true), Growth::Up);
+        let down = apart(half(small, Growth::Down, true), Growth::Down);
+        assert_eq!(down.top() - up.bottom(), px(2.));
+    }
+
+    fn timed(series: Series) -> Series {
+        let timing = syswatch_core::series::Timing {
+            step: 1,
+            slots: vec![1; series.values.len()],
+            covers: 60.,
+            until: 1.5,
+            latest: 1.,
+        };
+        series.timed(timing)
+    }
+
+    #[test]
+    fn only_clocked_series_are_drawn_as_bars_and_only_where_asked() {
+        let clocked = timed(series(&[1.0, 2.0], 2));
+        let trace = Trace::up(clocked.clone(), gpui::red());
+        assert_eq!(trace.bar(ChartStyle::Bars3), Some(3));
+        assert_eq!(trace.bar(ChartStyle::Bars5), Some(5));
+        assert_eq!(trace.bar(ChartStyle::Lines), None);
+        assert_eq!(trace.lines().bar(ChartStyle::Bars3), None);
+        let plain = Trace::down(series(&[1.0, 2.0], 2), gpui::red());
+        assert_eq!(plain.bar(ChartStyle::Bars3), None);
+    }
+
+    #[gpui::test]
+    fn charts_are_lines_until_the_app_says_otherwise(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            assert_eq!(style(cx), ChartStyle::Lines);
+            assert_eq!(detail(100, cx), 100);
+            set_style(ChartStyle::Bars3, cx);
+            assert_eq!(style(cx), ChartStyle::Bars3);
+            assert_eq!(detail(100, cx), BAR_DETAIL);
+            set_style(ChartStyle::Lines, cx);
+            assert_eq!(detail(300, cx), 300);
+        });
     }
 
     #[test]

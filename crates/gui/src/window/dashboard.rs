@@ -16,7 +16,7 @@ use super::cursor::Cursor;
 use super::disk_space::{Analysis, Back};
 use super::{cards, pages};
 use crate::command::{Show, View};
-use crate::components::{marked, quiet, scrolled};
+use crate::components::{detail as points_for, marked, quiet, scrolled};
 use crate::layout::{cards_across, CARD, CARD_DETAIL, GAP, PAGE_DETAIL};
 use crate::monitor::Monitor;
 
@@ -126,23 +126,26 @@ impl Dashboard {
     }
 
     /// Points across its charts' last minutes.
-    fn detail(&self) -> usize {
-        match self.view {
-            View::Overview | View::Processes | View::AllHosts => CARD_DETAIL,
-            _ => PAGE_DETAIL,
-        }
+    fn detail(&self, cx: &App) -> usize {
+        points_for(
+            match self.view {
+                View::Overview | View::Processes | View::AllHosts => CARD_DETAIL,
+                _ => PAGE_DETAIL,
+            },
+            cx,
+        )
     }
 
-    fn net(&mut self, snap: &Snapshot, history: &History) -> NetPanel {
-        let mut panel = NetPanel::new(snap, history, self.detail());
+    fn net(&mut self, snap: &Snapshot, history: &History, detail: usize) -> NetPanel {
+        let mut panel = NetPanel::new(snap, history, detail);
         let ceiling = ease(&mut self.net_ceiling, panel.down.ceiling, self.sampled);
         panel.down.ceiling = ceiling;
         panel.up.ceiling = ceiling;
         panel
     }
 
-    fn disk(&mut self, snap: &Snapshot, history: &History) -> DiskPanel {
-        let mut panel = DiskPanel::new(snap, history, self.detail());
+    fn disk(&mut self, snap: &Snapshot, history: &History, detail: usize) -> DiskPanel {
+        let mut panel = DiskPanel::new(snap, history, detail);
         let ceiling = ease(&mut self.disk_ceiling, panel.read.ceiling, self.sampled);
         panel.read.ceiling = ceiling;
         panel.write.ceiling = ceiling;
@@ -162,9 +165,9 @@ impl Dashboard {
             let this = this.clone();
             Box::new(move |cx| this.update(cx, |_, cx| cx.emit(Show(view))))
         };
-        let detail = self.detail();
-        let net = self.net(snap, history);
-        let disk = self.disk(snap, history);
+        let detail = self.detail(cx);
+        let net = self.net(snap, history, detail);
+        let disk = self.disk(snap, history, detail);
         let cpu = cards::cpu(
             &CpuPanel::new(snap, history, detail),
             &CoresPanel::new(snap, history, 0),
@@ -211,7 +214,7 @@ impl Render for Dashboard {
         }
         let (this, monitor) = (cx.entity(), self.monitor.clone());
         let app: &App = cx;
-        let detail = self.detail();
+        let detail = self.detail(app);
         let entity = &monitor;
         let monitor = entity.read(app);
         let cursor = &Cursor::new(self.pointed, &this, entity, app);
@@ -238,11 +241,11 @@ impl Render for Dashboard {
             View::Memory => pages::memory(&MemPanel::new(&snap, history, detail), cursor, app)
                 .into_any_element(),
             View::Network => {
-                let net = self.net(&snap, history);
+                let net = self.net(&snap, history, detail);
                 pages::network(&net, cursor, app).into_any_element()
             }
             View::Disk => {
-                let disk = self.disk(&snap, history);
+                let disk = self.disk(&snap, history, detail);
                 let analyze = Button::new("analyze-space", "Analyze space")
                     .variant(ButtonVariant::Secondary)
                     .size(ControlSize::Sm)

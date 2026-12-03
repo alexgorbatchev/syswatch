@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use crate::collect::{MemPressureLevel, PowerTick, PressureTick, Snapshot};
 use crate::format;
-use crate::history::{History, Track};
+use crate::history::{History, Placed, Track};
 use crate::process_tree::{Forest, GroupMode, RowKey, Tree};
 use crate::row_history::Use;
-use crate::series::{perceptual, Series};
+use crate::series::{perceptual, Series, Timing};
 use crate::tone::Tone;
 
 /// Near where processors start to throttle.
@@ -27,16 +27,33 @@ fn fixed(
     shown: impl Fn(f64) -> f64,
 ) -> Series {
     let average = shown(history.average(track));
-    let points = history.placed(track, detail).into_iter();
+    let mut placed = history.tracked(track, detail);
+    let points = std::mem::take(&mut placed.points).into_iter();
+    let latest = shown(track.last().unwrap_or(0.0));
     Series::fixed(
         points.map(|(place, value)| (place, shown(value))),
         average,
         ceiling,
     )
+    .timed(timing(placed, latest))
 }
 
 fn rate(history: &History, track: &Track, detail: usize) -> Series {
-    Series::rate(history.placed(track, detail), history.average(track))
+    let mut placed = history.tracked(track, detail);
+    let points = std::mem::take(&mut placed.points);
+    let latest = track.last().unwrap_or(0.0).max(0.0);
+    Series::rate(points, history.average(track)).timed(timing(placed, latest))
+}
+
+/// When the points of a series are, and its newest reading.
+fn timing(placed: Placed, latest: f64) -> Timing {
+    Timing {
+        step: placed.step.as_secs(),
+        slots: placed.slots,
+        covers: placed.covers.as_secs_f64(),
+        until: placed.until,
+        latest,
+    }
 }
 
 /// The time that graphs cover.

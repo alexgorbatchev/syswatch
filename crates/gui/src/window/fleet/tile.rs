@@ -10,7 +10,7 @@ use syswatch_core::remote::Status;
 use syswatch_core::tone::Tone;
 
 use super::{Asked, Fleet, Member};
-use crate::components::{chart, marked, meter, quiet, swatch, Panel, Trace};
+use crate::components::{chart, detail, marked, meter, quiet, swatch, Panel, Trace};
 use crate::layout::CARD_DETAIL;
 use crate::theme::{tone, Hue};
 use crate::window::readings::{rate, FULL_VOLUME, GRID};
@@ -36,7 +36,7 @@ pub(super) fn tile(member: &Member, name: String, fleet: &Entity<Fleet>, cx: &Ap
         .on_open(move |_, cx| show.update(cx, |_, cx| cx.emit(Asked::Show(shown.clone()))));
     match (monitor.latest(), monitor.status()) {
         (Some(snap), status) if live => {
-            let data = HostPanel::new(snap, &monitor.history, CARD_DETAIL);
+            let data = HostPanel::new(snap, &monitor.history, detail(CARD_DETAIL, cx));
             let panel = match status.is_some() && monitor.paused() {
                 true => panel.note("Paused"),
                 false => panel,

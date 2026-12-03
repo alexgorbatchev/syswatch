@@ -128,6 +128,37 @@ fn memory_meters_use_their_own_denominators() {
 }
 
 #[test]
+fn graphs_know_when_their_points_are_and_what_was_read_last() {
+    let mut history = history(5);
+    for (secs, usage) in [(5, 90.), (6, 10.)] {
+        let mut snap = snap(secs);
+        snap.cpu.usage_pct = usage;
+        history.push(&snap);
+    }
+    let panel = CpuPanel::new(&snap(9), &history, 300);
+    let timing = panel.graph.timing.as_ref().unwrap();
+    assert_eq!(timing.slots, (0..7).collect::<Vec<i64>>());
+    assert_eq!((timing.step, timing.covers, timing.latest), (1, 60., 10.));
+    // Six seconds a bar: the first six hold the 90, which the newest does not.
+    let bars = panel.graph.bars(0.09).unwrap();
+    assert_eq!(
+        bars.bars.iter().map(|bar| bar.peak).collect::<Vec<_>>(),
+        [90., 10.]
+    );
+    assert_eq!(bars.latest, 10.);
+    let net = NetPanel::new(&snap(9), &history, 300);
+    assert_eq!(
+        net.up.timing.as_ref().map(|timing| timing.latest),
+        Some(400.)
+    );
+    assert!(net.down.bars(0.09).is_some());
+    assert_eq!(
+        CpuPanel::new(&snap(9), &History::default(), 3).graph.timing,
+        None
+    );
+}
+
+#[test]
 fn the_network_mirror_shares_one_ceiling_and_names_the_busiest_link() {
     let panel = NetPanel::new(&snap(9), &history(3), 300);
     assert_eq!(panel.interface, "lan0");

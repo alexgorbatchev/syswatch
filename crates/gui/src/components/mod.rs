@@ -12,7 +12,7 @@ mod scrolled;
 mod stat;
 
 pub use bars::bars;
-pub use chart::{chart, Growth, Trace};
+pub use chart::{chart, detail, set_style, style, Growth, Trace};
 pub use glyph::glyph;
 pub use marked::marked;
 pub use message::{marked_message, message};

@@ -299,6 +299,24 @@ from end to end. A point is the highest sample of those it stands for, recent or
 visible, and averages are of every sample visible. The labels below a chart show the
 time covered by its axis.
 
+Under **Charts** in Settings the large charts, on the overview's cards, the pages of
+each subsystem and the tiles of All Hosts, are drawn as **Lines** (the default) or as
+tiny bars of **3 px** or **5 px**, in the same colours as lines, each with a pixel's gap.
+Bars are only a way of drawing: the history, the axis, the readouts under the pointer
+and the press that picks a moment are the same. The lines of rows, and of the small
+charts of cores, stay lines.
+
+Every bar stands for the same length of time, one of a few round lengths such as 5 s
+or 45 s that a bar of its width needs to fill the chart, never shorter than the
+steps an older reading is kept in unless there is room to draw between two of them.
+Bars begin with multiples of that time, so a bar that is over keeps its height as newer ones
+arrive and the chart advances one bar at a time. A bar of 5 px advances less often than
+one of 3 px, as it stands for more time. A finished bar is as high as the highest
+reading it stood for, drawn fainter. The newest bar, which is not over yet, is as high as the
+newest reading and moves up and down with it, in full colour, while a cap above it holds the
+highest reading of its time, which only rises until the bar is over. Bars of Network and
+Disk keep clear of the middle of their chart.
+
 CPU and memory use fixed axes, so the space above the trace is headroom. Network
 and disk scale to their visible peak; the scale rises at once and falls slowly.
 Download and upload, and reads and writes, mirror around one axis and share one
@@ -318,7 +336,8 @@ least some tasks waited, not a percentage of slowdown. It turns red at 10% and i
 left out where the platform has none.
 
 Point at a chart to read the value on its curve at that time. Between chart points,
-the readout follows the interpolated line. Every chart in the view marks the same time.
+the readout follows the interpolated line. Every chart in the view marks the same time,
+with a line, and a dot on each curve where the charts are lines.
 
 ## History
 
@@ -358,7 +377,8 @@ samples taken while sampling is paused do not exist.
 In **Settings**, choose **System**, **Light**, or **Dark** under **Theme**.
 System follows the computer’s appearance and is the default. The choice takes effect
 immediately and is saved in `settings.json`, whose path is under the title of
-**Settings**.
+**Settings**. **Charts** chooses **Lines**, **3 px bars** or **5 px bars** for the
+large charts (see Charts); lines are the default.
 
 Configuration files are in `syswatch` in `$XDG_CONFIG_HOME`, which is `~/.config`
 unless set to an absolute path, on Linux and on macOS alike:

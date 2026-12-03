@@ -3,10 +3,11 @@
 use std::time::Duration;
 
 use gpui::{px, Context, Pixels, Task};
-use syswatch_core::config::{HistorySettings, Settings, SettingsFile, ThemePreference};
+use syswatch_core::config::{ChartStyle, HistorySettings, Settings, SettingsFile, ThemePreference};
 use syswatch_core::order::{HostSort, Sort};
 use syswatch_core::process_tree::display_path;
 
+use crate::components::set_style;
 use crate::layout::SIDEBAR;
 use crate::theme;
 
@@ -62,6 +63,20 @@ impl Preferences {
         self.settings.theme = theme;
         self.save();
         theme::set_preference(theme, cx);
+        cx.notify();
+    }
+
+    /// How the large charts are drawn.
+    pub fn charts(&self) -> ChartStyle {
+        self.settings.charts
+    }
+
+    pub fn set_charts(&mut self, charts: ChartStyle, cx: &mut Context<Self>) {
+        self.settings.charts = charts;
+        self.save();
+        set_style(charts, cx);
+        // Charts are views of their own, which draw again only when told to.
+        cx.refresh_windows();
         cx.notify();
     }
 

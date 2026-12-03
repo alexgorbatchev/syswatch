@@ -156,6 +156,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         theme::set_preference(preferences.read(cx).theme(), cx);
+        crate::components::set_style(preferences.read(cx).charts(), cx);
         cx.observe_window_appearance(window, |this, window, cx| {
             theme::appearance_changed(this.preferences.read(cx).theme(), window.appearance(), cx);
         })

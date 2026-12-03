@@ -37,6 +37,34 @@ fn step_of(t: SystemTime, step: Duration) -> SystemTime {
     t - Duration::from_nanos((since.as_nanos() % step.as_nanos()) as u64)
 }
 
+/// Seconds from the epoch to a moment.
+fn since_epoch(t: SystemTime) -> f64 {
+    t.duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+}
+
+/// Which step of the clock a moment is in: whole steps since the epoch.
+fn slot_of(t: SystemTime, step: Duration) -> i64 {
+    let since = t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    (since.as_nanos() / step.as_nanos()) as i64
+}
+
+/// A series by the place of each point on the axis, and when its points are.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Placed {
+    /// Each point's place on the axis and the highest of what it stands for.
+    pub points: Vec<(f32, f64)>,
+    /// The step of the clock, in whole steps since the epoch, each point is in.
+    pub slots: Vec<i64>,
+    /// What every point stands for.
+    pub step: Duration,
+    /// What the axis covers.
+    pub covers: Duration,
+    /// The moment of the newest sample, in seconds since the epoch.
+    pub until: f64,
+}
+
 /// What older samples of the charts' series are put together in. Rows, which
 /// hold every process, use the longer [`STEP`].
 const TRACK_STEP: Duration = Duration::from_secs(10);
@@ -317,8 +345,13 @@ impl History {
     /// A series by the place of each point on the axis, with about `detail` points
     /// across it, each the highest of what it stands for.
     pub fn placed(&self, track: &Track, detail: usize) -> Vec<(f32, f64)> {
+        self.tracked(track, detail).points
+    }
+
+    /// [`Self::placed`], and when its points are.
+    pub fn tracked(&self, track: &Track, detail: usize) -> Placed {
         let Some(axis) = self.axis() else {
-            return Vec::new();
+            return Placed::default();
         };
         let shortest = match self.times.older.is_empty() {
             true => Duration::from_secs(1),
@@ -331,16 +364,25 @@ impl History {
         let older = older.map(|((_, last, _), (_, highest))| (*last, *highest));
         let recent = self.times.recent.iter().copied();
         let samples = older.chain(recent.zip(track.recent.iter().copied()));
-        let mut placed: Vec<(f32, f64)> = Vec::with_capacity(detail + 2);
+        let mut placed = Placed {
+            points: Vec::with_capacity(detail + 2),
+            slots: Vec::with_capacity(detail + 2),
+            step,
+            covers: axis.covers(),
+            until: since_epoch(axis.until),
+        };
         let mut open = None;
         for (t, value) in samples {
             let Some(place) = axis.place(t) else {
                 continue;
             };
             let point = Some(step_of(t, step));
-            match placed.last_mut() {
+            match placed.points.last_mut() {
                 Some(last) if open == point => *last = (place, last.1.max(value)),
-                _ => placed.push((place, value)),
+                _ => {
+                    placed.points.push((place, value));
+                    placed.slots.push(slot_of(t, step));
+                }
             }
             open = point;
         }
@@ -667,6 +709,36 @@ mod tests {
             "also before lower ones"
         );
         assert!(History::default().placed(&Track::default(), 10).is_empty());
+    }
+
+    #[test]
+    fn points_say_which_step_of_the_clock_they_are_in() {
+        let history = after(1_000);
+        let tracked = history.tracked(&history.cpu, 120);
+        assert_eq!(tracked.points, history.placed(&history.cpu, 120));
+        assert_eq!(
+            (tracked.step, tracked.covers),
+            (TRACK_STEP, Duration::from_secs(999))
+        );
+        assert_eq!(tracked.slots.len(), tracked.points.len());
+        // Every ten seconds, from the first, which begins with a step.
+        assert_eq!(tracked.slots[0], 30_000);
+        assert!(tracked.slots.windows(2).all(|pair| pair[1] == pair[0] + 1));
+        // Where a step has no samples, its slot is skipped.
+        let mut gap = after(100);
+        for second in 200..250 {
+            gap.push(&snap(second));
+        }
+        let tracked = gap.tracked(&gap.cpu, 120);
+        let jump = tracked
+            .slots
+            .windows(2)
+            .filter(|pair| pair[1] > pair[0] + 1);
+        assert_eq!(jump.count(), 1);
+        assert_eq!(
+            History::default().tracked(&Track::default(), 10),
+            Placed::default()
+        );
     }
 
     #[test]

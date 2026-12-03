@@ -6,7 +6,7 @@ use ely_core::overlays::Dialog;
 use ely_core::primitives::Severity;
 use ely_core::theme::{ActiveTheme as _, ControlSize, TextSize};
 use gpui::{div, prelude::*, App, Entity, FontWeight, IntoElement};
-use syswatch_core::config::{HistorySettings, ThemePreference};
+use syswatch_core::config::{ChartStyle, HistorySettings, ThemePreference};
 
 use super::MainWindow;
 use crate::components::message;
@@ -40,6 +40,36 @@ fn theme_choice(preferences: &Entity<Preferences>, cx: &App) -> SegmentedControl
                 .find(|(_, value, _)| *value == picked.as_ref())
             {
                 preferences.update(cx, |preferences, cx| preferences.set_theme(*theme, cx));
+            }
+        })
+}
+
+const CHARTS: [(ChartStyle, &str, &str); 3] = [
+    (ChartStyle::Lines, "lines", "Lines"),
+    (ChartStyle::Bars3, "bars3", "3 px bars"),
+    (ChartStyle::Bars5, "bars5", "5 px bars"),
+];
+
+fn charts_choice(preferences: &Entity<Preferences>, cx: &App) -> SegmentedControl {
+    let chosen = preferences.read(cx).charts();
+    let selected = CHARTS
+        .iter()
+        .find(|(style, _, _)| *style == chosen)
+        .unwrap()
+        .1;
+    let preferences = preferences.clone();
+    CHARTS
+        .into_iter()
+        .fold(
+            SegmentedControl::new("charts", selected).size(ControlSize::Sm),
+            |control, (_, value, label)| control.segment(value, label, None),
+        )
+        .on_change(move |picked, _, cx| {
+            if let Some((style, _, _)) = CHARTS
+                .iter()
+                .find(|(_, value, _)| *value == picked.as_ref())
+            {
+                preferences.update(cx, |preferences, cx| preferences.set_charts(*style, cx));
             }
         })
 }
@@ -183,6 +213,7 @@ pub(super) fn dialog(
             .map(|error| InlineMessage::new(Severity::Danger, error.to_owned())),
     )
     .child(row("Theme", theme_choice(preferences, cx)))
+    .child(row("Charts", charts_choice(preferences, cx)))
     .child(
         div()
             .flex()

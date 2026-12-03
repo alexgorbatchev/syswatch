@@ -8,7 +8,9 @@ use gpui::{
     Stateful, Window,
 };
 
-use super::chart::{chart, half, trace_y, Growth, Trace};
+use syswatch_core::config::ChartStyle;
+
+use super::chart::{chart, half, style, trace_y, Growth, Trace};
 
 const MARK: Pixels = px(1.);
 const DOT: Pixels = px(7.);
@@ -52,7 +54,9 @@ pub fn plot(
         .iter()
         .filter_map(|trace| {
             let height = trace.height(marks.pointed?)?;
-            Some((trace.color(), trace.growth(), height))
+            // Bars have no line for a dot to ride.
+            let barred = trace.bar(ChartStyle::Bars3).is_some();
+            Some((trace.color(), trace.growth(), height, barred))
         })
         .collect();
     div()
@@ -65,7 +69,8 @@ pub fn plot(
         .child(
             canvas(
                 move |bounds, _, _| measured.set(bounds),
-                move |bounds, (), window, _| {
+                move |bounds, (), window, cx| {
+                    let drawn_as_bars = style(cx).bar().is_some();
                     let scale = window.scale_factor();
                     let x = |share: f32| {
                         let x = bounds.left() + (bounds.size.width - MARK) * share;
@@ -86,7 +91,10 @@ pub fn plot(
                     }
                     let Some(share) = marks.pointed else { return };
                     line(share, quiet);
-                    for (color, growth, height) in heights {
+                    for (color, growth, height, barred) in heights {
+                        if barred && drawn_as_bars {
+                            continue;
+                        }
                         let center = point(
                             bounds.left() + bounds.size.width * share,
                             trace_y(half(bounds, growth, mirrored), height),

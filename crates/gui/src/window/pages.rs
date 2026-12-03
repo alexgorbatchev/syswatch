@@ -160,7 +160,7 @@ fn core(data: &Core, cx: &App) -> Div {
         .child(
             div()
                 .h(CORE_CHART)
-                .child(chart([Trace::up(data.graph.clone(), color)], None)),
+                .child(chart([Trace::up(data.graph.clone(), color).lines()], None)),
         )
         .child(div().h(px(1.)).bg(colors.border))
 }

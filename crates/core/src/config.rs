@@ -89,11 +89,38 @@ pub enum ThemePreference {
     System,
 }
 
+/// How the large charts of the desktop app draw what was measured.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChartStyle {
+    /// Bars of 3 px, one for each few seconds.
+    Bars3,
+    /// Bars of 5 px, each for longer.
+    Bars5,
+    /// Smooth lines over a faint area.
+    #[default]
+    #[serde(other)]
+    Lines,
+}
+
+impl ChartStyle {
+    /// The width of a bar, in pixels, where the charts are bars.
+    pub fn bar(self) -> Option<u32> {
+        match self {
+            Self::Lines => None,
+            Self::Bars3 => Some(3),
+            Self::Bars5 => Some(5),
+        }
+    }
+}
+
 /// What people set.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemePreference,
+    /// How the large charts are drawn.
+    pub charts: ChartStyle,
     pub history: HistorySettings,
     /// How wide the details are beside a list, where that was changed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -168,6 +195,7 @@ mod tests {
         assert_eq!(file.load().unwrap(), Settings::default());
         let settings = Settings {
             theme: ThemePreference::Dark,
+            charts: ChartStyle::Bars5,
             history: HistorySettings {
                 every_secs: 10,
                 keep_secs: 900,
@@ -182,6 +210,7 @@ mod tests {
         file.save(&settings).unwrap();
         let text = std::fs::read_to_string(file.path()).unwrap();
         assert!(text.contains(r#""theme": "dark""#));
+        assert!(text.contains(r#""charts": "bars5""#), "{text}");
         assert_eq!(file.load().unwrap(), settings);
         file.save(&Settings::default()).unwrap();
         let text = std::fs::read_to_string(file.path()).unwrap();
@@ -193,6 +222,19 @@ mod tests {
         let settings = file.load().unwrap();
         assert_eq!(settings.theme, ThemePreference::System);
         assert_eq!(settings.details_width, Some(480));
+    }
+
+    #[test]
+    fn charts_are_lines_unless_bars_were_chosen() {
+        assert_eq!(Settings::default().charts, ChartStyle::Lines);
+        assert_eq!(ChartStyle::Lines.bar(), None);
+        assert_eq!(ChartStyle::Bars3.bar(), Some(3));
+        assert_eq!(ChartStyle::Bars5.bar(), Some(5));
+        let read = |text: &str| serde_json::from_str::<Settings>(text).unwrap().charts;
+        assert_eq!(read(r#"{"charts":"bars3"}"#), ChartStyle::Bars3);
+        assert_eq!(read(r#"{"charts":"bars5"}"#), ChartStyle::Bars5);
+        assert_eq!(read(r#"{"charts":"sparkles"}"#), ChartStyle::Lines);
+        assert_eq!(read("{}"), ChartStyle::Lines);
     }
 
     #[test]

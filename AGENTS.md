@@ -65,6 +65,12 @@ over SSH, with their own commands or with a copy of the CLI.
   pointer controls for everything keys do, smooth charts, and colours that follow
   the system's light or dark appearance. Never reproduce a terminal: no character
   grid, box-drawn frames, key hints in place of controls or dotted graphs.
+- Draw the large charts, those of cards, pages and host tiles, as smooth lines unless
+  Settings chose tiny bars of 3 or 5 px. Bars are a way of drawing alone: the history, the
+  axis, readouts and picking a moment stay as they are. Draw a bar for every equal stretch
+  of time, from multiples of its length so finished ones keep their height, as high as the
+  highest reading of its stretch; only the newest shows the latest reading, with the
+  highest it reached held as a cap. Rows and the small charts of cores stay lines.
 - Show every subsystem and the shared project/application tree on the overview,
   with the process list as its main work area, and each subsystem on a page.
 - Print the same process tree, fully expanded, from `syswatch procs tree` for

@@ -301,7 +301,9 @@ fn settings_are_changed_saved_and_applied(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_resize(size(px(640.), px(400.)));
     cx.run_until_parked();
-    let keep = cx.debug_bounds("segment 60m").unwrap();
+    // The Charts row put the history below the fold of a small window, so the
+    // wheel turns over the first row.
+    let keep = cx.debug_bounds("segment dark").unwrap();
     cx.simulate_event(gpui::ScrollEvent {
         position: keep.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-200.))),
