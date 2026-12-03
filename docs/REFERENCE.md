@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-02 15:44
+last_modified: 2026-12-02 16:13
 status: current
 ---
 
@@ -556,8 +556,10 @@ selected row is and uses. What is shown stays where it is as use changes.
   is, with an (i) that says what that means; its CPU and memory, with lines of their
   past.
 - **Rows with rows in them**: the same tree as the list's, of that row alone, with what
-  repeats folded. Point at a row in it for its lines, path and facts, and at the (i) for
-  the row's own, among them how old its oldest and its newest process are. Each row of
+  repeats folded. Inside starts at the panel's content edge. A flat list of processes
+  uses the space otherwise reserved for expand arrows. Point at a row in it for its
+  lines, path and facts, and at the (i) for the row's own, among them how old its
+  oldest and its newest process are. Each row of
   the tree tells its age too, unless the details are too narrow. Double-click one to go on from there: it is selected in the list, and an
   arrow before its name leads back. A program also has the command of the process that
   started all others of it, if one did.

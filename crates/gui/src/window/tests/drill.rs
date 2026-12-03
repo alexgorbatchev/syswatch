@@ -71,6 +71,16 @@ fn a_row_of_the_details_is_drilled_down_to_and_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn flat_inside_rows_start_at_the_details_content_edge(cx: &mut TestAppContext) {
+    let (view, _, cx) = open(cx, Some(machine(1)));
+    drill("zed", &view, cx);
+    let edge = cx.debug_bounds("details-CPU").unwrap().left();
+    for label in ["inside-label-0", "inside-label-1"] {
+        assert_eq!(cx.debug_bounds(label).unwrap().left(), edge);
+    }
+}
+
+#[gpui::test]
 fn a_found_pid_has_details_before_and_after_reveal(cx: &mut TestAppContext) {
     let mut snap = machine(3);
     snap.procs[4].cmd = "/usr/bin/zed".into();

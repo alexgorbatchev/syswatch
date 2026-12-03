@@ -30,8 +30,8 @@ const ROOM_FOR_AGE: Pixels = px(120.);
 pub(super) const MEMORY: Pixels = px(68.);
 /// Numbers end where those of the tiles do.
 const END: Pixels = INSET;
-/// What is before a name and after it: its space, chevron and icon, and the numbers.
-pub(super) const BESIDE_NAME: Pixels = px(60. + 28. + 68. + 11.);
+/// The icon and its gap, right padding, CPU, memory and end inset.
+pub(super) const BESIDE_NAME: Pixels = px(24. + 8. + 28. + 68. + 11.);
 const INDENT: Pixels = px(16.);
 /// How wide a character of a name is.
 const ADVANCE: f32 = 7.3;
@@ -156,6 +156,14 @@ pub(super) fn tree(
         false => "Runs on",
     };
     let quiet = colors.fg_subtle;
+    let room = if lines
+        .iter()
+        .any(|line| line.folded.row.expandable || line.folded.depth > 0)
+    {
+        room - INDENT - px(4.)
+    } else {
+        room
+    };
     let aged = room - AGE - APART >= ROOM_FOR_AGE;
     let (room, cpu_width) = match aged {
         true => (room - AGE - APART, CPU + APART),
@@ -170,9 +178,8 @@ pub(super) fn tree(
     let (labelled, cells, toggled) = (lines.clone(), lines.clone(), lines.clone());
     let (toggle, drill, drilled) = (labels.clone(), labels.clone(), lines.clone());
     let tree = ColumnTree::new("inside", lines.iter().map(tree_row).collect::<Vec<_>>())
-        .title(title, move |title| {
-            title.pl(INSET).text_size(small).text_color(quiet)
-        })
+        .flush_start()
+        .title(title, move |title| title.text_size(small).text_color(quiet))
         .columns(aged.then(|| readout("Age", AGE)).into_iter().chain([
             readout("CPU", cpu_width),
             readout("Memory", MEMORY),
@@ -318,6 +325,7 @@ impl Labels {
         });
         let row = div()
             .id(("inside", at))
+            .debug_selector(move || format!("inside-label-{at}"))
             .flex()
             .items_center()
             .child(row_icon(folded.row.icon, folded.row.tone(), colors, cx))

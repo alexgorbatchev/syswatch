@@ -2802,7 +2802,7 @@ dependencies = [
 [[package]]
 name = "gpui-components"
 version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/gpui-components?rev=49ba5f8ec8065db522963643a6d089c956ac4f99#49ba5f8ec8065db522963643a6d089c956ac4f99"
+source = "git+https://github.com/alexgorbatchev/gpui-components?rev=01ee5867e5f17a8cfe4e9d10c2d9a60af3df5e93#01ee5867e5f17a8cfe4e9d10c2d9a60af3df5e93"
 dependencies = [
  "ely-core",
  "gpui-pre",
