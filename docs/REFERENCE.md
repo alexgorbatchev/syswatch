@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-03 12:07
+last_modified: 2026-12-03 12:16
 status: current
 ---
 
@@ -305,7 +305,7 @@ tiny bars of **3 px** or **5 px** in the same colours as lines. Bars have the sa
 width and spacing on each chart, rounded to device pixels.
 Bars are only a way of drawing: the history, the axis, the readouts under the pointer
 and the press that picks a moment are the same. The pointer guide moves freely and
-shows a dot at the tip of each solid bar it crosses. The lines of rows, and of the small
+shows a 3 px dot at the tip of each solid bar it crosses. The lines of rows, and of the small
 charts of cores, stay lines.
 
 Every bar stands for the same length of time, one of a few round lengths such as 5 s

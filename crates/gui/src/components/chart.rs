@@ -9,6 +9,7 @@ use syswatch_core::series::{curve_slope, Bars, Series};
 
 const LINE: Pixels = px(1.5);
 const HAIRLINE: Pixels = px(1.);
+const LINE_DOT: Pixels = px(7.);
 
 /// How the large charts are drawn, for the whole app.
 struct Style(ChartStyle);
@@ -40,6 +41,7 @@ const BAR_DETAIL: usize = 600;
 const BAR_GAP: f32 = 1.;
 /// The radius of the round end of a bar.
 const ROUND: f32 = 1.;
+const BAR_DOT: Pixels = px(3.);
 /// How thick the peak held above the newest bar is.
 const CAP: f32 = 2.;
 /// What a mirrored chart's bars keep from its middle, and from it where it is small.
@@ -143,7 +145,7 @@ pub(super) fn paint_chart(
     pointed: Option<(f32, Pixels)>,
     window: &mut Window,
     cx: &App,
-) -> Vec<(Point<Pixels>, Hsla)> {
+) -> Vec<(Bounds<Pixels>, Hsla)> {
     let style = style(cx);
     let mirrored = traces.iter().any(|trace| trace.growth == Growth::Down);
     if let Some(color) = grid {
@@ -165,10 +167,11 @@ pub(super) fn paint_chart(
                 trace.paint(part, window);
                 pointed.and_then(|(share, _)| {
                     let height = trace.height(share)?;
-                    Some(point(
+                    let center = point(
                         bounds.left() + bounds.size.width * share,
                         trace_y(part, height),
-                    ))
+                    );
+                    Some(Bounds::centered_at(center, size(LINE_DOT, LINE_DOT)))
                 })
             }
         };
@@ -356,9 +359,9 @@ pub(super) fn blocks(
     blocks
 }
 
-/// The tip of the solid bar under the guide. The translucent hold and peak
+/// A dot at the tip of the solid bar under the guide. The translucent hold and peak
 /// cap are separate indicators, and the space between bars has no tip.
-fn bar_tip(parts: &[(Bounds<Pixels>, Shade)], growth: Growth, x: Pixels) -> Option<Point<Pixels>> {
+fn bar_dot(parts: &[(Bounds<Pixels>, Shade)], growth: Growth, x: Pixels) -> Option<Bounds<Pixels>> {
     let (part, _) = parts.iter().find(|(part, shade)| {
         matches!(shade, Shade::Past | Shade::Live) && part.left() <= x && x < part.right()
     })?;
@@ -366,7 +369,7 @@ fn bar_tip(parts: &[(Bounds<Pixels>, Shade)], growth: Growth, x: Pixels) -> Opti
         Growth::Up => part.top(),
         Growth::Down => part.bottom(),
     };
-    Some(point(x, y))
+    Some(Bounds::centered_at(point(x, y), size(BAR_DOT, BAR_DOT)))
 }
 
 /// The corners of a part of a bar: round at the end it grows to, which is the top
@@ -398,7 +401,7 @@ impl Trace {
         width: f32,
         pointed: Option<Pixels>,
         window: &mut Window,
-    ) -> Option<Point<Pixels>> {
+    ) -> Option<Bounds<Pixels>> {
         let across = f32::from(bounds.size.width);
         if across <= width {
             return None;
@@ -417,7 +420,7 @@ impl Trace {
             let bar = fill(*part, self.color.opacity(shade.opacity()));
             window.paint_quad(bar.corner_radii(rounding(self.growth, *part)));
         }
-        pointed.and_then(|x| bar_tip(&parts, self.growth, x))
+        pointed.and_then(|x| bar_dot(&parts, self.growth, x))
     }
 
     fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
@@ -637,23 +640,20 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_dot_follows_the_guide_at_the_solid_tip_only() {
+    fn a_three_pixel_dot_follows_the_guide_at_the_solid_bar_tip_only() {
         let bars = bars_of(&[(1, 4.), (0, 8.)], 2.);
+        let dot = |x, y| {
+            Some(Bounds::centered_at(
+                point(px(x), px(y)),
+                size(px(3.), px(3.)),
+            ))
+        };
         let up = blocks(&bars, 8., Growth::Up, bounds(), 3., 1.);
-        assert_eq!(
-            bar_tip(&up, Growth::Up, px(89.)),
-            Some(point(px(89.), px(40.5)))
-        );
-        assert_eq!(bar_tip(&up, Growth::Up, px(92.)), None);
-        assert_eq!(
-            bar_tip(&up, Growth::Up, px(98.)),
-            Some(point(px(98.), px(51.5)))
-        );
+        assert_eq!(bar_dot(&up, Growth::Up, px(89.)), dot(89., 40.5));
+        assert_eq!(bar_dot(&up, Growth::Up, px(92.)), None);
+        assert_eq!(bar_dot(&up, Growth::Up, px(98.)), dot(98., 51.5));
         let down = blocks(&bars, 8., Growth::Down, bounds(), 3., 1.);
-        assert_eq!(
-            bar_tip(&down, Growth::Down, px(98.)),
-            Some(point(px(98.), px(30.)))
-        );
+        assert_eq!(bar_dot(&down, Growth::Down, px(98.)), dot(98., 30.));
     }
 
     #[test]

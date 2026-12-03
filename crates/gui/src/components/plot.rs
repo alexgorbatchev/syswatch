@@ -11,7 +11,6 @@ use gpui::{
 use super::chart::{paint_chart, Trace};
 
 const MARK: Pixels = px(1.);
-const DOT: Pixels = px(7.);
 
 /// What is told a place on a chart, as a share from its start.
 pub type OnPlace = Rc<dyn Fn(f32, &mut Window, &mut App)>;
@@ -83,9 +82,8 @@ pub fn plot(
                     }
                     let Some(share) = marks.pointed else { return };
                     line(share, quiet);
-                    for (center, color) in dots {
-                        let dot = Bounds::centered_at(center, size(DOT, DOT));
-                        window.paint_quad(fill(dot, color).corner_radii(DOT / 2.));
+                    for (dot, color) in dots {
+                        window.paint_quad(fill(dot, color).corner_radii(dot.size.width / 2.));
                     }
                 },
             )
