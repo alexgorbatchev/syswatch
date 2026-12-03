@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-01 23:49
+last_modified: 2026-12-03 12:10
 status: current
 ---
 
@@ -70,9 +70,12 @@ over SSH, with their own commands or with a copy of the CLI.
   axis, readouts and picking a moment stay as they are. Draw a bar for every equal stretch
   of time, from multiples of its length so finished ones keep their height, as high as the
   highest reading of its stretch; only the newest shows the latest reading, with the
-  highest it reached held as a cap. Round the end of a bar that it grows to with a 1 px
-  corner: its top on a chart that grows up, and the top of the upper half and the bottom of
-  the lower half on a mirrored one. Rows and the small charts of cores stay lines.
+  highest it reached held as a cap. Snap bar width and pitch once per chart to device
+  pixels for even sizes and gaps, with the newest bar at the right edge. Move the
+  pointer guide freely along the time axis and put its dot at the tip of each solid bar
+  it crosses. Round the end of a bar that it grows to with a 1 px corner: its top on a
+  chart that grows up, and the top of the upper half and the bottom of the lower half on
+  a mirrored one. Rows and the small charts of cores stay lines.
 - Show every subsystem and the shared project/application tree on the overview,
   with the process list as its main work area, and each subsystem on a page.
 - Print the same process tree, fully expanded, from `syswatch procs tree` for

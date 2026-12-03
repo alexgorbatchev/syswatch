@@ -104,17 +104,13 @@ impl Trace {
         self.color
     }
 
-    pub fn growth(&self) -> Growth {
-        self.growth
-    }
-
     /// Its value at a place.
     pub fn value(&self, place: f32) -> Option<f64> {
         self.series.at(place)
     }
 
     /// How far down its part of a chart it is drawn at a place, as a share.
-    pub fn height(&self, place: f32) -> Option<f32> {
+    fn height(&self, place: f32) -> Option<f32> {
         let value = self.series.at(place)?;
         let share = match self.series.ceiling {
             ceiling if ceiling > 0. => (value / ceiling).clamp(0., 1.) as f32,
@@ -133,29 +129,54 @@ pub fn chart(traces: impl AsRef<[Trace]> + 'static, grid: Option<Hsla>) -> Canva
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {
-            let traces = traces.as_ref();
-            let style = style(cx);
-            let mirrored = traces.iter().any(|trace| trace.growth == Growth::Down);
-            if let Some(color) = grid {
-                paint_grid(bounds, color, window);
-            }
-            for trace in traces {
-                let part = half(bounds, trace.growth, mirrored);
-                match trace.bar(style) {
-                    Some(bar) => {
-                        let part = if mirrored {
-                            apart(part, trace.growth)
-                        } else {
-                            part
-                        };
-                        trace.paint_bars(part, bar as f32, window);
-                    }
-                    None => trace.paint(part, window),
-                }
-            }
+            paint_chart(traces.as_ref(), grid, bounds, None, window, cx);
         },
     )
     .size_full()
+}
+
+/// Draw the traces and return their intersections with the pointer guide.
+pub(super) fn paint_chart(
+    traces: &[Trace],
+    grid: Option<Hsla>,
+    bounds: Bounds<Pixels>,
+    pointed: Option<(f32, Pixels)>,
+    window: &mut Window,
+    cx: &App,
+) -> Vec<(Point<Pixels>, Hsla)> {
+    let style = style(cx);
+    let mirrored = traces.iter().any(|trace| trace.growth == Growth::Down);
+    if let Some(color) = grid {
+        paint_grid(bounds, color, window);
+    }
+    let mut dots = Vec::new();
+    for trace in traces {
+        let part = half(bounds, trace.growth, mirrored);
+        let dot = match trace.bar(style) {
+            Some(width) => {
+                let part = if mirrored {
+                    apart(part, trace.growth)
+                } else {
+                    part
+                };
+                trace.paint_bars(part, width as f32, pointed.map(|(_, x)| x), window)
+            }
+            None => {
+                trace.paint(part, window);
+                pointed.and_then(|(share, _)| {
+                    let height = trace.height(share)?;
+                    Some(point(
+                        bounds.left() + bounds.size.width * share,
+                        trace_y(part, height),
+                    ))
+                })
+            }
+        };
+        if let Some(dot) = dot {
+            dots.push((dot, trace.color));
+        }
+    }
+    dots
 }
 
 /// The part of a mirrored chart that a trace's bars keep to, clear of its middle.
@@ -174,7 +195,7 @@ fn apart(part: Bounds<Pixels>, growth: Growth) -> Bounds<Pixels> {
 }
 
 /// Where a trace is drawn: the whole chart, or its half of a mirrored one.
-pub(super) fn half(bounds: Bounds<Pixels>, growth: Growth, mirrored: bool) -> Bounds<Pixels> {
+fn half(bounds: Bounds<Pixels>, growth: Growth, mirrored: bool) -> Bounds<Pixels> {
     if !mirrored {
         return bounds;
     }
@@ -187,7 +208,7 @@ pub(super) fn half(bounds: Bounds<Pixels>, growth: Growth, mirrored: bool) -> Bo
 }
 
 /// Map a height from the top of a trace to the center of its stroke.
-pub(super) fn trace_y(bounds: Bounds<Pixels>, height: f32) -> Pixels {
+fn trace_y(bounds: Bounds<Pixels>, height: f32) -> Pixels {
     bounds.top() + LINE / 2. + (bounds.size.height - LINE).max(px(0.)) * height
 }
 
@@ -281,8 +302,8 @@ impl Shade {
 }
 
 /// The parts of `bars` drawn in `bounds` that a bar `width` pixels wide keeps to,
-/// the newest at the right edge and the others as far from it as time says. A bar
-/// is at least a device pixel high, so that one nothing was read in still shows.
+/// the newest at the right edge and the others at a fixed device-pixel pitch. A
+/// bar is at least a device pixel high, so that one nothing was read in still shows.
 pub(super) fn blocks(
     bars: &Bars,
     ceiling: f64,
@@ -300,25 +321,28 @@ pub(super) fn blocks(
         ((share * deep * scale).round().max(1.) / scale).min(deep.max(0.))
     };
     let spacing = bars.spacing * across;
+    let oldest = (across - width) / spacing;
+    let width = (width * scale).round();
+    let pitch = (spacing * scale).round().max(width + 1.);
+    let left = (f32::from(bounds.left()) * scale).round();
+    let newest = (f32::from(bounds.right()) * scale).round() - width;
     let block = |x: f32, from: f32, high: f32, shade| {
         let top = match growth {
             Growth::Up => bounds.bottom() - px(from + high),
             Growth::Down => bounds.top() + px(from),
         };
-        let left = bounds.left() + px(x);
         (
-            Bounds::new(point(left, top), size(px(width), px(high))),
+            Bounds::new(point(px(x / scale), top), size(px(width / scale), px(high))),
             shade,
         )
     };
     let mut blocks = Vec::with_capacity(bars.bars.len() + 1);
     for bar in &bars.bars {
-        let x = across - width - bar.age as f32 * spacing;
-        if x < 0. {
+        let age = bar.age as f32;
+        let x = newest - age * pitch;
+        if x < left || age > oldest {
             continue;
         }
-        // A bar between device pixels is blurred.
-        let x = (x * scale).round() / scale;
         if bar.age > 0 {
             blocks.push(block(x, 0., tall(bar.peak), Shade::Past));
             continue;
@@ -330,6 +354,19 @@ pub(super) fn blocks(
         blocks.push(block(x, peak - cap, cap, Shade::Peak));
     }
     blocks
+}
+
+/// The tip of the solid bar under the guide. The translucent hold and peak
+/// cap are separate indicators, and the space between bars has no tip.
+fn bar_tip(parts: &[(Bounds<Pixels>, Shade)], growth: Growth, x: Pixels) -> Option<Point<Pixels>> {
+    let (part, _) = parts.iter().find(|(part, shade)| {
+        matches!(shade, Shade::Past | Shade::Live) && part.left() <= x && x < part.right()
+    })?;
+    let y = match growth {
+        Growth::Up => part.top(),
+        Growth::Down => part.bottom(),
+    };
+    Some(point(x, y))
 }
 
 /// The corners of a part of a bar: round at the end it grows to, which is the top
@@ -355,14 +392,18 @@ pub(super) fn rounding(growth: Growth, part: Bounds<Pixels>) -> Corners<Pixels> 
 impl Trace {
     /// Bars of `width` pixels, each for as long as there is room for. The newest is
     /// the reading as it is now, with the highest it has been held above.
-    fn paint_bars(&self, bounds: Bounds<Pixels>, width: f32, window: &mut Window) {
+    fn paint_bars(
+        &self,
+        bounds: Bounds<Pixels>,
+        width: f32,
+        pointed: Option<Pixels>,
+        window: &mut Window,
+    ) -> Option<Point<Pixels>> {
         let across = f32::from(bounds.size.width);
         if across <= width {
-            return;
+            return None;
         }
-        let Some(bars) = self.series.bars((width + BAR_GAP) / across) else {
-            return;
-        };
+        let bars = self.series.bars((width + BAR_GAP) / across)?;
         let scale = window.scale_factor();
         let parts = blocks(
             &bars,
@@ -372,10 +413,11 @@ impl Trace {
             width,
             scale,
         );
-        for (part, shade) in parts {
-            let bar = fill(part, self.color.opacity(shade.opacity()));
-            window.paint_quad(bar.corner_radii(rounding(self.growth, part)));
+        for (part, shade) in &parts {
+            let bar = fill(*part, self.color.opacity(shade.opacity()));
+            window.paint_quad(bar.corner_radii(rounding(self.growth, *part)));
         }
+        pointed.and_then(|x| bar_tip(&parts, self.growth, x))
     }
 
     fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
@@ -571,6 +613,46 @@ mod tests {
         assert!(
             lefts.iter().all(|left| (left * 2.).fract() == 0.),
             "{lefts:?}"
+        );
+    }
+
+    #[test]
+    fn fractional_chart_spacing_uses_an_even_device_pixel_pitch() {
+        let bounds = Bounds::new(point(px(10.3), px(20.)), size(px(100.), px(40.)));
+        let bars = Bars {
+            spacing: 0.051,
+            ..bars_of(&[(5, 4.), (4, 4.), (2, 4.), (1, 4.), (0, 4.)], 4.)
+        };
+        for (scale, pitch) in [(1., 5.), (1.25, 6.), (2., 10.)] {
+            let drawn = blocks(&bars, 8., Growth::Up, bounds, 3., scale);
+            let pixels = |x: Pixels| (f32::from(x) * scale).round();
+            let right = pixels(bounds.right());
+            let width = (3_f32 * scale).round();
+            for ((part, _), age) in drawn.iter().zip([5., 4., 2., 1., 0., 0., 0.]) {
+                assert_eq!(pixels(part.left()), right - width - age * pitch);
+                assert_eq!(pixels(part.right()), right - age * pitch);
+            }
+            assert_eq!(drawn.len(), 7);
+        }
+    }
+
+    #[test]
+    fn a_bar_dot_follows_the_guide_at_the_solid_tip_only() {
+        let bars = bars_of(&[(1, 4.), (0, 8.)], 2.);
+        let up = blocks(&bars, 8., Growth::Up, bounds(), 3., 1.);
+        assert_eq!(
+            bar_tip(&up, Growth::Up, px(89.)),
+            Some(point(px(89.), px(40.5)))
+        );
+        assert_eq!(bar_tip(&up, Growth::Up, px(92.)), None);
+        assert_eq!(
+            bar_tip(&up, Growth::Up, px(98.)),
+            Some(point(px(98.), px(51.5)))
+        );
+        let down = blocks(&bars, 8., Growth::Down, bounds(), 3., 1.);
+        assert_eq!(
+            bar_tip(&down, Growth::Down, px(98.)),
+            Some(point(px(98.), px(30.)))
         );
     }
 

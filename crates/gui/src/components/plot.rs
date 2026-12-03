@@ -8,9 +8,7 @@ use gpui::{
     Stateful, Window,
 };
 
-use syswatch_core::config::ChartStyle;
-
-use super::chart::{chart, half, style, trace_y, Growth, Trace};
+use super::chart::{paint_chart, Trace};
 
 const MARK: Pixels = px(1.);
 const DOT: Pixels = px(7.);
@@ -49,34 +47,28 @@ pub fn plot(
     let drawn = Rc::new(Cell::new(Bounds::default()));
     let (measured, moved, pressed) = (drawn.clone(), drawn.clone(), drawn);
     let point_at = on_point.clone();
-    let mirrored = traces.iter().any(|trace| trace.growth() == Growth::Down);
-    let heights: Vec<_> = traces
-        .iter()
-        .filter_map(|trace| {
-            let height = trace.height(marks.pointed?)?;
-            // Bars have no line for a dot to ride.
-            let barred = trace.bar(ChartStyle::Bars3).is_some();
-            Some((trace.color(), trace.growth(), height, barred))
-        })
-        .collect();
     div()
         .id(name)
         .debug_selector(|| name.into())
         .relative()
         .size_full()
         .cursor_crosshair()
-        .child(chart(traces, grid).absolute().inset_0())
         .child(
             canvas(
                 move |bounds, _, _| measured.set(bounds),
                 move |bounds, (), window, cx| {
-                    let drawn_as_bars = style(cx).bar().is_some();
                     let scale = window.scale_factor();
                     let x = |share: f32| {
                         let x = bounds.left() + (bounds.size.width - MARK) * share;
                         // A line between device pixels can vanish.
                         (x * scale).floor() / scale
                     };
+                    let pointed = marks.pointed.map(|share| {
+                        let left = x(share);
+                        let right = window.pixel_snap(left + MARK);
+                        (share, left + (right - left) / 2.)
+                    });
+                    let dots = paint_chart(&traces, grid, bounds, pointed, window, cx);
                     let mut line = |share: f32, color: Hsla| {
                         window.paint_quad(fill(
                             Bounds::new(
@@ -91,14 +83,7 @@ pub fn plot(
                     }
                     let Some(share) = marks.pointed else { return };
                     line(share, quiet);
-                    for (color, growth, height, barred) in heights {
-                        if barred && drawn_as_bars {
-                            continue;
-                        }
-                        let center = point(
-                            bounds.left() + bounds.size.width * share,
-                            trace_y(half(bounds, growth, mirrored), height),
-                        );
+                    for (center, color) in dots {
                         let dot = Bounds::centered_at(center, size(DOT, DOT));
                         window.paint_quad(fill(dot, color).corner_radii(DOT / 2.));
                     }
