@@ -2,7 +2,7 @@
 
 use gpui::{
     canvas, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, App, Bounds,
-    Canvas, Global, Hsla, PathBuilder, Pixels, Point, Window,
+    Canvas, Corners, Global, Hsla, PathBuilder, Pixels, Point, Window,
 };
 use syswatch_core::config::ChartStyle;
 use syswatch_core::series::{curve_slope, Bars, Series};
@@ -38,6 +38,8 @@ pub fn detail(lines: usize, cx: &App) -> usize {
 const BAR_DETAIL: usize = 600;
 /// Between bars, at least.
 const BAR_GAP: f32 = 1.;
+/// The radius of the round end of a bar.
+const ROUND: f32 = 2.;
 /// How thick the peak held above the newest bar is.
 const CAP: f32 = 2.;
 /// What a mirrored chart's bars keep from its middle, and from it where it is small.
@@ -330,6 +332,26 @@ pub(super) fn blocks(
     blocks
 }
 
+/// The corners of a part of a bar: round at the end it grows to, which is the top
+/// of a trace that grows up and the bottom of one that grows down, and square at
+/// its baseline. A radius is never more than the part has room for.
+pub(super) fn rounding(growth: Growth, part: Bounds<Pixels>) -> Corners<Pixels> {
+    let room = (f32::from(part.size.width) / 2.).min(f32::from(part.size.height));
+    let radius = px(ROUND.min(room).max(0.));
+    match growth {
+        Growth::Up => Corners {
+            top_left: radius,
+            top_right: radius,
+            ..Corners::default()
+        },
+        Growth::Down => Corners {
+            bottom_left: radius,
+            bottom_right: radius,
+            ..Corners::default()
+        },
+    }
+}
+
 impl Trace {
     /// Bars of `width` pixels, each for as long as there is room for. The newest is
     /// the reading as it is now, with the highest it has been held above.
@@ -351,7 +373,8 @@ impl Trace {
             scale,
         );
         for (part, shade) in parts {
-            window.paint_quad(fill(part, self.color.opacity(shade.opacity())));
+            let bar = fill(part, self.color.opacity(shade.opacity()));
+            window.paint_quad(bar.corner_radii(rounding(self.growth, part)));
         }
     }
 
@@ -573,6 +596,36 @@ mod tests {
         assert!(Shade::Held.opacity() < Shade::Past.opacity());
         assert!(Shade::Past.opacity() < Shade::Live.opacity());
         assert!(Shade::Live.opacity() < Shade::Peak.opacity());
+    }
+
+    #[test]
+    fn bars_are_round_at_the_end_they_grow_to() {
+        let part = |width, height| Bounds::new(point(px(0.), px(0.)), size(px(width), px(height)));
+        let radii = |corners: Corners<Pixels>| {
+            let all = [
+                corners.top_left,
+                corners.top_right,
+                corners.bottom_right,
+                corners.bottom_left,
+            ];
+            all.map(f32::from)
+        };
+        // Top and top for what grows up, bottom and bottom for what grows down.
+        assert_eq!(radii(rounding(Growth::Up, part(5., 30.))), [2., 2., 0., 0.]);
+        assert_eq!(
+            radii(rounding(Growth::Down, part(5., 30.))),
+            [0., 0., 2., 2.]
+        );
+        // Never more than half the width, or the height of a part.
+        assert_eq!(
+            radii(rounding(Growth::Up, part(3., 30.))),
+            [1.5, 1.5, 0., 0.]
+        );
+        assert_eq!(
+            radii(rounding(Growth::Down, part(5., 1.))),
+            [0., 0., 1., 1.]
+        );
+        assert_eq!(radii(rounding(Growth::Up, part(5., 0.))), [0.; 4]);
     }
 
     #[test]

@@ -314,8 +314,10 @@ arrive and the chart advances one bar at a time. A bar of 5 px advances less oft
 one of 3 px, as it stands for more time. A finished bar is as high as the highest
 reading it stood for, drawn fainter. The newest bar, which is not over yet, is as high as the
 newest reading and moves up and down with it, in full colour, while a cap above it holds the
-highest reading of its time, which only rises until the bar is over. Bars of Network and
-Disk keep clear of the middle of their chart.
+highest reading of its time, which only rises until the bar is over. Bars have a corner
+of 2 px, round at the end they grow to and square at their baseline: the top of a chart
+that grows up, and the top of the upper half and the bottom of the lower half of Network and
+Disk, whose bars keep clear of the middle of their chart.
 
 CPU and memory use fixed axes, so the space above the trace is headroom. Network
 and disk scale to their visible peak; the scale rises at once and falls slowly.
