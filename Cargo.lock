@@ -3296,6 +3296,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0f9dae92b9bc15baa6e530c90bdd4c689d3710bd4d18c3566deb1d6ae182daf"
 
 [[package]]
+name = "gpui-screenshots"
+version = "0.1.0"
+source = "git+https://github.com/alexgorbatchev/gpui-screenshots?rev=16c0c5d2b669f790cd4014b230247a6471589ca1#16c0c5d2b669f790cd4014b230247a6471589ca1"
+dependencies = [
+ "anyhow",
+ "cli-command-kit",
+ "comfy-table",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "group"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7285,6 +7299,7 @@ dependencies = [
  "gpui-components",
  "gpui-pre",
  "gpui-pre-platform",
+ "gpui-screenshots",
  "serde",
  "serde_json",
  "syswatch-core",
@@ -7306,6 +7321,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-mobile",
  "gpui-pre-platform",
+ "gpui-screenshots",
  "jni 0.22.4",
  "libc",
  "log",

@@ -1,6 +1,9 @@
-//! Render the app's states to PNG files without a display.
+//! Render the app's states to PNG files without a display, list them, or open
+//! one live.
 //!
-//! `cargo run -p syswatch-gui --example screenshots -- <directory> [state ...]`
+//! `cargo run -p syswatch-gui --example screenshots -- capture <directory> [state ...]`
+//! `cargo run -p syswatch-gui --example screenshots -- list`
+//! `cargo run -p syswatch-gui --example screenshots -- live <state>`
 //!
 //! Every state unless some are named, of a made-up computer that is the same each
 //! time. With `SNAPS_LIVE` set to a number, so many samples of this computer are
@@ -8,15 +11,13 @@
 
 mod demo;
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
-use gpui::{
-    px, size, AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, KeyDownEvent,
-    KeyUpEvent, Keystroke, PlatformInput, WindowAppearance,
-};
+use gpui::{px, App, AppContext as _, Entity, WindowAppearance};
+use gpui_screenshots::{Driver, Runner, Scene};
 use syswatch_core::collect::{Collector, Probes, Snapshot};
 use syswatch_core::config::{ChartStyle, SettingsFile};
 use syswatch_core::process_tree::Step;
@@ -75,56 +76,55 @@ type State = (&'static str, WindowAppearance, (f32, f32), Vec<Do>);
 
 const LARGE: (f32, f32) = (1400., 940.);
 
-fn main() -> anyhow::Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    let directory = PathBuf::from(args.next().context("pass an output directory")?);
-    let wanted: Vec<String> = args.filter_map(|name| name.into_string().ok()).collect();
+struct Env {
+    monitor: Entity<Monitor>,
+    past: Entity<Monitor>,
+    taken: Vec<Snapshot>,
+    full: Vec<Snapshot>,
+    own_pid: Option<u32>,
+    far: Snapshot,
+    home: PathBuf,
+    settings: SettingsFile,
+    hosts: Entity<Hosts>,
+    no_hosts: Entity<Hosts>,
+    disk_host: Entity<Hosts>,
+    fleet: Entity<Hosts>,
+    phones: Entity<Hosts>,
+    active_preferences: RefCell<Option<Entity<Preferences>>>,
+    active_root: RefCell<Option<Entity<Monitor>>>,
+}
+
+fn setup(cx: &mut App) -> anyhow::Result<Env> {
     let live: Option<usize> = match std::env::var("SNAPS_LIVE") {
         Ok(samples) => Some(samples.parse().context("SNAPS_LIVE is a number")?),
         Err(_) => None,
     };
-    std::fs::create_dir_all(&directory)?;
-
-    let platform = gpui_platform::current_platform(true);
-    let mut cx = HeadlessAppContext::with_platform(
-        platform.text_system(),
-        Arc::new(ely_core::Assets),
-        gpui_platform::current_headless_renderer,
-    );
-    cx.update(syswatch_gui::init)?;
-    // Its agents have sessions of their own.
-    cx.update(|cx| cx.set_global(syswatch_gui::window::Answer(demo::sessions)));
-    let monitor = cx.update(|cx| cx.new(|_| Monitor::default()));
-    let taken = match live {
+    let monitor = cx.new(|_| Monitor::default());
+    let full: Vec<Snapshot> = match live {
         Some(samples) => sampled(samples),
         None => (0..DEMO_SECONDS).map(demo::at).collect(),
     };
     let own_pid = match live {
         Some(_) => Some(std::process::id()),
-        None => taken.first().and_then(demo::self_pid),
+        None => full.first().and_then(demo::self_pid),
     };
-    let mut far = taken.last().cloned().context("a sample")?;
-    let full = &taken;
-    cx.update(|cx| {
-        monitor.update(cx, |monitor, cx| {
-            if let Some(pid) = own_pid {
-                monitor.track_self(pid);
-            }
-            for snapshot in taken.clone() {
-                monitor.push(snapshot, cx);
-            }
-        });
+    let mut far = full.last().cloned().context("a sample")?;
+    monitor.update(cx, |monitor, cx| {
+        if let Some(pid) = own_pid {
+            monitor.track_self(pid);
+        }
+        for snapshot in full.iter().cloned() {
+            monitor.push(snapshot, cx);
+        }
     });
     // The last of them is enough for what is made of them.
-    let taken = &taken[taken.len().saturating_sub(120)..];
-    let past = cx.update(|cx| cx.new(|_| Monitor::default()));
-    cx.update(|cx| {
-        past.update(cx, |past, cx| {
-            if let Some(pid) = own_pid {
-                past.track_self(pid);
-            }
-            example_past(taken, past, cx);
-        })
+    let taken = full[full.len().saturating_sub(120)..].to_vec();
+    let past = cx.new(|_| Monitor::default());
+    past.update(cx, |past, cx| {
+        if let Some(pid) = own_pid {
+            past.track_self(pid);
+        }
+        example_past(&taken, past, cx);
     });
     far.host.hostname = "web".into();
 
@@ -133,14 +133,15 @@ fn main() -> anyhow::Result<()> {
     let saved = example_hosts(&home)?;
     let empty = example_hosts(&home.join("empty"))?;
     let disk_host = example_hosts(&home.join("disk-scan"))?;
-    let disk_host = cx.update(|cx| cx.new(|_| disk_host));
-    cx.update(|cx| disk_host.update(cx, |hosts, cx| hosts.add(vec![Host::alias("web")], cx)))
+    let disk_host = cx.new(|_| disk_host);
+    disk_host
+        .update(cx, |hosts, cx| hosts.add(vec![Host::alias("web")], cx))
         .map_err(anyhow::Error::msg)?;
-    let hosts = cx.update(|cx| cx.new(|_| saved));
-    let no_hosts = cx.update(|cx| cx.new(|_| empty));
+    let hosts = cx.new(|_| saved);
+    let no_hosts = cx.new(|_| empty);
     let fleet = example_hosts(&home.join("fleet"))?;
-    let fleet = cx.update(|cx| cx.new(|_| fleet));
-    cx.update(|cx| {
+    let fleet = cx.new(|_| fleet);
+    {
         let names = [
             "web",
             "db",
@@ -150,11 +151,12 @@ fn main() -> anyhow::Result<()> {
             "a-longer-host-name",
         ];
         let saved = names.map(Host::alias).to_vec();
-        fleet.update(cx, |fleet, cx| fleet.add(saved, cx))
-    })
-    .map_err(anyhow::Error::msg)?;
-    cx.update(|cx| {
-        hosts.update(cx, |hosts, cx| {
+        fleet
+            .update(cx, |fleet, cx| fleet.add(saved, cx))
+            .map_err(anyhow::Error::msg)?;
+    }
+    hosts
+        .update(cx, |hosts, cx| {
             let custom = Host::typed(|field| match field {
                 syswatch_core::remote::Field::Host => "build.example.com".into(),
                 syswatch_core::remote::Field::User => "deploy".into(),
@@ -164,273 +166,305 @@ fn main() -> anyhow::Result<()> {
             let custom = custom.expect("a valid host");
             hosts.add(vec![Host::alias("web"), custom], cx)
         })
-    })
-    .map_err(anyhow::Error::msg)?;
+        .map_err(anyhow::Error::msg)?;
 
-    let phones = home.join("phones");
-    let reached = example_hosts(&phones)?;
+    let phones_dir = home.join("phones");
+    let reached = example_hosts(&phones_dir)?;
     let reached = Hosts::new(
-        Some(HostFile::new(phones.join("hosts.json"))),
+        Some(HostFile::new(phones_dir.join("hosts.json"))),
         Ssh {
-            program: example_ssh(&phones)?,
+            program: example_ssh(&phones_dir)?,
             ..reached.ssh().clone()
         },
-        Some(phones),
+        Some(phones_dir),
     );
-    let phones = cx.update(|cx| cx.new(|_| reached));
-    cx.update(|cx| {
+    let phones = cx.new(|_| reached);
+    {
         let saved = ["web", "db-primary", "build-mac", "pi"].map(Host::alias);
-        phones.update(cx, |phones, cx| phones.add(saved.to_vec(), cx))
-    })
-    .map_err(anyhow::Error::msg)?;
-
-    let names: Vec<_> = states().into_iter().map(|state| state.0).collect();
-    if let Some(unknown) = wanted.iter().find(|name| !names.contains(&name.as_str())) {
-        anyhow::bail!("no state {unknown}; there are {}", names.join(", "));
+        phones
+            .update(cx, |phones, cx| phones.add(saved.to_vec(), cx))
+            .map_err(anyhow::Error::msg)?;
     }
-    let states = states().into_iter();
-    let states =
-        states.filter(|state| wanted.is_empty() || wanted.iter().any(|name| name == state.0));
-    for (name, appearance, (width, height), steps) in states {
-        let root = monitor.clone();
-        let hosts = match name {
-            "hosts-none" | "add-host-none" => no_hosts.clone(),
-            "disk-analysis-streaming" => disk_host.clone(),
-            name if name.starts_with("phone") => phones.clone(),
-            name if name.starts_with("all-hosts") => fleet.clone(),
-            _ => hosts.clone(),
-        };
-        let file = if steps
-            .iter()
-            .any(|step| matches!(step, Do::Width(_) | Do::Charts(_)))
-        {
-            None
-        } else if name.starts_with("settings-picked-") {
-            Some(SettingsFile::new(home.join(name).join("settings.json")))
-        } else {
-            Some(settings.clone())
-        };
-        let preferences = cx.update(|cx| cx.new(|_| Preferences::new(file)));
-        let set = preferences.clone();
-        let root = if steps.iter().any(|step| matches!(step, Do::Past)) {
-            past.clone()
-        } else if steps.iter().any(|step| matches!(step, Do::Churn(..))) {
+
+    Ok(Env {
+        monitor,
+        past,
+        taken,
+        full,
+        own_pid,
+        far,
+        home,
+        settings,
+        hosts,
+        no_hosts,
+        disk_host,
+        fleet,
+        phones,
+        active_preferences: RefCell::new(None),
+        active_root: RefCell::new(None),
+    })
+}
+
+fn scene_from_state(state: State) -> Scene<Env, MainWindow> {
+    let (name, appearance, (width, height), steps) = state;
+    let has_pref_step = steps
+        .iter()
+        .any(|step| matches!(step, Do::Width(_) | Do::Charts(_)));
+    let is_past = steps.iter().any(|step| matches!(step, Do::Past));
+    let is_churn = steps.iter().any(|step| matches!(step, Do::Churn(..)));
+    // The made-up computer has the helper installed in one picture alone.
+    let look: fn(u32) -> syswatch_reader::Status = if name == "settings-helper" {
+        |_| syswatch_reader::Status {
+            installed: true,
+            current: true,
+            session: false,
+        }
+    } else {
+        |_| syswatch_reader::Status {
+            installed: false,
+            current: false,
+            session: false,
+        }
+    };
+
+    let mut scene = Scene::new(name)
+        .size(width, height)
+        .appearance(appearance)
+        .prepare(|env: &Env, cx| {
             cx.update(|cx| {
+                env.past.update(cx, |past, cx| past.look_at_now(cx));
+                // States share this machine.
+                env.monitor.update(cx, |monitor, cx| {
+                    if monitor.paused() {
+                        monitor.toggle_pause(cx);
+                    }
+                });
+            });
+            Ok(())
+        })
+        .view(move |env, window, cx| {
+            let hosts = match name {
+                "hosts-none" | "add-host-none" => env.no_hosts.clone(),
+                "disk-analysis-streaming" => env.disk_host.clone(),
+                name if name.starts_with("phone") => env.phones.clone(),
+                name if name.starts_with("all-hosts") => env.fleet.clone(),
+                _ => env.hosts.clone(),
+            };
+            let file = if has_pref_step {
+                None
+            } else if name.starts_with("settings-picked-") {
+                Some(SettingsFile::new(env.home.join(name).join("settings.json")))
+            } else {
+                Some(env.settings.clone())
+            };
+            let preferences = cx.new(|_| Preferences::new(file));
+            *env.active_preferences.borrow_mut() = Some(preferences.clone());
+            let root = if is_past {
+                env.past.clone()
+            } else if is_churn {
                 cx.new(|cx| {
                     let mut monitor = Monitor::default();
-                    if let Some(pid) = own_pid {
+                    if let Some(pid) = env.own_pid {
                         monitor.track_self(pid);
                     }
-                    for snapshot in full.iter().cloned() {
+                    for snapshot in env.full.iter().cloned() {
                         monitor.push(snapshot, cx);
                     }
                     monitor
                 })
-            })
-        } else {
-            root
-        };
-        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-            cx.new(|cx| MainWindow::new(root.clone(), hosts, preferences, window, cx))
-        })?;
-        // The made-up computer has the helper installed in one picture alone.
-        let look: fn(u32) -> syswatch_reader::Status = if name == "settings-helper" {
-            |_| syswatch_reader::Status {
-                installed: true,
-                current: true,
-                session: false,
-            }
-        } else {
-            |_| syswatch_reader::Status {
-                installed: false,
-                current: false,
-                session: false,
-            }
-        };
-        cx.update(|cx| {
-            window.update(cx, |view, _, cx| {
+            } else {
+                env.monitor.clone()
+            };
+            *env.active_root.borrow_mut() = Some(root.clone());
+            cx.new(|cx| {
+                let view = MainWindow::new(root, hosts, preferences, window, cx);
                 view.elevation()
                     .update(cx, |elevation, _| elevation.look_with(look));
-            })
-        })?;
-        cx.update(|cx| past.update(cx, |past, cx| past.look_at_now(cx)));
-        // States share this machine.
-        cx.update(|cx| {
-            monitor.update(cx, |monitor, cx| {
-                if monitor.paused() {
-                    monitor.toggle_pause(cx);
-                }
+                view
             })
         });
-        cx.run_until_parked();
-        // Opening a window takes the test platform's appearance.
-        cx.update(|cx| theme::follow(appearance, cx));
-        let handle = AnyWindowHandle::from(window);
-        for step in steps {
-            match step {
-                Do::Run(command) => cx.update(|cx| {
-                    window.update(cx, |view, window, cx| view.run(command, window, cx))
-                })?,
-                Do::Press(keys) => {
-                    for key in keys.split(' ') {
-                        press(key, handle, &mut cx)?;
-                    }
+
+    if !steps.is_empty() {
+        scene = scene.step(move |driver, env| run_steps(&steps, driver, env));
+    }
+    scene
+}
+
+fn run_steps(steps: &[Do], driver: &mut Driver<'_, MainWindow>, env: &Env) -> anyhow::Result<()> {
+    for step in steps {
+        match step {
+            Do::Run(command) => {
+                let command = *command;
+                driver.update_view(move |view, window, cx| view.run(command, window, cx))?;
+            }
+            Do::Press(keys) => driver.press(keys)?,
+            Do::Type(text) => driver.type_text(text)?,
+            Do::ScanDemo => {
+                let fixture = env.home.join("disk-fixture");
+                demo::disk_usage(&fixture)?;
+                driver.click(250., 113.)?;
+                driver.press("end backspace")?;
+                driver.type_text(&fixture.to_string_lossy())?;
+                driver.press("enter")?;
+            }
+            Do::DrillDisk => {
+                driver.sleep(Duration::from_millis(300));
+                driver.cx().run_until_parked();
+                driver.click(400., 270.)?;
+            }
+            Do::Past => {}
+            Do::Width(width) => {
+                let width = *width;
+                if let Some(set) = env.active_preferences.borrow().clone() {
+                    driver.cx().update(|cx| {
+                        set.update(cx, |set, cx| set.set_details_width(px(width), cx))
+                    });
                 }
-                Do::Type(text) => {
-                    cx.update(|cx| handle.update(cx, |_, window, cx| type_into(text, window, cx)))?
+            }
+            Do::Charts(style) => {
+                let style = *style;
+                if let Some(set) = env.active_preferences.borrow().clone() {
+                    driver
+                        .cx()
+                        .update(|cx| set.update(cx, |set, cx| set.set_charts(style, cx)));
                 }
-                Do::ScanDemo => {
-                    let fixture = home.join("disk-fixture");
-                    demo::disk_usage(&fixture)?;
-                    point_at((250., 113.), 1, false, handle, &mut cx)?;
-                    press("end", handle, &mut cx)?;
-                    press("backspace", handle, &mut cx)?;
-                    cx.update(|cx| {
-                        handle.update(cx, |_, window, cx| {
-                            type_into(&fixture.to_string_lossy(), window, cx)
-                        })
-                    })?;
-                    press("enter", handle, &mut cx)?;
-                }
-                Do::DrillDisk => {
-                    std::thread::sleep(Duration::from_millis(300));
-                    cx.run_until_parked();
-                    point_at((400., 270.), 1, false, handle, &mut cx)?;
-                }
-                Do::Past => {}
-                Do::Width(width) => cx.update(|cx| {
-                    set.update(cx, |set, cx| set.set_details_width(px(width), cx));
-                }),
-                Do::Charts(style) => cx.update(|cx| {
-                    set.update(cx, |set, cx| set.set_charts(style, cx));
-                }),
-                Do::Point(x, y) => point_at((x, y), 0, false, handle, &mut cx)?,
-                Do::Pick(x, y) => point_at((x, y), 1, false, handle, &mut cx)?,
-                Do::CommandClick(x, y) => point_at((x, y), 1, true, handle, &mut cx)?,
-                Do::Twice(x, y) => point_at((x, y), 2, false, handle, &mut cx)?,
-                Do::Rest => cx.advance_clock(Duration::from_secs(1)),
-                Do::Wait(duration) => cx.advance_clock(duration),
-                Do::Churn(started, exited) => {
-                    cx.update(|cx| {
+            }
+            Do::Point(x, y) => driver.hover(*x, *y)?,
+            Do::Pick(x, y) => driver.click(*x, *y)?,
+            Do::CommandClick(x, y) => driver.command_click(*x, *y)?,
+            Do::Twice(x, y) => driver.double_click(*x, *y)?,
+            Do::Rest => driver.advance(Duration::from_secs(1)),
+            Do::Wait(duration) => driver.advance(*duration),
+            Do::Churn(started, exited) => {
+                let (started, exited) = (*started, *exited);
+                if let Some(root) = env.active_root.borrow().clone() {
+                    driver.cx().update(|cx| {
                         root.update(cx, |monitor, cx| {
                             if let Some(snap) = monitor.latest() {
                                 let next = demo::churn((**snap).clone(), started, exited);
                                 monitor.push(next, cx);
                             }
-                        })
-                    });
-                }
-                Do::Measured(name, number) => {
-                    let monitor: Entity<Monitor> = cx.update(|cx| {
-                        window.update(cx, |view, _, cx| {
-                            view.show_host(name, cx);
-                            view.monitor().clone()
-                        })
-                    })?;
-                    cx.run_until_parked();
-                    cx.update(|cx| {
-                        monitor.update(cx, |monitor, cx| {
-                            example_minute(taken, name, number, monitor, cx);
-                        })
-                    });
-                }
-                Do::Phone(takes) => {
-                    cx.update(|cx| window.update(cx, |view, _, cx| view.connect_phone(cx)))?;
-                    let (port, code) = until(&mut cx, |cx| {
-                        let dialog = window.read(cx).ok()?.phone()?;
-                        dialog.read(cx).waiting()
-                    })?;
-                    if takes {
-                        let phone = syswatch_pairing::Phone {
-                            name: "Pixel 7".into(),
-                            key: "ssh-ed25519 AAAA".into(),
-                        };
-                        let taken = std::thread::spawn(move || {
-                            syswatch_pairing::take("127.0.0.1", port, &code, &phone)
                         });
-                        let _ = taken.join();
-                        until(&mut cx, |cx| {
-                            let dialog = window.read(cx).ok()?.phone()?;
-                            dialog.read(cx).let_in_so_far().map(|_| ())
-                        })?;
-                    }
-                }
-                Do::LetIn => {
-                    cx.update(|cx| {
-                        window.update(cx, |view, _, cx| {
-                            if let Some(dialog) = view.phone().cloned() {
-                                dialog.update(cx, |dialog, cx| dialog.let_in(cx));
-                            }
-                        })
-                    })?;
-                    until(&mut cx, |cx| {
-                        let dialog = window.read(cx).ok()?.phone()?;
-                        let (_, all) = dialog.read(cx).let_in_so_far()?;
-                        all.then_some(())
-                    })?;
-                }
-                Do::Offer => {
-                    cx.update(|cx| window.update(cx, |view, _, cx| view.offer_install(cx)))?
-                }
-                Do::Ask(text) => {
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    let listener = Listener::new(move |prompt| {
-                        let _ = tx.send(prompt);
-                    })?;
-                    std::thread::spawn(move || {
-                        let _ = askpass::ask(&listener.socket(), text, None);
-                    });
-                    let prompt = rx.recv().context("ask")?;
-                    cx.update(|cx| {
-                        window.update(cx, |view, _, cx| {
-                            view.monitor().clone().update(cx, |monitor, cx| {
-                                monitor.take(Event::Prompt(prompt), cx);
-                            });
-                        })
-                    })?;
-                }
-                Do::Host(name, status, measured) => {
-                    let monitor: Entity<Monitor> = cx.update(|cx| {
-                        window.update(cx, |view, _, cx| {
-                            view.show_host(name, cx);
-                            view.monitor().clone()
-                        })
-                    })?;
-                    // Its own connection has failed by then.
-                    cx.run_until_parked();
-                    cx.update(|cx| {
-                        monitor.update(cx, |monitor, cx| {
-                            if measured {
-                                monitor.push(far.clone(), cx);
-                            }
-                            monitor.take(Event::Status(status), cx);
-                        })
                     });
                 }
             }
-            cx.run_until_parked();
-            // What opens is laid out on the frame after.
-            cx.update(|cx| handle.update(cx, |_, window, _| window.refresh()))?;
-            cx.run_until_parked();
+            Do::Measured(name, number) => {
+                let (name, number) = (*name, *number);
+                let monitor: Entity<Monitor> = driver.update_view(move |view, _, cx| {
+                    view.show_host(name, cx);
+                    view.monitor().clone()
+                })?;
+                driver.cx().run_until_parked();
+                driver.cx().update(|cx| {
+                    monitor.update(cx, |monitor, cx| {
+                        example_minute(&env.taken, name, number, monitor, cx);
+                    });
+                });
+            }
+            Do::Phone(takes) => {
+                driver.update_view(|view, _, cx| view.connect_phone(cx))?;
+                let (port, code) = driver.until(Duration::from_secs(10), |window, cx| {
+                    let dialog = window.read(cx).ok()?.phone()?;
+                    dialog.read(cx).waiting()
+                })?;
+                if *takes {
+                    let phone = syswatch_pairing::Phone {
+                        name: "Pixel 7".into(),
+                        key: "ssh-ed25519 AAAA".into(),
+                    };
+                    let taken = std::thread::spawn(move || {
+                        syswatch_pairing::take("127.0.0.1", port, &code, &phone)
+                    });
+                    let _ = taken.join();
+                    driver.until(Duration::from_secs(10), |window, cx| {
+                        let dialog = window.read(cx).ok()?.phone()?;
+                        dialog.read(cx).let_in_so_far().map(|_| ())
+                    })?;
+                }
+            }
+            Do::LetIn => {
+                driver.update_view(|view, _, cx| {
+                    if let Some(dialog) = view.phone().cloned() {
+                        dialog.update(cx, |dialog, cx| dialog.let_in(cx));
+                    }
+                })?;
+                driver.until(Duration::from_secs(10), |window, cx| {
+                    let dialog = window.read(cx).ok()?.phone()?;
+                    let (_, all) = dialog.read(cx).let_in_so_far()?;
+                    all.then_some(())
+                })?;
+            }
+            Do::Offer => {
+                driver.update_view(|view, _, cx| view.offer_install(cx))?;
+            }
+            Do::Ask(text) => {
+                let text = *text;
+                let (tx, rx) = std::sync::mpsc::channel();
+                let listener = Listener::new(move |prompt| {
+                    let _ = tx.send(prompt);
+                })?;
+                std::thread::spawn(move || {
+                    let _ = askpass::ask(&listener.socket(), text, None);
+                });
+                let prompt = rx.recv().context("ask")?;
+                driver.update_view(move |view, _, cx| {
+                    view.monitor().clone().update(cx, |monitor, cx| {
+                        monitor.take(Event::Prompt(prompt), cx);
+                    });
+                })?;
+            }
+            Do::Host(name, status, measured) => {
+                let (name, status, measured) = (*name, status.clone(), *measured);
+                let monitor: Entity<Monitor> = driver.update_view(move |view, _, cx| {
+                    view.show_host(name, cx);
+                    view.monitor().clone()
+                })?;
+                // Its own connection has failed by then.
+                driver.cx().run_until_parked();
+                driver.cx().update(|cx| {
+                    monitor.update(cx, |monitor, cx| {
+                        if measured {
+                            monitor.push(env.far.clone(), cx);
+                        }
+                        monitor.take(Event::Status(status), cx);
+                    });
+                });
+            }
         }
-        // Sections light up by the app's clock.
-        cx.advance_clock(Duration::from_millis(300));
-        // Chevrons turn in real time, and end on the frame after.
-        std::thread::sleep(Duration::from_millis(300));
-        cx.update(|cx| handle.update(cx, |_, window, _| window.refresh()))?;
-        cx.update(|cx| {
-            window.update(cx, |view, _, cx| {
-                view.processes().update(cx, |_, cx| cx.notify());
-            })
-        })?;
-        cx.run_until_parked();
-        let path = directory.join(format!("{name}.png"));
-        cx.capture_screenshot(handle)?
-            .save(&path)
-            .with_context(|| format!("write {}", path.display()))?;
-        println!("{}", path.display());
+        driver.cx().run_until_parked();
+        // What opens is laid out on the frame after.
+        driver.refresh()?;
     }
-    std::fs::remove_dir_all(&home).context("remove the example hosts")
+    Ok(())
+}
+
+fn main() -> anyhow::Result<()> {
+    Runner::with_setup("syswatch-gui", |cx| cx.update(setup))
+        .about("Render SysWatch desktop states to PNG files or open them live")
+        .assets(ely_core::Assets)
+        .init(|cx| {
+            syswatch_gui::init(cx)?;
+            // Its agents have sessions of their own.
+            cx.set_global(syswatch_gui::window::Answer(demo::sessions));
+            Ok(())
+        })
+        .live_setup(setup)
+        .on_appearance(theme::follow)
+        .before_capture(|driver: &mut Driver<'_, MainWindow>, _| {
+            // Sections light up by the app's clock.
+            driver.advance(Duration::from_millis(300));
+            // Chevrons turn in real time, and end on the frame after.
+            driver.sleep(Duration::from_millis(300));
+            driver.refresh()?;
+            driver.update_view(|view, _, cx| {
+                view.processes().update(cx, |_, cx| cx.notify());
+            })?;
+            driver.cx().run_until_parked();
+            Ok(())
+        })
+        .cleanup(|env| std::fs::remove_dir_all(&env.home).context("remove the example hosts"))
+        .scenes(states().into_iter().map(scene_from_state))
+        .run()
 }
 
 fn states() -> Vec<State> {
@@ -1208,109 +1242,6 @@ fn example_minute(
     }
     let live = Measure::Shell { installable: false };
     monitor.take(Event::Status(Status::Live(live)), cx);
-}
-
-fn type_into(text: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
-    for character in text.chars() {
-        window.dispatch_keystroke(
-            Keystroke {
-                key: character.to_string(),
-                key_char: Some(character.to_string()),
-                ..Keystroke::default()
-            },
-            cx,
-        );
-    }
-}
-
-fn point_at(
-    (x, y): (f32, f32),
-    presses: usize,
-    command: bool,
-    window: AnyWindowHandle,
-    cx: &mut HeadlessAppContext,
-) -> anyhow::Result<()> {
-    // What was opened is drawn by then.
-    cx.update(|cx| window.update(cx, |_, window, _| window.refresh()))?;
-    cx.run_until_parked();
-    let position = gpui::point(px(x), px(y));
-    let is_mac = cx.update(|cx| cx.platform_info().is_mac());
-    let modifiers = gpui::Modifiers {
-        platform: command && is_mac,
-        control: command && !is_mac,
-        ..Default::default()
-    };
-    let button = gpui::MouseButton::Left;
-    let mut events = vec![PlatformInput::MouseMove(gpui::MouseMoveEvent {
-        position,
-        pressed_button: None,
-        modifiers,
-    })];
-    for click_count in 1..=presses {
-        events.push(PlatformInput::MouseDown(gpui::MouseDownEvent {
-            button,
-            position,
-            modifiers,
-            click_count,
-            first_mouse: false,
-        }));
-        events.push(PlatformInput::MouseUp(gpui::MouseUpEvent {
-            button,
-            position,
-            modifiers,
-            click_count,
-        }));
-    }
-    if presses > 0 {
-        // Away again, so that only what was picked is marked.
-        events.push(PlatformInput::MouseMove(gpui::MouseMoveEvent {
-            position: gpui::point(px(1.), px(1.)),
-            pressed_button: None,
-            modifiers: gpui::Modifiers::default(),
-        }));
-    }
-    for event in events {
-        cx.update(|cx| window.update(cx, |_, window, cx| window.dispatch_event(event, cx)))?;
-        cx.run_until_parked();
-    }
-    Ok(())
-}
-
-fn press(
-    key: &'static str,
-    window: AnyWindowHandle,
-    cx: &mut HeadlessAppContext,
-) -> anyhow::Result<()> {
-    let keystroke = Keystroke::parse(key)?;
-    let down = KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    };
-    cx.update(|cx| {
-        window.update(cx, |_, window, cx| {
-            window.dispatch_event(PlatformInput::KeyDown(down), cx);
-            window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
-        })
-    })?;
-    cx.run_until_parked();
-    Ok(())
-}
-
-/// Hosts to show, which reach nothing.
-/// Something that becomes of itself on other threads.
-fn until<T>(
-    cx: &mut HeadlessAppContext,
-    found: impl Fn(&mut App) -> Option<T>,
-) -> anyhow::Result<T> {
-    for _ in 0..1000 {
-        cx.run_until_parked();
-        if let Some(found) = cx.update(&found) {
-            return Ok(found);
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    anyhow::bail!("nothing came of it")
 }
 
 /// A program in place of `ssh`, that reaches nothing.

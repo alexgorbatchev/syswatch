@@ -1,20 +1,18 @@
-//! Render the phone app's screens to PNG files without a phone, of made-up hosts.
+//! Render the phone app's screens to PNG files without a phone, list them, or
+//! open one live, of made-up hosts.
 //!
-//! `cargo run -p syswatch-mobile --example screenshots -- <directory> [screen ...]`
+//! `cargo run -p syswatch-mobile --example screenshots -- capture <directory> [screen ...]`
+//! `cargo run -p syswatch-mobile --example screenshots -- list`
+//! `cargo run -p syswatch-mobile --example screenshots -- live <screen>`
 
 #[allow(dead_code)]
 #[path = "../../gui/examples/screenshots/demo.rs"]
 mod demo;
 
-use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Context as _;
-use gpui::{
-    px, size, AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, WindowAppearance,
-    WindowHandle,
-};
+use gpui::{App, AppContext as _, Entity, HeadlessAppContext, WindowAppearance};
+use gpui_screenshots::{Driver, Runner, Scene};
 use syswatch_core::remote::askpass::Question;
 use syswatch_core::remote::{Connection, Event, Hop, Measure, Measuring, Route, Status};
 use syswatch_core::signal::Signal;
@@ -28,121 +26,127 @@ use syswatch_pairing::Found;
 const DEMO_SECONDS: u64 = 420;
 
 /// What is done before a picture is taken.
-type Steps = fn(&WindowHandle<Phones>, &mut HeadlessAppContext) -> anyhow::Result<()>;
+type Steps = fn(&mut Driver<'_, Phones>) -> anyhow::Result<()>;
+
+struct Env {
+    hosts: Entity<Hosts>,
+    none: Entity<Hosts>,
+}
+
+fn setup_headless(cx: &mut HeadlessAppContext) -> anyhow::Result<Env> {
+    let hosts = hosts(cx)?;
+    let none = cx.update(empty_hosts)?;
+    Ok(Env { hosts, none })
+}
+
+fn setup_live(cx: &mut App) -> anyhow::Result<Env> {
+    let hosts = hosts_in_app(cx)?;
+    let none = empty_hosts(cx)?;
+    Ok(Env { hosts, none })
+}
+
+fn empty_hosts(cx: &mut App) -> anyhow::Result<Entity<Hosts>> {
+    let store = Store::in_memory();
+    let ssh = Ssh::new(store.clone(), 1000)?;
+    Ok(cx.new(|cx| Hosts::new(store, ssh, cx)))
+}
+
+fn scene(
+    (name, appearance, some, steps): (&str, WindowAppearance, bool, Steps),
+) -> Scene<Env, Phones> {
+    Scene::new(name)
+        .size(411., 840.)
+        .appearance(appearance)
+        .view(move |env: &Env, window, cx| {
+            let shown = if some {
+                env.hosts.clone()
+            } else {
+                env.none.clone()
+            };
+            cx.new(|cx| Phones::new(shown, "Pixel 7".into(), || None, window, cx))
+        })
+        .step(move |driver, _| steps(driver))
+}
 
 fn main() -> anyhow::Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    let directory = PathBuf::from(args.next().context("pass an output directory")?);
-    let wanted: Vec<String> = args.filter_map(|name| name.into_string().ok()).collect();
-    std::fs::create_dir_all(&directory)?;
-    let platform = gpui_platform::current_platform(true);
-    let mut cx = HeadlessAppContext::with_platform(
-        platform.text_system(),
-        Arc::new(ely_core::Assets),
-        gpui_platform::current_headless_renderer,
-    );
-    cx.update(syswatch_mobile::init)?;
-    let hosts = hosts(&mut cx)?;
-    let none = cx.update(|cx| {
-        let store = Store::in_memory();
-        let ssh = Ssh::new(store.clone(), 1000)?;
-        anyhow::Ok(cx.new(|cx| Hosts::new(store, ssh, cx)))
-    })?;
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
     let screens: [(&str, WindowAppearance, bool, Steps); 19] = [
-        ("hosts", dark, true, |_, _| Ok(())),
-        ("hosts-light", light, true, |_, _| Ok(())),
-        ("none", dark, false, |_, _| Ok(())),
-        ("add", light, true, |window, cx| {
-            step(window, cx, |view, _, cx| view.add(cx))
+        ("hosts", dark, true, |_| Ok(())),
+        ("hosts-light", light, true, |_| Ok(())),
+        ("none", dark, false, |_| Ok(())),
+        ("add", light, true, |driver| {
+            step(driver, |view, _, cx| view.add(cx))
         }),
-        ("pair", dark, false, |window, cx| {
-            pair(window, cx)?;
-            found(window, cx)
+        ("pair", dark, false, |driver| {
+            pair(driver)?;
+            found(driver)
         }),
         ("pair-looking", light, false, pair),
-        ("code", dark, false, |window, cx| {
-            pair(window, cx)?;
-            step(window, cx, |view, window, cx| {
+        ("code", dark, false, |driver| {
+            pair(driver)?;
+            step(driver, |view, window, cx| {
                 if let Screen::Pair(pair) = view.screen().clone() {
                     pair.update(cx, |pair, cx| pair.go_to(studio(), window, cx));
                 }
             })
         }),
-        ("form", light, false, |window, cx| {
-            step(window, cx, |view, window, cx| view.fill_in(window, cx))
+        ("form", light, false, |driver| {
+            step(driver, |view, window, cx| view.fill_in(window, cx))
         }),
         ("host", dark, true, host),
         ("host-light", light, true, host),
-        ("host-open", dark, true, |window, cx| {
-            host(window, cx)?;
-            open(window, cx)
+        ("host-open", dark, true, |driver| {
+            host(driver)?;
+            open(driver)
         }),
         ("row", dark, true, row),
         ("row-light", light, true, row),
-        ("kill", dark, true, |window, cx| {
-            row(window, cx)?;
-            step(window, cx, |view, _, cx| view.show_signals(cx))
+        ("kill", dark, true, |driver| {
+            row(driver)?;
+            step(driver, |view, _, cx| view.show_signals(cx))
         }),
-        ("key", dark, false, |window, cx| {
-            step(window, cx, |view, _, cx| view.show_key(cx))
+        ("key", dark, false, |driver| {
+            step(driver, |view, _, cx| view.show_key(cx))
         }),
-        ("confirm", dark, true, |window, cx| {
-            row(window, cx)?;
-            step(window, cx, |view, _, cx| {
+        ("confirm", dark, true, |driver| {
+            row(driver)?;
+            step(driver, |view, _, cx| {
                 view.ask_to_signal(Signal::Terminate, cx);
                 cx.notify();
             })
         }),
-        ("host-none", light, true, |window, cx| {
-            step(window, cx, |view, window, cx| {
-                view.show_host("nas", window, cx)
-            })
+        ("host-none", light, true, |driver| {
+            step(driver, |view, window, cx| view.show_host("nas", window, cx))
         }),
         // These change what others show.
         ("gone", dark, true, gone),
         ("question", light, true, question),
     ];
-    for (name, appearance, some, steps) in screens {
-        if !wanted.is_empty() && !wanted.iter().any(|wanted| wanted == name) {
-            continue;
-        }
-        let shown = if some { hosts.clone() } else { none.clone() };
-        let window = cx.open_window(size(px(411.), px(840.)), |window, cx| {
-            cx.new(|cx| Phones::new(shown, "Pixel 7".into(), || None, window, cx))
-        })?;
-        cx.run_until_parked();
-        // Opening a window takes the test platform's appearance.
-        cx.update(|cx| theme::follow(appearance, cx));
-        steps(&window, &mut cx)?;
-        let handle = AnyWindowHandle::from(window);
-        for _ in 0..2 {
-            cx.run_until_parked();
-            cx.update(|cx| handle.update(cx, |_, window, _| window.refresh()))?;
-        }
-        cx.run_until_parked();
-        let path = directory.join(format!("{name}.png"));
-        cx.capture_screenshot(handle)?
-            .save(&path)
-            .with_context(|| format!("write {}", path.display()))?;
-        println!("{}", path.display());
-    }
-    // Connections that lead nowhere are not waited for.
-    std::process::exit(0);
+
+    Runner::with_setup("syswatch-mobile", setup_headless)
+        .about("Render SysWatch phone screens to PNG files or open them live")
+        .assets(ely_core::Assets)
+        .init(syswatch_mobile::init)
+        .live_setup(setup_live)
+        .on_appearance(theme::follow)
+        .before_capture(|driver, _| driver.settle())
+        // Connections that lead nowhere are not waited for.
+        .exit_after_capture(true)
+        .scenes(screens.into_iter().map(scene))
+        .run()
 }
 
 fn step(
-    window: &WindowHandle<Phones>,
-    cx: &mut HeadlessAppContext,
+    driver: &mut Driver<'_, Phones>,
     act: impl FnOnce(&mut Phones, &mut gpui::Window, &mut gpui::Context<Phones>),
 ) -> anyhow::Result<()> {
-    cx.update(|cx| window.update(cx, act))?;
-    cx.run_until_parked();
+    driver.update_view(act)?;
+    driver.cx().run_until_parked();
     Ok(())
 }
 
-fn pair(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::Result<()> {
-    step(window, cx, |view, window, cx| view.pair(window, cx))
+fn pair(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
+    step(driver, |view, window, cx| view.pair(window, cx))
 }
 
 fn studio() -> Found {
@@ -153,8 +157,8 @@ fn studio() -> Found {
     }
 }
 
-fn found(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::Result<()> {
-    step(window, cx, |view, _, cx| {
+fn found(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
+    step(driver, |view, _, cx| {
         if let Screen::Pair(pair) = view.screen().clone() {
             let laptop = Found {
                 name: "laptop".into(),
@@ -166,15 +170,15 @@ fn found(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::
     })
 }
 
-fn host(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::Result<()> {
-    step(window, cx, |view, window, cx| {
+fn host(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
+    step(driver, |view, window, cx| {
         view.show_host("studio", window, cx);
     })
 }
 
-fn open(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::Result<()> {
+fn open(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
     for at in [0, 1, 2] {
-        step(window, cx, |view, _, cx| {
+        step(driver, |view, _, cx| {
             if let Screen::Host(_, list) = view.screen().clone() {
                 list.update(cx, |list, cx| {
                     let key = list.table().rows.get(at).map(|row| row.key.clone());
@@ -188,9 +192,9 @@ fn open(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::R
     Ok(())
 }
 
-fn row(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::Result<()> {
-    host(window, cx)?;
-    step(window, cx, |view, _, cx| {
+fn row(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
+    host(driver)?;
+    step(driver, |view, _, cx| {
         if let Screen::Host(_, list) = view.screen().clone() {
             list.update(cx, |list, cx| {
                 if let Some(key) = list.table().rows.first().map(|row| row.key.clone()) {
@@ -202,9 +206,9 @@ fn row(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::Re
 }
 
 /// A row whose processes ended while it was shown.
-fn gone(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::Result<()> {
-    row(window, cx)?;
-    step(window, cx, |view, _, cx| {
+fn gone(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
+    row(driver)?;
+    step(driver, |view, _, cx| {
         let hosts = view.hosts().clone();
         let studio = hosts
             .read(cx)
@@ -225,7 +229,7 @@ fn gone(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::R
 }
 
 /// What a host asks that is not known yet.
-fn question(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyhow::Result<()> {
+fn question(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
     let measuring = Measuring {
         helpers: Default::default(),
         tick_ms: 1000,
@@ -243,7 +247,7 @@ fn question(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyho
             break prompt;
         }
     };
-    step(window, cx, |view, _, cx| {
+    step(driver, |view, _, cx| {
         let hosts = view.hosts().clone();
         let nas = hosts.read(cx).get("nas").map(|nas| nas.monitor.clone());
         if let Some(nas) = nas {
@@ -252,8 +256,7 @@ fn question(window: &WindowHandle<Phones>, cx: &mut HeadlessAppContext) -> anyho
     })
 }
 
-/// A computer that is measured, one that is busier and one that is not reached.
-fn hosts(cx: &mut HeadlessAppContext) -> anyhow::Result<Entity<Hosts>> {
+fn build_store() -> anyhow::Result<(Store, Ssh)> {
     let store = Store::in_memory();
     for name in ["studio", "build", "nas"] {
         let hop = Hop {
@@ -269,29 +272,44 @@ fn hosts(cx: &mut HeadlessAppContext) -> anyhow::Result<Entity<Hosts>> {
         store.add(route).map_err(anyhow::Error::msg)?;
     }
     let ssh = Ssh::new(store.clone(), 1000)?;
+    Ok((store, ssh))
+}
+
+fn populate_hosts(hosts: &Entity<Hosts>, cx: &mut App) {
+    let samples: Vec<_> = (0..DEMO_SECONDS).map(demo::at).collect();
+    hosts.update(cx, |hosts, cx| {
+        for (at, machine) in hosts.machines().iter().enumerate() {
+            let live = Status::Live(Measure::Shell { installable: false });
+            let status = match at {
+                2 => Status::Ended("me@nas does not know this phone's key".into()),
+                _ => live,
+            };
+            machine.monitor.update(cx, |monitor, cx| {
+                monitor.take(Event::Status(status), cx);
+                if at < 2 {
+                    for mut sample in samples.iter().skip(at * 180).cloned() {
+                        sample.mem.used_bytes += sample.mem.total_bytes / 4 * at as u64;
+                        monitor.push(sample, cx);
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// A computer that is measured, one that is busier and one that is not reached.
+fn hosts(cx: &mut HeadlessAppContext) -> anyhow::Result<Entity<Hosts>> {
+    let (store, ssh) = build_store()?;
     let hosts = cx.update(|cx| cx.new(|cx| Hosts::new(store, ssh, cx)));
     cx.run_until_parked();
-    let samples: Vec<_> = (0..DEMO_SECONDS).map(demo::at).collect();
-    cx.update(|cx| {
-        hosts.update(cx, |hosts, cx| {
-            for (at, machine) in hosts.machines().iter().enumerate() {
-                let live = Status::Live(Measure::Shell { installable: false });
-                let status = match at {
-                    2 => Status::Ended("me@nas does not know this phone's key".into()),
-                    _ => live,
-                };
-                machine.monitor.update(cx, |monitor, cx| {
-                    monitor.take(Event::Status(status), cx);
-                    if at < 2 {
-                        for mut sample in samples.iter().skip(at * 180).cloned() {
-                            sample.mem.used_bytes += sample.mem.total_bytes / 4 * at as u64;
-                            monitor.push(sample, cx);
-                        }
-                    }
-                });
-            }
-        });
-    });
+    cx.update(|cx| populate_hosts(&hosts, cx));
     std::thread::sleep(Duration::from_millis(10));
+    Ok(hosts)
+}
+
+fn hosts_in_app(cx: &mut App) -> anyhow::Result<Entity<Hosts>> {
+    let (store, ssh) = build_store()?;
+    let hosts = cx.new(|cx| Hosts::new(store, ssh, cx));
+    populate_hosts(&hosts, cx);
     Ok(hosts)
 }

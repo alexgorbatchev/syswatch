@@ -62,7 +62,7 @@ idle-memory: gui::build
 
 # Take the pictures of a made-up computer that the README shows
 snaps:
-    just gui screenshots "{{ justfile_directory() }}/docs/images" overview processes-light kill-tooltip all-hosts-wide
+    just gui screenshots capture "{{ justfile_directory() }}/docs/images" overview processes-light kill-tooltip all-hosts-wide
 
 # Validate without modifying files
 check: fmt-check lint test profile

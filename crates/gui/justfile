@@ -22,13 +22,12 @@ test *filter: setup
 test-affected base="":
     bash ../../scripts/test-affected.sh {{ base }}
 
-# Render the app's states to PNG files without a display, all or the ones named,
-# of a made-up computer
-screenshots directory *states: setup
+# List, render headlessly, or open live app screenshot scenes of a made-up computer
+screenshots *args: setup
     cargo run --locked -p syswatch-gui --example screenshots -- "$@"
 
 # The same of this computer, which is not for others to see
-screenshots-live directory *states: setup
+screenshots-live *args: setup
     SNAPS_LIVE=40 cargo run --locked -p syswatch-gui --example screenshots -- "$@"
 
 lint: setup

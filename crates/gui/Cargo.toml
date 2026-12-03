@@ -39,6 +39,7 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features =
 
 [dev-dependencies]
 tempfile = { workspace = true }
+gpui-screenshots = { workspace = true }
 ely-core = { version = "=0.2.0", features = ["test-support"] }
 gpui = { package = "gpui-pre", version = "=0.3.10", features = ["test-support"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["test-support"] }

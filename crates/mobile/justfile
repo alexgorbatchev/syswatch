@@ -15,9 +15,8 @@ test *filter: setup
 test-affected base="":
     bash ../../scripts/test-affected.sh {{ base }}
 
-# Render the screens to PNG files without a phone, all or the ones named, of made-up
-# hosts
-screenshots directory *screens: setup
+# List, render headlessly, or open live phone screenshot screens of made-up hosts
+screenshots *args: setup
     cargo run --locked -p syswatch-mobile --example screenshots -- "$@"
 
 lint: setup

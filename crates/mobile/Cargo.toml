@@ -39,6 +39,7 @@ log = "0.4"
 
 [dev-dependencies]
 tempfile = { workspace = true }
+gpui-screenshots = { workspace = true }
 tokio = { version = "1", features = ["process"] }
 ely-core = { version = "=0.2.0", features = ["test-support"] }
 gpui = { package = "gpui-pre", version = "=0.3.10", features = ["test-support"] }

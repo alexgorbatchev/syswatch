@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-03 13:26
+last_modified: 2026-12-03 14:27
 status: current
 ---
 
@@ -25,10 +25,13 @@ over SSH, with their own commands or with a copy of the CLI.
   Coverage gate: `just coverage`.
 - Find where idle CPU goes, on Linux: read `scripts/profile/AGENTS.md` first.
 - Render the app's states to PNG without a display, of a made-up computer:
-  `just gui screenshots <absolute directory> [state ...]`; `just snaps` renews those in
-  the README. `just gui screenshots-live` shows this computer, for nobody else to see.
+  `just gui screenshots capture <directory> [state ...]` (`list` prints states,
+  `live <state>` opens a window); `just snaps` renews those in the README.
+  `just gui screenshots-live capture <directory> [state ...]` shows this computer,
+  for nobody else to see.
 - The phone app and pairing: `just mobile test [name]`; its screens of made-up hosts:
-  `just mobile screenshots <absolute directory> [screen ...]`; the Android package:
+  `just mobile screenshots capture <directory> [screen ...]` (`list` prints screens);
+  the Android package:
   `just mobile package [release|profiling] [target ...]`, `x86_64-linux-android` for an
   emulator. Debug builds crash in emulators.
 - Build into `bin/`: `just build`. Package the app into `dist/`:
