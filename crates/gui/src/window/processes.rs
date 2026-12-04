@@ -1218,7 +1218,7 @@ impl Render for Processes {
         self.refresh(cx);
         let room = details::Room::of(window, &self.preferences, cx);
         if room.visible {
-            let query = details::sessions::Query::of(&self.table.details, self.monitor.read(cx));
+            let query = details::sessions::query(&self.table.details, self.monitor.read(cx));
             self.details
                 .sessions
                 .refresh(query, |this| &mut this.details.sessions, cx);

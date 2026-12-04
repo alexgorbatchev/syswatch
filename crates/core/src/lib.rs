@@ -30,6 +30,7 @@ pub mod recording;
 pub mod remote;
 pub mod row_history;
 pub mod series;
+pub mod sessions;
 pub mod signal;
 pub mod tiers;
 pub mod tone;

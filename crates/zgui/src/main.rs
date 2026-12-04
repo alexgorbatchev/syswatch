@@ -7,14 +7,18 @@ use syswatch_core::remote::{Connection, Event, Host, HostFile, Request, Status};
 use syswatch_core::signal::{self, Refusal, Signal as ProcessSignal, Target};
 use zgui::prelude::*;
 use zgui_ui::prelude::{DialogContentProps, DialogProps};
+use zgui_ui_tokens::prelude::{ColorScheme, ThemeProviderProps};
 
 mod access;
 mod analysis;
 mod dashboard;
+#[path = "../../gui/examples/screenshots/demo_sessions.rs"]
+mod demo_sessions;
 mod fleet;
 mod hosts;
 mod phone;
 mod processes;
+mod sessions;
 mod state;
 mod toolbar;
 
@@ -79,10 +83,14 @@ struct Model {
     installable: RwSignal<bool>,
     hosts: RwSignal<Vec<Host>, LocalStorage>,
     selected_host: RwSignal<Option<Host>, LocalStorage>,
+    chart_pointer: RwSignal<Option<f32>>,
     fleet_count: RwSignal<usize>,
     details_width: RwSignal<u32>,
     settings_open: RwSignal<bool, LocalStorage>,
     shortcuts: RwSignal<bool, LocalStorage>,
+    manage_hosts: RwSignal<bool, LocalStorage>,
+    phone: RwSignal<bool, LocalStorage>,
+    tree_scroll: NodeRef,
     finder: RwSignal<bool>,
     details: RwSignal<bool>,
     hide_system: RwSignal<bool>,
@@ -107,10 +115,14 @@ impl Model {
             installable: RwSignal::new(false),
             hosts: RwSignal::new_local(Vec::new()),
             selected_host: RwSignal::new_local(None),
+            chart_pointer: RwSignal::new(None),
             fleet_count: RwSignal::new(0),
             details_width: RwSignal::new(settings.details_width.unwrap_or(360)),
             settings_open: RwSignal::new_local(false),
             shortcuts: RwSignal::new_local(false),
+            manage_hosts: RwSignal::new_local(false),
+            phone: RwSignal::new_local(false),
+            tree_scroll: NodeRef::new(),
             finder: RwSignal::new(false),
             details: RwSignal::new(true),
             hide_system: RwSignal::new(true),
@@ -138,6 +150,9 @@ impl Model {
     }
 
     fn switch(self, host: Option<Host>) {
+        if self.page.get_untracked() == Page::Fleet {
+            self.page.set(Page::Overview);
+        }
         self.connect(host, true);
     }
 
@@ -336,16 +351,43 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
     };
     model.hosts.set(hosts);
     model.switch(None);
-
-    view! {
+    let scheme = Signal::derive_local(move || {
+        model.settings.with(|s| match s.theme {
+            ThemePreference::Light => ColorScheme::Light,
+            ThemePreference::Dark => ColorScheme::Dark,
+            _ => ColorScheme::System,
+        })
+    });
+    let window = use_window();
+    let first_g = RwSignal::new_local(None::<std::time::Instant>);
+    view! {ThemeProvider(scheme=scheme) {
         column(class = "window",
             tabindex = Focus::Sequential,
             on:key_down = move |event| {
-                if model.settings_open.get_untracked() || model.shortcuts.get_untracked() || model.prompt.with_untracked(Option::is_some) {return;}
+                if model.phone.get_untracked() || model.manage_hosts.get_untracked() || model.settings_open.get_untracked() || model.shortcuts.get_untracked() || model.prompt.with_untracked(Option::is_some) {return;}
                 if model.finder.get_untracked() {
                     if event.key==Key::Named(NamedKey::Escape) {model.query.set(String::new());model.finder.set(false);}
                     return;
                 }
+                let secondary=if cfg!(target_os="macos"){Modifiers::META}else{Modifiers::CONTROL};
+                let list=matches!(model.page.get_untracked(),Page::Processes|Page::Overview);
+                let rows=model.tree_scroll.bounds().map_or(1,|b|(b.size.height.0/model.tree_scroll.scale()/27.).floor().max(1.) as usize);
+                if event.modifiers==secondary {
+                    match event.key.as_str() {
+                        Some(",")=>model.settings_open.set(true),
+                        Some("n")=>model.manage_hosts.set(true),
+                        Some("f")=>{if !list && model.page.get_untracked()!=Page::Fleet {model.page.set(Page::Processes);}model.finder.set(true);},
+                        Some("w"|"q")=>window.close(),
+                        Some(key @ ("u"|"d")) if list =>model.monitor.update(|m|m.page_rows(key=="d",(rows/2).max(1))),
+                        _=>return,
+                    }
+                    event.prevent_default();event.stop_propagation();return;
+                }
+                if list && event.modifiers==Modifiers::ALT && matches!(event.key.as_str(),Some("ArrowLeft"|"ArrowRight")) {
+                    model.monitor.update(|m|m.branch_selected(event.key.as_str()==Some("ArrowRight")));
+                    event.prevent_default();event.stop_propagation();return;
+                }
+                if event.key.as_str()!=Some("g") {first_g.set(None);}
                 if model.page.get_untracked()==Page::Analysis || !event.modifiers.is_empty() && !event.modifiers.eq(&Modifiers::SHIFT) {return;}
                 match event.key.as_str() {
                     Some("Escape") if model.monitor.with_untracked(Monitor::is_historical) => model.monitor.update(Monitor::live),
@@ -353,11 +395,17 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
                     Some("Escape") => model.page.set(Page::Overview),
                     Some("0") => model.page.set(Page::Fleet),
                     Some(key @ ("1"|"2"|"3"|"4"|"5"|"6")) => model.page.set(Page::NAVIGATION[(key.as_bytes()[0]-b'1') as usize]),
+                    Some("g") if list => {
+                        if first_g.get_untracked().is_some_and(|t|t.elapsed()<std::time::Duration::from_secs(1)) {
+                            model.monitor.update(|m|{m.navigate("Home",false);});first_g.set(None);
+                        }else{first_g.set(Some(std::time::Instant::now()));}
+                    }
+                    Some(key @ ("PageUp"|"PageDown")) if list=>model.monitor.update(|m|m.page_rows(key=="PageDown",rows)),
                     Some("p") => model.toggle_pause(),
                     Some("[") => model.monitor.update(|m|m.step(-1)),
                     Some("]") => model.monitor.update(|m|m.step(1)),
                     Some("?") => model.shortcuts.set(true),
-                    Some("/") => {model.page.set(Page::Processes);model.finder.set(true);}
+                    Some("/") => {if !list && model.page.get_untracked()!=Page::Fleet {model.page.set(Page::Processes);} model.finder.set(true);}
                     Some(key @ ("k"|"j"|"ArrowUp"|"ArrowDown"|"Home"|"End"|"G"|"Enter"|"h"|"l"|"ArrowLeft"|"ArrowRight")) if matches!(model.page.get_untracked(),Page::Processes|Page::Overview) => {
                         model.monitor.update(|m|{m.navigate(key,event.modifiers.contains(Modifiers::SHIFT));});
                     }
@@ -374,19 +422,22 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
             } else { if move || model.page.get()==Page::Analysis {
                 {analysis::view(model)}
             } else {
-                {move || if model.page.get()==Page::Fleet {AnyView::new(fleet::view(model))} else {AnyView::new(dashboard::subsystem(model, model.page.get()))}}
+                for page in move || [model.page.get()],key=|p:&Page|*p as u8 {
+                    {if page==Page::Fleet {AnyView::new(fleet::view(model))} else {AnyView::new(dashboard::subsystem(model,page))}}
+                }
             }
             }
             {settings_view(model)}
             {access::prompt(model)}
-        }
+        }}
     }
 }
 
 fn settings_view(model: Model) -> impl IntoView {
     view! {
-        Dialog(open=model.settings_open) { DialogContent(dismiss_control=false) { column(class="settings-panel", class:light=move || model.settings.with(|s| s.theme == ThemePreference::Light), class:dark=move || model.settings.with(|s| s.theme == ThemePreference::Dark)) {
+        Dialog(open=model.settings_open) { DialogContent(class="syswatch-dialog",dismiss_control=false) { column(class="settings-panel", class:light=move || model.settings.with(|s| s.theme == ThemePreference::Light), class:dark=move || model.settings.with(|s| s.theme == ThemePreference::Dark)) {
             text(class = "title") {"Settings"}
+            text(class="muted") {{if model.synthetic {"~/.config/syswatch/settings.json".into()}else{SettingsFile::of_user().map(|f|f.path().display().to_string()).unwrap_or_default()}}}
             row(class = "toolbar") {
                 text {"Theme"} spacer() {}
                 {theme_button(model, "System", ThemePreference::System)}
@@ -413,7 +464,7 @@ fn settings_view(model: Model) -> impl IntoView {
                 }
             }
             text(class="muted") {{move || model.monitor.with(Monitor::history_estimate)}}
-            text(class="muted") {{if model.synthetic {"~/.config/syswatch/settings.json".into()}else{SettingsFile::of_user().map(|f|f.path().display().to_string()).unwrap_or_default()}}}
+
             row {spacer() control(class="button active",tabindex=Focus::Sequential,on:click=move |_|model.settings_open.set(false)) {"Done"}}
         }}}
     }
@@ -423,7 +474,7 @@ fn history_button(model: Model, value: u64, keep: bool) -> impl IntoView {
     let label = match (keep, value) {
         (false, _) => format!("{value} s"),
         (true, 0) => "Off".into(),
-        (true, n) if n % 3600 == 0 => format!("{} h", n / 3600),
+
         _ => format!("{}m", value / 60),
     };
     view! {

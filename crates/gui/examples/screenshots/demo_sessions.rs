@@ -2,8 +2,8 @@ use std::time::{Duration, SystemTime};
 
 /// The sessions of the made-up agents: a Claude Code session with subagents that may
 /// still run, and a Codex process that only logged its threads.
-pub fn sessions(harness: &str, _pid: u32) -> Vec<syswatch_gui::window::Session> {
-    use syswatch_gui::window::{Guess, Session};
+pub fn sessions(harness: &str, _pid: u32) -> Vec<syswatch_core::sessions::Session> {
+    use syswatch_core::sessions::{Guess, Session};
     let session = |id: &str, name: &str, state: &str, guess, minutes: Option<u64>| Session {
         id: id.into(),
         name: name.into(),

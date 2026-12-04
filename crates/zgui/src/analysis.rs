@@ -7,10 +7,16 @@ use std::sync::{
 use syswatch_core::{
     disk_space::{self, Usage},
     format,
-    remote::Ssh,
+    remote::askpass::Prompt,
 };
 use zgui::prelude::*;
 use zgui_ui::prelude::InputProps;
+
+enum ScanEvent {
+    Progress(disk_space::Update),
+    Authenticate(Prompt),
+    Finished(std::io::Result<()>),
+}
 
 #[derive(Clone, Copy)]
 struct Scan {
@@ -41,7 +47,7 @@ impl Scan {
         let worker_stop = stop.clone();
         std::thread::spawn(move || {
             let publish = |update| {
-                let _ = send.send_blocking(Ok(Some(update)));
+                let _ = send.send_blocking(ScanEvent::Progress(update));
             };
             let run = || {
                 if synthetic {
@@ -50,18 +56,22 @@ impl Scan {
                     let path = demo_path(directory.path(), &scope)?;
                     disk_space::local(&path, &worker_stop, publish)
                 } else if let Some(host) = host {
-                    let ssh = Ssh {
-                        program: "ssh".into(),
-                        askpass: None,
-                        helpers: Default::default(),
-                        tick_ms: 1000,
-                    };
-                    disk_space::ssh(&ssh, &host, &scope, &worker_stop, publish, drop)
+                    let questions = send.clone();
+                    disk_space::ssh(
+                        &crate::access::ssh(),
+                        &host,
+                        &scope,
+                        &worker_stop,
+                        publish,
+                        move |prompt| {
+                            let _ = questions.send_blocking(ScanEvent::Authenticate(prompt));
+                        },
+                    )
                 } else {
                     disk_space::local(&scope, &worker_stop, publish)
                 }
             };
-            let _ = send.send_blocking(run().map(|()| None));
+            let _ = send.send_blocking(ScanEvent::Finished(run()));
         });
         spawn_local(async move {
             while let Ok(event) = recv.recv().await {
@@ -73,11 +83,18 @@ impl Scan {
                     break;
                 }
                 match event {
-                    Ok(Some(update)) => self.usage.update(|u| {
+                    ScanEvent::Progress(update) => self.usage.update(|u| {
                         u.apply(update);
                         u.rank(self.limit.get_untracked());
                     }),
-                    finished => {
+                    ScanEvent::Authenticate(prompt) => {
+                        if !stop.load(Ordering::Relaxed)
+                            && model.prompt.with_untracked(Option::is_none)
+                        {
+                            model.prompt.set(Some(prompt));
+                        }
+                    }
+                    ScanEvent::Finished(finished) => {
                         if let Err(e) = finished {
                             self.error
                                 .set(syswatch_core::collect::scrubbed(e.to_string()));

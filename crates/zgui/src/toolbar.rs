@@ -7,22 +7,30 @@ use zgui_ui::prelude::{
     TooltipProps, TooltipTriggerProps,
 };
 
-fn icon(page: Page) -> &'static str {
+macro_rules! glyph {
+    ($name:literal) => {
+        zgui::elements::vector()
+            .class("toolbar-icon")
+            .document(include_str!(concat!("../assets/icons/", $name, ".svg")))
+    };
+}
+
+pub(super) fn icon(page: Page) -> impl IntoView {
     match page {
-        Page::Fleet => "󰒋",
-        Page::Overview => "󰕮",
-        Page::Cpu => "",
-        Page::Memory => "",
-        Page::Network => "󰛳",
-        Page::Analysis | Page::Disk => "󰋊",
-        Page::Processes => "",
+        Page::Fleet => glyph!("server"),
+        Page::Overview => glyph!("layout-dashboard"),
+        Page::Cpu => glyph!("cpu"),
+        Page::Memory => glyph!("memory-stick"),
+        Page::Network => glyph!("network"),
+        Page::Analysis | Page::Disk => glyph!("hard-drive"),
+        Page::Processes => glyph!("list"),
     }
 }
 
 pub fn toolbar(model: Model) -> impl IntoView {
     let hosts = model.hosts;
-    let phone = RwSignal::new_local(false);
-    let manage = RwSignal::new_local(false);
+    let phone = model.phone;
+    let manage = model.manage_hosts;
     let help = model.shortcuts;
     let position = Binding::controlled(
         Signal::derive_local(move || model.monitor.with(Monitor::history_position) * 100.),
@@ -42,24 +50,25 @@ pub fn toolbar(model: Model) -> impl IntoView {
     view! {
         row(class="navigation") {
             row(class="view-group") {
-                control(class="view-choice",class:active=move ||model.page.get()==Page::Fleet,tabindex=Focus::Sequential,on:click=move |_|model.page.set(Page::Fleet)) {text {{icon(Page::Fleet)}} text(class="view-label") {"All Hosts"}}
+                control(class="view-choice",class:active=move ||model.page.get()==Page::Fleet,tabindex=Focus::Sequential,on:click=move |_|model.page.set(Page::Fleet)) {{icon(Page::Fleet)} text(class="view-label") {"All Hosts"}}
                 for page in move || Page::NAVIGATION.to_vec(), key=|page: &Page| *page as u8 {
                     Tooltip { TooltipTrigger {
                     control(class="view-choice", class:active=move || model.page.get()==page, tabindex=Focus::Sequential,
                         a11y:label=page.title(), on:click=move |_| model.page.set(page)) {
-                        text {{icon(page)}} text(class="view-label") {{page.title()}}
+                        {icon(page)} text(class="view-label") {{page.title()}}
                     }
                     } TooltipContent { text(class="header-tip") {{page.title()}} } }
                 }
                 DropdownMenu {
-                    DropdownMenuTrigger(class="machine-choice") {
-                        text {"󰍹"} text(class="machine-name") {{move || {
+                    DropdownMenuTrigger(class="machine-choice", variant=zgui_ui::button::ButtonVariant::Ghost) {
+                        {move ||if model.selected_host.with(Option::is_some) || model.page.get()==Page::Fleet {glyph!("server")} else {glyph!("monitor")}} text(class="machine-name") {{move || {
                             if model.page.get()==Page::Fleet {return String::from("All Hosts");}
                             let remote=model.selected_host.get().map(|h| h.name).unwrap_or_default();
                             if remote.is_empty() {model.monitor.with(|m| m.host().map(|s| s.host.hostname.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "This Computer".into()))} else {remote}
-                        }}} text {"⌄"}
+                        }}} {glyph!("chevron-down")}
                     }
                     DropdownMenuContent(class="machine-menu") {
+                        if move ||!hosts.with(Vec::is_empty) {MenuItem(on_select=UnsyncCallback::new(move |()| model.page.set(Page::Fleet))) {text(class="machine-option") {"All Hosts"}}}
                         MenuItem(on_select=UnsyncCallback::new(move |()| model.switch(None))) {text(class="machine-option") {"This Computer"}}
                         for host in move || hosts.get(), key=|h: &Host| h.name.clone() {
                             {host_item(model, host)}
@@ -79,17 +88,17 @@ pub fn toolbar(model: Model) -> impl IntoView {
             text(class="self-use muted") {{move || usage.get().unwrap_or_default()}}
             if move ||model.page.get()==Page::Fleet {text(class="muted") {{move ||format!("{} of {} connected",model.fleet_count.get(),1+hosts.with(Vec::len))}}} else {text(class="uptime muted") {{move || model.monitor.with(|m| m.host().map(|s| format!("Up {}",syswatch_core::format::uptime(s.host.uptime_secs))).unwrap_or_default())}}}
             if move || model.paused.get() {text(class="warning") {"Paused"}}
-            control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Pause or resume",on:click=move |_| model.toggle_pause()) {{move || if model.paused.get() {""} else {""}}}
-            control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Keyboard shortcuts",on:click=move |_| help.update(|open| *open = !*open)) {""}
+            control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Pause or resume",on:click=move |_| model.toggle_pause()) {{move || if model.paused.get() {glyph!("play")} else {glyph!("pause")}}}
+            control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Keyboard shortcuts",on:click=move |_| help.update(|open| *open = !*open)) {{glyph!("keyboard")}}
         }
         {crate::phone::dialog(model,hosts,phone)}
         {crate::hosts::dialog(model, hosts, manage)}
-        Dialog(open=help) {DialogContent(dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.settings.with(|s|s.theme==syswatch_core::config::ThemePreference::Dark)) {
+        Dialog(open=help) {DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel shortcuts-panel",class:dark=move ||model.settings.with(|s|s.theme==syswatch_core::config::ThemePreference::Dark)) {
             text(class="title") {"Keyboard shortcuts"}
             for entry in move || [
                 ("Show host view","1 – 6"),("Show all hosts","0"),("Back to now, hide details, or go to Overview","Esc"),
                 ("Look at an earlier or later moment","[   ]"),("Pause or resume","P"),("Find processes","/"),
-                ("Select a process","↑ ↓ or K J"),("Extend selection","Shift ↑ ↓"),("First or last row","Home / End"),("Expand or collapse","Enter"),("Expand / collapse branch","→ ← or L H"),("Reveal search result","Enter"),("Show these shortcuts","?")
+                ("Select a process","↑ ↓ or K J"),("Extend selection","Shift ↑ ↓"),("Select a screenful away","Page Up / Page Down"),("Select half a screen away","Ctrl U / Ctrl D"),("Select the first row","Home / G G"),("Select the last row","End / Shift G"),("Expand or collapse","Enter"),("Expand / collapse branch","→ ← or L H"),("Expand all","Alt →"),("Collapse all","Alt ←"),("Add a host","Ctrl / Cmd N"),("Settings","Ctrl / Cmd ,"),("Close the window","Ctrl / Cmd W"),("Quit","Ctrl / Cmd Q"),("Show these shortcuts","?")
             ],key=|e:&(&str,&str)|e.0 {
                 row {text(class="muted") {{entry.0}} spacer() text(class="shortcut-key") {{entry.1}}}
             }
@@ -97,11 +106,14 @@ pub fn toolbar(model: Model) -> impl IntoView {
         }}}
         if move || history.get() || model.paused.get() {
             row(class="history-strip") {
-                text {"History"}
+                if move ||history.get() {
+                    text {{move ||model.monitor.with(|m|m.shown().map(|(s,_)|format!("Looking back to {}",syswatch_core::format::clock(s.t))).unwrap_or_default())}}
+                    text(class="muted") {{move ||model.monitor.with(|m|m.shown().map(|(s,_)|format!("{} ago",syswatch_core::format::age(std::time::SystemTime::now().duration_since(s.t).unwrap_or_default()))).unwrap_or_default())}}
+                } else {text {"History"}}
                 Slider(value=position,class="history-picker",label="Pick a recorded moment")
                 control(class="button",tabindex=Focus::Sequential,on:click=move |_| model.monitor.update(|m| m.step(-1))) {"‹ Earlier"}
                 control(class="button",tabindex=Focus::Sequential,on:click=move |_| model.monitor.update(|m| m.step(1))) {"Later ›"}
-                control(class="button",tabindex=Focus::Sequential,on:click=move |_| model.monitor.update(Monitor::live)) {"Live"}
+                control(class="button",tabindex=Focus::Sequential,on:click=move |_| model.monitor.update(Monitor::live)) {"Back to Now"}
             }
         }
     }

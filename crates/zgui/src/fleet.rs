@@ -168,20 +168,19 @@ pub fn view(model: Model) -> impl IntoView {
                         let tree=StoredValue::new_local(d.tree.clone());
                         let machine=StoredValue::new_local(machine);
                         let kind=d.kind;
-                        let facts=d.facts.clone();
+                        let clipboard=use_clipboard();
                         let parts=d.machines.clone();
                         view! {column(class="details-content") {
                             row(class="kind") {text(class="title") {{d.title.clone()}} spacer() text(class="muted") {{kind.name()}} {crate::processes::info(kind.meaning())}}
                             {source.zip(d.key.clone()).map(|(source,key)|crate::dashboard::process_history(source,key,d.used.clone()))}
+                            {d.command().map(|command|crate::processes::copy_line("Command",command.to_owned(),clipboard.clone()).into_view())}
                             for part in move ||parts.clone(),key=|p:&syswatch_core::procs::Part|p.id.clone() {
                                 row(class="machine-share") {text {{part.name}} spacer() text {{part.row.cpu.text.to_string()}} text {{part.row.memory.text.to_string()}}}
                             }
                             if move || tree.with_value(|rows|!rows.is_empty()) {
                                 {crate::processes::detail_tree(tree,folds,move |key|state.update(|s|s.choose(syswatch_core::fleet::Key::Row(machine.get_value().unwrap_or_default(),key))))}
                             }
-                            for fact in move ||facts.clone(),key=|f:&syswatch_core::procs::Fact|f.label {
-                                row {text(class="muted") {{fact.label}} spacer() text {{fact.value}}}
-                            }
+                            {(d.tree.is_empty() && d.machines.is_empty()).then(||crate::processes::detail_facts(d,clipboard).into_view())}
                         }}
                     })}
 
@@ -243,7 +242,6 @@ fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
                 _ => "tile-network",
             })
             .draw(move |cx| {
-                let width = f64::from(cx.size.width.0);
                 let height = f64::from(cx.size.height.0);
                 let bar = model.chart_style.get().bar();
                 data.with(|panel| {
@@ -258,13 +256,13 @@ fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
                     } else {
                         height
                     };
-                    crate::dashboard::trace(cx, series, bar, width, extent, Some(rgb), false);
+                    crate::dashboard::trace(cx, series, bar, None, extent, Some(rgb), false);
                     if page == Page::Network {
                         crate::dashboard::trace(
                             cx,
                             &p.up,
                             bar,
-                            width,
+                            None,
                             extent,
                             Some((0.89, 0.63, 0.34)),
                             true,
@@ -285,7 +283,7 @@ fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
             {caption("Upload",|p|format::rate(p.up.current))}
             {chart(Page::Network)}
             {caption("Disk",|p|p.fullest.as_ref().map(|v|format!("{}   {} of {}",v.mount,format::bytes(v.used),format::bytes(v.total))).unwrap_or_default())}
-            {crate::dashboard::meter(move ||data.with(|p|p.as_ref().and_then(|p|p.fullest.as_ref()).map_or(0.,|v|v.usage/100.)))}
+            {crate::dashboard::meter(move ||data.with(|p|p.as_ref().and_then(|p|p.fullest.as_ref()).map_or(0.,|v|v.usage/100.)),0.85)}
         } else {
             if move ||source.status.with(|s|!s.is_empty()&&!s.ends_with('…')) {
                 text(class="warning") {"Not connected"} text(class="muted") {{move ||source.status.get()}}

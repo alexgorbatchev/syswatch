@@ -158,3 +158,39 @@ fn keyboard_navigation_extends_the_visible_selection() {
     assert_eq!(table.selected, Some(1));
     assert_eq!(table.chosen.len(), 2);
 }
+
+#[test]
+fn chart_click_between_recordings_picks_the_nearest_sample() {
+    let mut monitor = fixture();
+    let first = demo::at(0).t;
+    monitor.look(first + std::time::Duration::from_millis(10));
+    assert!(monitor.is_historical());
+    assert_eq!(monitor.shown().unwrap().0.t, first);
+}
+
+#[test]
+fn expanding_a_branch_recursively_and_paging_keep_the_selection_visible_in_the_tree() {
+    let mut monitor = fixture();
+    let table = monitor.table("").unwrap().table;
+    let root = table
+        .rows
+        .iter()
+        .find(|r| r.expandable)
+        .unwrap()
+        .key
+        .clone();
+    monitor.choose(root.clone(), false, false, false);
+    monitor.branch_selected(true);
+    let expanded = monitor.table("").unwrap().table;
+    assert!(expanded.rows.iter().any(|r| r.depth > 1));
+    monitor.page_rows(true, 3);
+    assert_eq!(
+        monitor.table("").unwrap().table.selected,
+        Some(expanded.selected.unwrap() + 3)
+    );
+    monitor.set_branch(root, false, true);
+    assert_eq!(
+        monitor.table("").unwrap().table.rows.len(),
+        table.rows.len()
+    );
+}

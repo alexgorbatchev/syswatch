@@ -120,6 +120,9 @@ impl Monitor {
     }
 
     pub fn look(&mut self, at: SystemTime) {
+        let Some(at) = self.recording.nearest(at) else {
+            return;
+        };
         let Some(snap) = self.recording.at(at) else {
             return;
         };
@@ -147,9 +150,7 @@ impl Monitor {
         if let Some((start, end)) = self.time_range() {
             if let Ok(span) = end.duration_since(start) {
                 let target = start + span.mul_f64(position.clamp(0., 1.));
-                if let Some(time) = self.recording.nearest(target) {
-                    self.look(time);
-                }
+                self.look(target);
             }
         }
     }
@@ -257,6 +258,49 @@ impl Monitor {
             self.tree.step(&keys, step);
         }
         true
+    }
+
+    pub fn set_branch(&mut self, key: RowKey, expanded: bool, recursive: bool) {
+        let mut keys = if recursive {
+            self.machine()
+                .map(|(snap, forest, _)| syswatch_core::procs::branches_below(snap, &forest, &key))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        keys.push(key);
+        for branch in keys {
+            if expanded {
+                self.tree.expanded.insert(branch);
+            } else {
+                self.tree.expanded.remove(&branch);
+            }
+        }
+    }
+
+    pub fn page_rows(&mut self, down: bool, count: usize) {
+        use syswatch_core::process_tree::Step;
+        if let Some(rows) = self.table("") {
+            let keys = rows
+                .table
+                .rows
+                .into_iter()
+                .map(|r| r.key)
+                .collect::<Vec<_>>();
+            self.tree.step(
+                &keys,
+                if down {
+                    Step::Next(count)
+                } else {
+                    Step::Previous(count)
+                },
+            );
+        }
+    }
+    pub fn branch_selected(&mut self, expanded: bool) {
+        if let Some(key) = self.tree.selected.clone() {
+            self.set_branch(key, expanded, true);
+        }
     }
 
     pub fn expand(&mut self, key: RowKey) {

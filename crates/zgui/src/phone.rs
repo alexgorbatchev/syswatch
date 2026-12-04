@@ -11,7 +11,7 @@ pub fn dialog(
     open: RwSignal<bool, LocalStorage>,
 ) -> impl IntoView {
     view! {
-        Dialog(open=open) { DialogContent(dismiss_control=false) {
+        Dialog(open=open) { DialogContent(class="syswatch-dialog",dismiss_control=false) {
             if move || open.get() { {content(model,hosts.get_untracked(),open)} }
         }}
     }

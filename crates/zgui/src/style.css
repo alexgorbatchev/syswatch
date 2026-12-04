@@ -1,7 +1,8 @@
 :root {
-    --canvas: #242424;
-    --panel: #2a2a2a;
-    --line: #404040;
+    --canvas: #252525;
+    --toolbar-bg: #202020;
+    --panel: #2c2c2c;
+    --line: #3a3a3a;
     --text: #f2f0f0;
     --muted: #aaa7a7;
     --selected: #364252;
@@ -16,9 +17,10 @@
 
 @media (prefers-color-scheme: light) {
     :root {
-        --canvas: #f0efee;
-        --panel: #fbfaf9;
-        --line: #d4d1cf;
+        --canvas: #fcfaf7;
+    --toolbar-bg: #f6f4f1;
+        --panel: #ffffff;
+        --line: #e7e5e4;
         --text: #232122;
         --muted: #626062;
         --selected: #dce8fa;
@@ -29,9 +31,10 @@
 }
 
 .window.light, .settings-panel.light {
-    --canvas: #f0efee;
-    --panel: #fbfaf9;
-    --line: #d4d1cf;
+    --canvas: #fcfaf7;
+    --toolbar-bg: #f6f4f1;
+    --panel: #ffffff;
+    --line: #e7e5e4;
     --text: #232122;
     --muted: #626062;
     --selected: #dce8fa;
@@ -41,9 +44,10 @@
 }
 
 .window.dark, .settings-panel.dark {
-    --canvas: #242424;
-    --panel: #2a2a2a;
-    --line: #404040;
+    --canvas: #252525;
+    --toolbar-bg: #202020;
+    --panel: #2c2c2c;
+    --line: #3a3a3a;
     --text: #f2f0f0;
     --muted: #aaa7a7;
     --selected: #364252;
@@ -52,7 +56,7 @@
     --warning: #e5ad58;
 }
 
-.window { width: 100%; height: 100%; background: var(--canvas); color: var(--text); gap: 12px; padding: 12px; overflow: hidden; }
+.window { width: 100%; height: 100%; background: var(--canvas); color: var(--text); gap: 12px; padding: 5px 12px 12px; overflow: hidden; }
 .host-bar, .navigation, .toolbar { flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
 .host-bar { min-height: 26px; }
 .navigation { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
@@ -210,10 +214,10 @@
 .column-help, .header-tip { background: var(--panel); color: var(--text); }
 .column-help { border: 1px solid var(--line); border-radius: 4px; }
 
-.navigation { flex-wrap: nowrap; min-height: 38px; gap: 8px; padding-bottom: 6px; }
-.view-group { align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
+.navigation { flex-wrap: nowrap; min-height: 40px; gap: 8px; padding-bottom: 4px; }
+.view-group { background: var(--toolbar-bg); align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
 .view-choice, .machine-choice, .bar-action { flex: none; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 5px; color: var(--muted); }
-.machine-choice { background: transparent; border: 0; }
+.machine-choice { height: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
 .machine-name { max-width: 170px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .view-choice.active { background: var(--selected); color: var(--text); }
 .view-choice:hover, .bar-action:hover { background: var(--hover); }
@@ -309,3 +313,27 @@
 .tile-upload { color: #e3a157; }
 .tile-caption { gap: 4px; }
 .tile-caption .hidden { display: none; }
+
+.duplex { gap: 32px; }
+.headline { gap: 6px; align-items: baseline; }
+.core-summary { gap: 5px; align-items: flex-end; }
+.core-summary .core-bars { width: auto; flex: 1; }
+.cpu-card .card-glyph { color: #7da3d4; }
+.memory-card .card-glyph { color: #ad99d9; }
+.disk-card .card-glyph { color: #7eb57d; }
+.network-card .card-glyph { color: #4ab5a8; }
+
+.volume-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(410px,1fr)); gap: 12px; }
+.capacity-entry { gap: 4px; margin-block: 3px; }
+@media (max-width: 460px) { .volume-grid { grid-template-columns: 1fr; } }
+
+.shortcuts-panel { gap: 8px; max-height: 90vh; overflow-y: auto; }
+
+.toolbar-icon { width: 15px; height: 15px; flex: none; }
+.view-choice { padding-inline: 12px; }
+.subsystem .card { gap: 4px; }
+.card-head .card-title { padding-block: 0; }
+
+.duplex > column { min-width: 104px; }
+.syswatch-dialog.syswatch-dialog { padding: 0; max-width: 440px; background: transparent; border: 0; }
+.syswatch-dialog .settings-panel { width: 100%; max-width: 440px; padding: 24px; }

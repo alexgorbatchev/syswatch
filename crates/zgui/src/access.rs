@@ -45,7 +45,7 @@ fn question(model: Model) -> impl IntoView {
         secret.set(String::new());
     };
     view! {Dialog(default_open=true,on_open_change=zgui::reactive::UnsyncCallback::new(move |open:bool|if !open {answer(None)})) {
-        DialogContent(dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.settings.with(|s|s.theme==syswatch_core::config::ThemePreference::Dark)) {
+        DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.settings.with(|s|s.theme==syswatch_core::config::ThemePreference::Dark)) {
             text(class="title") {"SSH authentication"}
             text {{question.text.clone()}}
             if move || !question.confirm {Input(value=secret,secure=true,label="SSH response")}

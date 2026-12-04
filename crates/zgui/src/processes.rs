@@ -60,9 +60,46 @@ pub fn processes(model: Model) -> impl IntoView {
                 .unwrap_or_default()
         })
     });
+    let session_query = Memo::new(move |_| {
+        if !model.details.get() || model.selected_host.with(Option::is_some) {
+            return None;
+        }
+        table.with(|rows| {
+            model.monitor.with(|m| {
+                if m.is_historical() {
+                    return None;
+                }
+                syswatch_core::sessions::Query::selected(
+                    &rows.as_ref()?.table.details,
+                    &m.host()?.procs,
+                )
+            })
+        })
+    });
     let collapsed = RwSignal::new_local(Folds::default());
     let clipboard = StoredValue::new_local(use_clipboard());
 
+    let menu =
+        RwSignal::new_local(None::<(syswatch_core::procs::Subject, syswatch_core::procs::Offer)>);
+    let menu_changed = move |open| {
+        menu.set(if open {
+            table.with_untracked(|rows| {
+                let rows = &rows.as_ref()?.table;
+                let keys = rows
+                    .chosen
+                    .iter()
+                    .filter_map(|i| rows.rows.get(*i).map(|r| r.key.clone()))
+                    .collect::<Vec<_>>();
+                let offer = model.monitor.with_untracked(|m| {
+                    m.machine()
+                        .map(|(snap, forest, _)| syswatch_core::procs::offer(snap, &forest, &keys))
+                })?;
+                Some((rows.subject.clone()?, offer))
+            })
+        } else {
+            None
+        })
+    };
     let pending = RwSignal::new_local(
         None::<(
             ProcessSignal,
@@ -125,7 +162,7 @@ pub fn processes(model: Model) -> impl IntoView {
                         control(class = "bar-action", a11y:label="Toggle details", tabindex = Focus::Sequential,
                             on:click = move |_| model.details.update(|shown| *shown = !*shown)) {""}
                     }
-                    column(class = "tree-scroll") {
+                    column(class = "tree-scroll",node_ref=model.tree_scroll) {
                         row(class = "headings") {
                             {heading(model, "Name", "name", Some(Sort::Tiers), "Process or group name. Select to restore the default order.", name_heading)}
                             {heading(model, "# procs", "metric count", None, "Number of processes, including those in collapsed branches.", NodeRef::new())}
@@ -138,7 +175,7 @@ pub fn processes(model: Model) -> impl IntoView {
                                 spacer(class = "disclosure")
                             }
                         }
-                        ContextMenu {ContextMenuTrigger(class="process-menu-trigger") {
+                        ContextMenu(on_open_change=UnsyncCallback::new(menu_changed)) {ContextMenuTrigger(class="process-menu-trigger") {
                         for key in move || keys.get(), key = |key: &RowKey| key.clone() {
                             {process_row(model, table, name_room, key)}
                         }
@@ -151,11 +188,38 @@ pub fn processes(model: Model) -> impl IntoView {
                                     MenuSeparator()
                                 }
                             }}
-                            MenuItem(on_select=UnsyncCallback::new(move |()|model.details.set(true))) {"Show details"}
+                            MenuSeparator() {}
+                            {move ||menu.with(|data|data.as_ref().map(|(subject,offer)|{
+                                let branch=StoredValue::new_local(subject.key.clone());
+                                let copies=offer.copies.clone();
+                                let parent=StoredValue::new_local(offer.parent.clone());
+                                let name=StoredValue::new_local(subject.label.clone());
+                                let single=subject.rows==1;
+                                let open=subject.open.filter(|_|single);
+                                view! {
+                                    if move || open.is_some() {
+                                        for action in move ||[(if open==Some(true) {"Collapse"}else{"Expand"},open!=Some(true),false),("Expand All",true,true),("Collapse All",false,true)],key=|a:&(&str,bool,bool)|a.0 {
+                                            MenuItem(on_select=UnsyncCallback::new(move |()|model.monitor.update(|m|m.set_branch(branch.get_value(),action.1,action.2)))) {{action.0}}
+                                        }
+                                        MenuSeparator()
+                                    }
+                                    for item in move || copies.clone(),key=|i:&(&str,String)|i.0 {
+                                        {{let value=StoredValue::new_local(item.1);view!{MenuItem(on_select=UnsyncCallback::new(move |()|clipboard.get_value().set_text(ClipboardKind::Standard,value.get_value()))) {{item.0}}}}}
+                                    }
+                                    if move ||single {
+                                        MenuSeparator()
+                                        MenuItem(on_select=UnsyncCallback::new(move |()|{model.finder.set(true);model.query.set(name.get_value());})) {"Find by This Name"}
+                                        if move ||parent.with_value(Option::is_some) {
+                                            MenuItem(on_select=UnsyncCallback::new(move |()|if let Some(key)=parent.get_value(){model.query.set(String::new());model.finder.set(false);model.monitor.update(|m|m.reveal(key));})) {"Show Parent"}
+                                        }
+                                    }
+                                }
+                            }))}
+
                         }}
                         if move ||pending.with(Option::is_some) {
                             Dialog(default_open=true,on_open_change=UnsyncCallback::new(move |open:bool|if !open {pending.set(None)})) {
-                                DialogContent(dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.settings.with(|s|s.theme==syswatch_core::config::ThemePreference::Dark)) {
+                                DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.settings.with(|s|s.theme==syswatch_core::config::ThemePreference::Dark)) {
                                     text(class="title") {{move ||pending.with(|p|p.as_ref().map(|(sig,_,_)|words(*sig).label).unwrap_or_default())}}
                                     text {{move ||pending.with(|p|p.as_ref().map(|(sig,targets,host)|format!("{} processes on {} {}",targets.len(),host.as_ref().map(|h|h.name.as_str()).unwrap_or("this computer"),words(*sig).effect)).unwrap_or_default())}}
                                     row {spacer() control(class="button",on:click=move |_|pending.set(None)) {"Cancel"}
@@ -177,28 +241,29 @@ pub fn processes(model: Model) -> impl IntoView {
                             let details = &rows.table.details;
                             let title = details.title.clone();
                             let kind = details.kind;
-                            let facts = details.facts.clone();
                             let used = details.used.clone();
                             let key = details.key.clone();
-                            let tree = StoredValue::new_local(details.tree.clone());
-                            let has_tree = tree.with_value(|rows| !rows.is_empty());
-                            let clipboard = clipboard.get_value();
                             view! {
                                 column(class = "details-content") {
                                     if move || !model.signal_status.get().is_empty() {text(class = "muted") {{move || model.signal_status.get()}}}
-                                    row(class="kind") {label(class = "title ellipsis") {{title}} spacer() text(class="muted") {{kind.name()}} {info(kind.meaning())}}
+                                    row(class="kind") {{details.icon.map(|c|view!{text {{c.to_string()}}})} label(class = "title ellipsis") {{title}} spacer() text(class="muted") {{kind.name()}} {info(kind.meaning())}}
                                     {key.map(|key| crate::dashboard::process_history(model, key, used))}
-                                    if move || has_tree {
-                                        {detail_tree(tree,collapsed,move |key| {
-                                            model.monitor.update(|monitor|monitor.reveal(key));
-                                            model.query.set(String::new());
-                                            if model.page.get_untracked()!=Page::Overview {model.page.set(Page::Processes);}
-                                        })}
-                                    }
-                                    for fact in move || facts.clone(), key = |fact: &syswatch_core::procs::Fact| fact.label {
-                                        {copyable_fact(fact, clipboard.clone())}
-                                    }
+                                    {details.command().map(|value|copy_line("Command",value.to_owned(),clipboard.get_value()).into_view())}
                                 }
+                            }
+                        }))}
+                        {crate::sessions::view(session_query,model.synthetic)}
+                        {move || table.with(|rows| rows.as_ref().map(|rows| {
+                            let details = &rows.table.details;
+                            let tree = StoredValue::new_local(details.tree.clone());
+                            if tree.with_value(|rows|rows.is_empty()) {
+                                AnyView::new(detail_facts(details, clipboard.get_value()))
+                            } else {
+                                AnyView::new(detail_tree(tree,collapsed,move |key| {
+                                    model.monitor.update(|monitor|monitor.reveal(key));
+                                    model.query.set(String::new());
+                                    if model.page.get_untracked()!=Page::Overview {model.page.set(Page::Processes);}
+                                }))
                             }
                         }))}
                     }
@@ -393,17 +458,45 @@ pub(super) fn tone(tone: Tone) -> &'static str {
     }
 }
 
-fn copyable_fact(fact: syswatch_core::procs::Fact, clipboard: Clipboards) -> impl IntoView {
-    let value = fact.value;
+pub(super) fn copy_line(
+    label: &'static str,
+    value: String,
+    clipboard: Clipboards,
+) -> impl IntoView {
     let copy = value.clone();
-    view! {
-        row(class = "fact") {
-            text(class = "muted") {{fact.label}}
-            text(class = "fact-value ellipsis") {{value}}
-            control(class = "button", tabindex = Focus::Sequential,
-                on:click = move |_| clipboard.set_text(ClipboardKind::Standard, copy.clone())) {"Copy"}
+    view! {column(class="details-content") {
+        row {text(class="muted") {{label}} spacer()
+            control(class="button",tabindex=Focus::Sequential,on:click=move |_|clipboard.set_text(ClipboardKind::Standard,copy.clone())) {"Copy"}
         }
-    }
+        text(class="ellipsis") {{value}}
+    }}
+}
+
+pub(super) fn detail_facts(
+    details: &syswatch_core::procs::Details,
+    clipboard: Clipboards,
+) -> impl IntoView {
+    use syswatch_core::procs::Items;
+    let facts = details.facts.clone();
+    let lists = details.clone().without_command().lists;
+    view! {column(class="details-content") {
+        for fact in move ||facts.clone(),key=|f:&syswatch_core::procs::Fact|f.label {
+            row(class="fact") {text(class="muted") {{fact.label}} text(class="fact-value ellipsis") {{fact.value}}}
+        }
+        for list in move ||lists.clone(),key=|l:&syswatch_core::procs::List|l.label {
+            column(class="details-content") {
+                text(class="muted") {{list.label}}
+                {list.items.into_iter().map(|value|if list.of==Items::Paths {
+                    let copy=value.clone();
+                    let clipboard=clipboard.clone();
+                    AnyView::new(view!{row(class="fact"){text(class="ellipsis") {{value}} spacer()
+                        control(class="button",tabindex=Focus::Sequential,on:click=move |_|clipboard.set_text(ClipboardKind::Standard,copy.clone())) {"Copy"}
+                    }})
+                } else {AnyView::new(view!{text(class="ellipsis") {{value}}})}).collect::<Vec<_>>()}
+                {(list.more>0).then(||view!{text(class="muted") {{format!("+{} more",list.more)}}})}
+            }
+        }
+    }}
 }
 
 pub(super) fn detail_tree(

@@ -28,7 +28,7 @@ lines and use chevrons to expand or collapse a node. Hover or focus a column’s
 info icon for its meaning. Sorting a metric shows a down arrow beside its name.
 Press the active heading again or select Name to return to the grouped order.
 
-This desktop reads existing settings and saved hosts. The magnifier in the process toolbar opens the finder. Settings opens over the current view. Theme, chart style, history retention, recording interval, All Hosts sort order and the details width are saved between runs. The demo keeps its changes in memory. All Hosts shows resource use across saved computers. The computer menu includes host editing and phone pairing. Disk offers a directory scan through Analyze space. Live session lookup is available in the regular GPUI desktop. The rest of this
+This desktop reads existing settings and saved hosts. The magnifier in the process toolbar opens the finder. Settings opens over the current view. Theme, chart style, history retention, recording interval, All Hosts sort order and the details width are saved between runs. The demo keeps its changes in memory. All Hosts shows resource use across saved computers. The computer menu includes host editing and phone pairing. Disk offers a directory scan through Analyze space. Selecting a local agent process looks up its sessions using the desktop session helper when installed. The rest of this
 reference describes that desktop and the CLI.
 
 ## The window

@@ -112,7 +112,7 @@ pub fn dialog(model: Model, hosts: Hosts, open: RwSignal<bool, LocalStorage>) ->
         }
     };
     view! {
-        Dialog(open=open) {DialogContent(dismiss_control=false) {
+        Dialog(open=open) {DialogContent(class="syswatch-dialog",dismiss_control=false) {
             column(class="settings-panel",class:dark=move || model.settings.with(|s|s.theme==ThemePreference::Dark),class:light=move || model.settings.with(|s|s.theme==ThemePreference::Light)) {
                 if move || editing.get() {
                     text(class="title") {{move || if previous.get().is_some() {"Edit host"} else {"Add host"}}}

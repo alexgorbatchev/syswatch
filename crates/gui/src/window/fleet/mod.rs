@@ -578,7 +578,7 @@ impl Render for Fleet {
                 .members
                 .iter()
                 .find(|member| details.machine.as_ref() == Some(&member.id))
-                .and_then(|member| details::sessions::Query::of(details, member.monitor.read(cx)));
+                .and_then(|member| details::sessions::query(details, member.monitor.read(cx)));
             self.details
                 .sessions
                 .refresh(query, |this| &mut this.details.sessions, cx);
