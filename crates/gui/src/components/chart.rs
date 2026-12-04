@@ -5,7 +5,7 @@ use gpui::{
     Canvas, Corners, Global, Hsla, PathBuilder, Pixels, Point, Window,
 };
 use syswatch_core::config::ChartStyle;
-use syswatch_core::series::{curve_slope, Bar, Bars, Series};
+use syswatch_core::series::{curve_slope, Bars, Series};
 
 const LINE: Pixels = px(1.5);
 const HAIRLINE: Pixels = px(1.);
@@ -397,40 +397,6 @@ pub(super) fn rounding(growth: Growth, part: Bounds<Pixels>) -> Corners<Pixels> 
     }
 }
 
-/// Fit compact bars to the chart's pixel grid. Keep the highest point in each
-/// bin and sample the existing curve where a bin falls between points.
-fn compact_bars(series: &Series, across: f32, scale: f32) -> Option<Bars> {
-    let spacing = (scale.round() * 2.).max(2.) / (scale * across);
-    let age = |place: f32| ((1. - place) / spacing).round() as u32;
-    let oldest = age(*series.places.first()?);
-    let newest = age(*series.places.last()?);
-    let last = *series.values.last()?;
-    let latest = series.timing.as_ref().map_or(last, |timing| timing.latest);
-    let mut samples = series.places.iter().zip(&series.values).peekable();
-    let mut bars = Vec::with_capacity((oldest - newest + 1) as usize);
-    for bin in (newest..=oldest).rev() {
-        let mut peak: Option<f64> = None;
-        while let Some(&(&place, &value)) = samples.peek() {
-            if age(place) < bin {
-                break;
-            }
-            peak = Some(peak.map_or(value, |old| old.max(value)));
-            samples.next();
-        }
-        if let Some(peak) = peak.or_else(|| series.at(1. - spacing * bin as f32)) {
-            bars.push(Bar {
-                age: bin,
-                peak: if bin == 0 { peak.max(latest) } else { peak },
-            });
-        }
-    }
-    Some(Bars {
-        bars,
-        spacing,
-        latest,
-    })
-}
-
 impl Trace {
     /// Bars of `width` pixels, each for as long as there is room for. The newest is
     /// the reading as it is now, with the highest it has been held above.
@@ -447,7 +413,7 @@ impl Trace {
         }
         let scale = window.scale_factor();
         let bars = if width == COMPACT_BAR {
-            compact_bars(&self.series, across, scale)?
+            self.series.compact_bars(across, scale)?
         } else {
             self.series.bars((width as f32 + BAR_GAP) / across)?
         };
@@ -854,7 +820,7 @@ mod tests {
     fn compact_bars_preserve_peaks_and_show_the_latest_reading() {
         let points = [(0.4, 2.), (0.77, 5.), (0.83, 3.), (0.96, 8.), (1., 4.)];
         let series = Series::fixed(points, 0., 8.);
-        let bars = compact_bars(&series, 10., 2.).unwrap();
+        let bars = series.compact_bars(10., 2.).unwrap();
         assert_eq!(bars.spacing, 0.2);
         assert_eq!(bars.latest, 4.);
         let peaks: Vec<_> = bars.bars.iter().map(|bar| (bar.age, bar.peak)).collect();
@@ -863,10 +829,10 @@ mod tests {
             [(3, 2.), (2, series.at(0.6).unwrap()), (1, 5.), (0, 8.)]
         );
 
-        let bars = compact_bars(&timed(series), 10., 2.).unwrap();
+        let bars = timed(series).compact_bars(10., 2.).unwrap();
         assert_eq!(bars.latest, 1.);
         assert_eq!(bars.bars.last().unwrap().peak, 8.);
-        assert!(compact_bars(&Series::default(), 10., 2.).is_none());
+        assert!(Series::default().compact_bars(10., 2.).is_none());
     }
 
     #[gpui::test]

@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-03 14:02
+last_modified: 2026-12-03 16:43
 status: current
 ---
 
@@ -8,6 +8,25 @@ status: current
 
 For people using the SysWatch app or the `syswatch` command who need the exact
 rules behind what is shown. [Back to the README](../README.md).
+
+## Experimental zgui desktop
+
+Run `cargo run --locked -p syswatch-zgui` to open the experimental desktop.
+On Linux, building it requires the xkbcommon development package
+(`libxkbcommon-dev` on Debian and Ubuntu). Append `-- --demo` to start with
+synthetic samples instead of collecting data from this computer.
+
+The overview keeps the CPU, memory, network and disk cards above the process
+tree and its details. Use the toolbar to open subsystem pages, switch to one
+saved SSH host at a time, pause sampling or step through history. The process
+view supports searching and revealing processes, expanding groups, sorting,
+selecting multiple rows and sending Terminate on live data.
+
+This desktop reads existing settings and saved hosts. Appearance and chart
+changes apply for the current session. Fleet view, host editing, password
+prompts, helper installation, phone pairing, disk-space analysis and live
+session lookup are available in the regular GPUI desktop. The rest of this
+reference describes that desktop and the CLI.
 
 ## The window
 

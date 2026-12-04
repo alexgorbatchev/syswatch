@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/reader", "crates/cli", "crates/gui", "crates/mobile", "crates/pairing", "crates/profile"]
+members = ["crates/core", "crates/reader", "crates/cli", "crates/gui", "crates/mobile", "crates/pairing", "crates/profile", "crates/zgui"]
 # `cargo run` and plain builds stay free of the GUI toolchain.
 default-members = ["crates/core", "crates/cli", "crates/reader"]
 

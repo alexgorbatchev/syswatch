@@ -139,6 +139,40 @@ impl Series {
         })
     }
 
+    /// Fit compact bars to the chart's pixel grid. Keep the highest point in each
+    /// bin and sample the existing curve where a bin falls between points.
+    pub fn compact_bars(&self, across: f32, scale: f32) -> Option<Bars> {
+        let spacing = (scale.round() * 2.).max(2.) / (scale * across);
+        let age = |place: f32| ((1. - place) / spacing).round() as u32;
+        let oldest = age(*self.places.first()?);
+        let newest = age(*self.places.last()?);
+        let last = *self.values.last()?;
+        let latest = self.timing.as_ref().map_or(last, |timing| timing.latest);
+        let mut samples = self.places.iter().zip(&self.values).peekable();
+        let mut bars = Vec::with_capacity((oldest - newest + 1) as usize);
+        for bin in (newest..=oldest).rev() {
+            let mut peak: Option<f64> = None;
+            while let Some(&(&place, &value)) = samples.peek() {
+                if age(place) < bin {
+                    break;
+                }
+                peak = Some(peak.map_or(value, |old| old.max(value)));
+                samples.next();
+            }
+            if let Some(peak) = peak.or_else(|| self.at(1. - spacing * bin as f32)) {
+                bars.push(Bar {
+                    age: bin,
+                    peak: if bin == 0 { peak.max(latest) } else { peak },
+                });
+            }
+        }
+        Some(Bars {
+            bars,
+            spacing,
+            latest,
+        })
+    }
+
     /// Each stretch of `length` seconds, from multiples of it, with the highest of
     /// the points in it.
     fn binned(&self, timing: &Timing, length: i64) -> Vec<Bar> {

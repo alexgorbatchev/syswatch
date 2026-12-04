@@ -1,0 +1,97 @@
+use super::*;
+use crate::demo;
+
+fn fixture() -> Monitor {
+    let mut monitor = Monitor::new(&Settings::default());
+    for second in 0..=20 {
+        monitor.push(demo::at(second));
+    }
+    monitor
+}
+
+#[test]
+fn finder_reveals_a_process_without_losing_the_tree() {
+    let mut monitor = fixture();
+    let start = monitor.table("").unwrap();
+    let match_row = monitor
+        .table("codex")
+        .unwrap()
+        .table
+        .rows
+        .into_iter()
+        .find(|row| row.pid.is_some())
+        .unwrap();
+    assert_eq!(
+        monitor.table("").unwrap().table.details,
+        start.table.details
+    );
+
+    monitor.reveal(match_row.key.clone());
+    let revealed = monitor.table("").unwrap();
+    let index = revealed.indices[&match_row.key];
+    assert_eq!(revealed.table.selected, Some(index));
+    assert!(revealed.table.rows[index].depth > 0);
+
+    monitor.sort(Sort::Cpu);
+    let sorted = monitor.table("").unwrap().table;
+    assert_eq!(sorted.rows[sorted.selected.unwrap()].key, match_row.key);
+}
+
+#[test]
+fn history_stays_selected_while_new_samples_arrive() {
+    let mut monitor = fixture();
+    let present = monitor.shown().unwrap().0.t;
+    monitor.step(1);
+    assert!(!monitor.is_historical());
+    monitor.step(-1);
+    let historical = monitor.shown().unwrap().0.t;
+    assert!(historical < present);
+    monitor.push(demo::at(21));
+    assert_eq!(monitor.shown().unwrap().0.t, historical);
+    monitor.live();
+    assert_eq!(monitor.shown().unwrap().0.t, demo::at(21).t);
+}
+
+#[test]
+fn process_rows_can_expand_and_collapse_without_changing_totals() {
+    let mut monitor = fixture();
+    let before = monitor.table("").unwrap().table;
+    let branch = before.rows.iter().find(|row| row.expandable).unwrap();
+    monitor.expand(branch.key.clone());
+    let after = monitor.table("").unwrap().table;
+    assert!(after.rows.len() > before.rows.len());
+    assert_eq!(after.pids, before.pids);
+    monitor.expand(branch.key.clone());
+    assert_eq!(monitor.table("").unwrap().table.rows, before.rows);
+}
+
+#[test]
+fn range_selection_survives_sorting_and_search() {
+    let mut monitor = fixture();
+    let table = monitor.table("").unwrap().table;
+    let first = table.rows[0].key.clone();
+    let last = table.rows[2].key.clone();
+    monitor.choose(first.clone(), false, false, false);
+    monitor.choose(last.clone(), false, true, false);
+    assert_eq!(monitor.table("").unwrap().table.chosen.len(), 3);
+
+    monitor.sort(Sort::Age);
+    let sorted = monitor.table("").unwrap();
+    assert!(sorted.table.chosen.contains(&sorted.indices[&first]));
+    assert!(sorted.table.chosen.contains(&sorted.indices[&last]));
+    assert!(monitor.table("codex").is_some());
+    monitor.choose(last, false, false, true);
+    assert_eq!(monitor.table("").unwrap().table.chosen.len(), 2);
+}
+
+#[test]
+fn hiding_system_rows_updates_the_tree_and_finder() {
+    let mut monitor = fixture();
+    let initial = monitor.table("").unwrap().table.pids;
+    let found = monitor.table("systemd").unwrap().table.rows.len();
+    assert!(found > 0);
+
+    monitor.hide_system(true);
+    assert!(monitor.table("").unwrap().table.pids < initial);
+    assert!(monitor.table("systemd").unwrap().table.rows.is_empty());
+}

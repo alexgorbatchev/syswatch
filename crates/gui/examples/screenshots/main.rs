@@ -10,6 +10,7 @@
 //! shown instead: keep those pictures to yourself.
 
 mod demo;
+mod demo_sessions;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -445,7 +446,7 @@ fn main() -> anyhow::Result<()> {
         .init(|cx| {
             syswatch_gui::init(cx)?;
             // Its agents have sessions of their own.
-            cx.set_global(syswatch_gui::window::Answer(demo::sessions));
+            cx.set_global(syswatch_gui::window::Answer(demo_sessions::sessions));
             Ok(())
         })
         .live_setup(setup)
