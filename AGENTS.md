@@ -236,8 +236,7 @@ over SSH, with their own commands or with a copy of the CLI.
   PIDs intact; display grouping must not fabricate process ancestry.
 - Scrub new externally sourced strings in `crates/core/src/collect/sanitize.rs` before
   display, including fields introduced for grouping.
-- For runtime behavior changes, update a test file and require 90% code coverage
-  excluding `scripts/`. Use red/green tests, then temporarily disable the change
+- For executable behavior changes, add or update meaningful behavioral tests and apply the coverage scope and metrics in the `programming` skill. Use red/green tests, then temporarily disable the change
   and confirm the tests fail. Report checks and coverage actually measured.
 - Test aggregation without double counting, navigation, stable selection and
   narrow windows where the change affects them. Use the GUI and mobile screenshot
