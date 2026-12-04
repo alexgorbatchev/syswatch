@@ -87,6 +87,7 @@ fn range_selection_survives_sorting_and_search() {
 #[test]
 fn hiding_system_rows_updates_the_tree_and_finder() {
     let mut monitor = fixture();
+    monitor.hide_system(false);
     let initial = monitor.table("").unwrap().table.pids;
     let found = monitor.table("systemd").unwrap().table.rows.len();
     assert!(found > 0);
@@ -118,4 +119,20 @@ fn toolbar_reads_latest_host_even_when_viewing_history() {
     assert!(monitor.host().unwrap().t > monitor.shown().unwrap().0.t);
     let usage = monitor.self_usage(true).unwrap();
     assert!(!usage.cpu.is_empty() && !usage.memory.is_empty());
+}
+
+#[test]
+fn disabling_history_restores_live_and_stops_recording() {
+    let mut monitor = fixture();
+    monitor.step(-1);
+    assert!(monitor.is_historical());
+    monitor.set_history(syswatch_core::config::HistorySettings {
+        keep_secs: 0,
+        ..Default::default()
+    });
+    assert!(!monitor.is_historical());
+    monitor.push(demo::at(21));
+    monitor.step(-1);
+    assert_eq!(monitor.shown().unwrap().0.t, demo::at(21).t);
+    assert!(monitor.history_estimate().contains("off"));
 }

@@ -47,6 +47,7 @@ impl Monitor {
         history.set_range(settings.history);
         let mut tree = TreeState::default();
         tree.sorting.sort = settings.sort;
+        tree.hide_system = true;
         Self {
             latest: None,
             past: None,
@@ -64,6 +65,23 @@ impl Monitor {
         self.latest = Some(snap);
     }
 
+    pub fn set_history(&mut self, settings: syswatch_core::config::HistorySettings) {
+        self.history.set_range(settings);
+        self.recording.set(settings);
+        self.live();
+    }
+
+    pub fn history_estimate(&self) -> String {
+        let settings = self.recording.settings();
+        if settings.keep_secs == 0 {
+            return "Snapshot history is off. Live charts stay available.".into();
+        }
+        self.recording
+            .estimate(settings)
+            .map(|bytes| format!("Estimated use: {}", syswatch_core::format::bytes(bytes)))
+            .unwrap_or_default()
+    }
+
     pub fn host(&self) -> Option<&syswatch_core::collect::Snapshot> {
         self.latest.as_ref()
     }
@@ -76,6 +94,22 @@ impl Monitor {
             std::process::id()
         };
         syswatch_core::panels::SelfUse::of(snap, &self.forests.get(snap), pid)
+    }
+
+    pub fn machine(
+        &self,
+    ) -> Option<(
+        &Snapshot,
+        std::rc::Rc<syswatch_core::process_tree::Forest>,
+        &Tiers,
+    )> {
+        let (snap, history) = self.shown()?;
+        let tiers = self
+            .past
+            .as_ref()
+            .map(|(_, _, tiers)| tiers)
+            .unwrap_or_else(|| history.tiers());
+        Some((snap, self.forests.get(snap), tiers))
     }
 
     pub fn shown(&self) -> Option<(&Snapshot, &History)> {

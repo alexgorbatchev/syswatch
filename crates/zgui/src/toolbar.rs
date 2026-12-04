@@ -8,23 +8,24 @@ use zgui_ui::prelude::{
 
 fn icon(page: Page) -> &'static str {
     match page {
+        Page::Fleet => "󰒋",
         Page::Overview => "󰕮",
         Page::Cpu => "",
         Page::Memory => "",
         Page::Network => "󰛳",
-        Page::Disk => "󰋊",
+        Page::Analysis | Page::Disk => "󰋊",
         Page::Processes => "",
-        Page::Settings => "",
     }
 }
 
-pub fn toolbar(model: Model, hosts: Vec<Host>) -> impl IntoView {
-    let hosts = StoredValue::new_local(hosts);
+pub fn toolbar(model: Model) -> impl IntoView {
+    let hosts = model.hosts;
+    let phone = RwSignal::new_local(false);
+    let manage = RwSignal::new_local(false);
     let help = RwSignal::new(false);
-    let remote_name = RwSignal::new(String::new());
     let history = Memo::new(move |_| model.monitor.with(Monitor::is_historical));
     let usage = Memo::new(move |_| {
-        if remote_name.get().is_empty() {
+        if model.selected_host.with(Option::is_none) {
             model.monitor.with(|m| {
                 m.self_usage(model.synthetic)
                     .map(|usage| format!(" {}    {}", usage.cpu, usage.memory))
@@ -36,6 +37,7 @@ pub fn toolbar(model: Model, hosts: Vec<Host>) -> impl IntoView {
     view! {
         row(class="navigation") {
             row(class="view-group") {
+                control(class="view-choice",class:active=move ||model.page.get()==Page::Fleet,tabindex=Focus::Sequential,on:click=move |_|model.page.set(Page::Fleet)) {text {{icon(Page::Fleet)}} text(class="view-label") {"All Hosts"}}
                 for page in move || Page::NAVIGATION.to_vec(), key=|page: &Page| *page as u8 {
                     Tooltip { TooltipTrigger {
                     control(class="view-choice", class:active=move || model.page.get()==page, tabindex=Focus::Sequential,
@@ -47,17 +49,22 @@ pub fn toolbar(model: Model, hosts: Vec<Host>) -> impl IntoView {
                 DropdownMenu {
                     DropdownMenuTrigger(class="machine-choice") {
                         text {"󰍹"} text(class="machine-name") {{move || {
-                            let remote=remote_name.get();
+                            let remote=model.selected_host.get().map(|h| h.name).unwrap_or_default();
                             if remote.is_empty() {model.monitor.with(|m| m.host().map(|s| s.host.hostname.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "This Computer".into()))} else {remote}
                         }}} text {"⌄"}
                     }
                     DropdownMenuContent(class="machine-menu") {
-                        MenuItem(on_select=UnsyncCallback::new(move |()| {remote_name.set(String::new());model.switch(None)})) {text(class="machine-option") {"This Computer"}}
-                        for host in move || hosts.get_value(), key=|h: &Host| h.name.clone() {
-                            {host_item(model, remote_name, host)}
+                        MenuItem(on_select=UnsyncCallback::new(move |()| model.switch(None))) {text(class="machine-option") {"This Computer"}}
+                        for host in move || hosts.get(), key=|h: &Host| h.name.clone() {
+                            {host_item(model, host)}
+                        }
+                        if move || model.installable.get() {
+                            MenuItem(on_select=UnsyncCallback::new(move |()|model.connection.with_untracked(|c|if let Some(c)=c {c.install()}))) {text(class="machine-option") {"Install helper"}}
                         }
                         MenuSeparator()
-                        MenuItem(on_select=UnsyncCallback::new(move |()| model.page.set(Page::Settings))) {text(class="machine-option") {"Settings…"}}
+                        MenuItem(on_select=UnsyncCallback::new(move |()| manage.set(true))) {text(class="machine-option") {"Manage hosts…"}}
+                        MenuItem(on_select=UnsyncCallback::new(move |()|phone.set(true))) {text(class="machine-option") {"Connect a Phone…"}}
+                        MenuItem(on_select=UnsyncCallback::new(move |()| model.settings_open.set(true))) {text(class="machine-option") {"Settings…"}}
                     }
                 }
             }
@@ -69,6 +76,8 @@ pub fn toolbar(model: Model, hosts: Vec<Host>) -> impl IntoView {
             control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Pause or resume",on:click=move |_| model.toggle_pause()) {{move || if model.paused.get() {""} else {""}}}
             control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Keyboard shortcuts",on:click=move |_| help.update(|open| *open = !*open)) {""}
         }
+        {crate::phone::dialog(model,hosts,phone)}
+        {crate::hosts::dialog(model, hosts, manage)}
         if move || help.get() {
             row(class="history-strip") { text {"Enter   Reveal search result"} text {"Esc   Clear search or hide details"} }
         }
@@ -82,7 +91,7 @@ pub fn toolbar(model: Model, hosts: Vec<Host>) -> impl IntoView {
         }
     }
 }
-fn host_item(model: Model, remote: RwSignal<String>, host: Host) -> impl IntoView {
+fn host_item(model: Model, host: Host) -> impl IntoView {
     let name = host.name.clone();
-    view! {MenuItem(on_select=UnsyncCallback::new(move |()| {remote.set(host.name.clone());model.switch(Some(host.clone()))})) {text(class="machine-option") {{name}}}}
+    view! {MenuItem(on_select=UnsyncCallback::new(move |()| model.switch(Some(host.clone())))) {text(class="machine-option") {{name}}}}
 }

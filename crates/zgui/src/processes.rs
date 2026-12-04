@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
 use crate::state::guide_paths;
-use std::collections::HashSet;
 use syswatch_core::finder;
+use syswatch_core::folds::{Folded, Folds};
 use syswatch_core::format;
 use syswatch_core::order::Sort;
 use syswatch_core::process_tree::RowKey;
-use syswatch_core::procs::ProcessRow;
 use syswatch_core::tone::Tone;
 use zgui::prelude::*;
 use zgui_ui::prelude::{InputProps, TooltipContentProps, TooltipProps, TooltipTriggerProps};
@@ -55,40 +54,44 @@ pub fn processes(model: Model) -> impl IntoView {
                 .unwrap_or_default()
         })
     });
-    let collapsed = RwSignal::new_local(HashSet::<RowKey>::new());
+    let collapsed = RwSignal::new_local(Folds::default());
     let clipboard = StoredValue::new_local(use_clipboard());
 
     view! {
         column(class = "processes") {
-            row(class = "toolbar", on:key_down = move |event| {
-                if event.key == Key::Named(NamedKey::Enter) && !model.query.get_untracked().trim().is_empty() {
-                    let key = table.with_untracked(|rows| {
-                        let table = &rows.as_ref()?.table;
-                        Some(table.rows.get(table.selected?)?.key.clone())
-                    });
-                    if let Some(key) = key {
-                        event.prevent_default();
-                        model.monitor.update(|monitor| monitor.reveal(key));
-                        model.query.set(String::new());
-                    }
-                }
-            }) {
-                text(class = "title") {"Processes"}
-                text(class = "muted") {{move || table.with(|rows| rows.as_ref().map(|rows|
-                        if rows.table.of.is_some() { format!("{} matches", rows.table.rows.len()) }
-                        else { format!("{} groups · {} processes", rows.table.groups, rows.table.pids) }).unwrap_or_default())}}
-                spacer()
-                Input(value = model.query, label = "Find processes", placeholder = "Find process or PID")
-                control(class = "button", tabindex = Focus::Sequential,
-                    on:click = move |_| {
-                        model.hide_system.update(|hidden| *hidden = !*hidden);
-                        model.monitor.update(|monitor| monitor.hide_system(model.hide_system.get_untracked()));
-                    }) {{move || if model.hide_system.get() { "Show system" } else { "Hide system" }}}
-                control(class = "button", tabindex = Focus::Sequential,
-                    on:click = move |_| model.details.update(|shown| *shown = !*shown)) {"Details"}
-            }
             row(class = "work-area") {
                 column(class = "process-panel") {
+                    row(class = "toolbar", on:key_down = move |event| {
+                        if event.key == Key::Named(NamedKey::Enter) && !model.query.get_untracked().trim().is_empty() {
+                            let key = table.with_untracked(|rows| {
+                                let table = &rows.as_ref()?.table;
+                                Some(table.rows.get(table.selected?)?.key.clone())
+                            });
+                            if let Some(key) = key {
+                                event.prevent_default();
+                                model.monitor.update(|monitor| monitor.reveal(key));
+                                model.finder.set(false);
+                                model.query.set(String::new());
+                            }
+                        }
+                    }) {
+                        text(class = "title") {"Processes"}
+                        spacer()
+                        text(class = "muted") {{move || table.with(|rows| rows.as_ref().map(|rows|
+                                if rows.table.of.is_some() { format!("{} matches", rows.table.rows.len()) }
+                                else { format!("{} groups · {} processes", rows.table.groups, rows.table.pids) }).unwrap_or_default())}}
+
+                        control(class="bar-action", tabindex=Focus::Sequential, a11y:label="Find processes",
+                            on:click=move |_| {model.finder.update(|open| *open = !*open);model.query.set(String::new());}) {""}
+                        if move || model.finder.get() {Input(value = model.query, label = "Find processes", placeholder = "Find process or PID")}
+                        control(class = "bar-action", tabindex = Focus::Sequential,
+                            a11y:label="Toggle system processes", class:active=move || model.hide_system.get(), on:click = move |_| {
+                                model.hide_system.update(|hidden| *hidden = !*hidden);
+                                model.monitor.update(|monitor| monitor.hide_system(model.hide_system.get_untracked()));
+                            }) {""}
+                        control(class = "bar-action", a11y:label="Toggle details", tabindex = Focus::Sequential,
+                            on:click = move |_| model.details.update(|shown| *shown = !*shown)) {""}
+                    }
                     column(class = "tree-scroll") {
                         row(class = "headings") {
                             {heading(model, "Name", "name", Some(Sort::Tiers), "Process or group name. Select to restore the default order.", name_heading)}
@@ -130,17 +133,9 @@ pub fn processes(model: Model) -> impl IntoView {
                                                 model.terminate(targets);
                                             }) {"Terminate selected"}
                                     }
-                                    text(class = "muted") {{move || model.signal_status.get()}}
-                                    label(class = "title ellipsis") {{title}}
-                                    row(class="kind muted") {text {{kind.name()}} {info(kind.meaning())}}
-                                    for item in move || used.clone(), key = |item: &syswatch_core::procs::Used| item.label {
-                                        row(class = "fact") {
-                                            text(class = "muted") {{item.label}}
-                                            spacer()
-                                            text {{item.value}}
-                                        }
-                                    }
-                                    {key.map(|key| crate::dashboard::process_history(model, key))}
+                                    if move || !model.signal_status.get().is_empty() {text(class = "muted") {{move || model.signal_status.get()}}}
+                                    row(class="kind") {label(class = "title ellipsis") {{title}} spacer() text(class="muted") {{kind.name()}} {info(kind.meaning())}}
+                                    {key.map(|key| crate::dashboard::process_history(model, key, used))}
                                     if move || has_tree {
                                         column(class = "detail-tree") {
                                             row(class = "detail-head muted") {
@@ -151,17 +146,10 @@ pub fn processes(model: Model) -> impl IntoView {
                                             }
                                             {move || {
                                                 let tree = tree.get_value();
-                                                let mut hidden_below = None;
-                                                let visible = tree.iter().enumerate().filter_map(|(i,row)| {
-                                                    if hidden_below.is_some_and(|depth| row.depth > depth) {return None;}
-                                                    let branch = tree.get(i+1).is_some_and(|next| next.depth > row.depth);
-                                                    let closed = collapsed.with(|set| set.contains(&row.key));
-                                                    hidden_below = (branch && closed).then_some(row.depth);
-                                                    Some((row.clone(), branch, closed))
-                                                }).collect::<Vec<_>>();
-                                                let guides = guide_paths(visible.iter().map(|(row,_,_)| row.depth+1));
+                                                let visible = collapsed.with(|folds| folds.rows(&tree));
+                                                let guides = guide_paths(visible.iter().map(|row| row.depth+1));
                                                 let entries = visible.into_iter().zip(guides).collect::<Vec<_>>();
-                                                view! {for entry in move || entries.clone(), key = |e: &((ProcessRow,bool,bool),Vec<bool>)| e.0.0.key.clone() {
+                                                view! {for entry in move || entries.clone(), key = |e: &(Folded,Vec<bool>)| e.0.row.key.clone() {
                                                     {details_row(model,entry.0,entry.1,collapsed,detail_width)}
                                                 }}
                                             }}
@@ -374,18 +362,19 @@ fn copyable_fact(fact: syswatch_core::procs::Fact, clipboard: Clipboards) -> imp
 
 fn details_row(
     model: Model,
-    (row, branch, closed): (ProcessRow, bool, bool),
+    folded: Folded,
     path: Vec<bool>,
-    collapsed: RwSignal<HashSet<RowKey>, LocalStorage>,
+    collapsed: RwSignal<Folds, LocalStorage>,
     detail_width: Memo<f32>,
 ) -> impl IntoView {
+    let full = folded.text();
+    let fold_key = StoredValue::new_local(folded.whole().key.clone());
+    let can_unfold = folded.unfolded || !folded.through.is_empty();
+    let row = folded.row;
+    let branch = row.expandable;
+    let closed = !row.expanded;
     let toggle = StoredValue::new_local(row.key.clone());
-    let inset = 8 + path.len() * 12 + usize::from(branch) * 18;
-    let full = row
-        .label
-        .iter()
-        .map(|span| span.as_str())
-        .collect::<String>();
+    let inset = 20 + path.len() * 12 + usize::from(branch) * 18;
     let key = row.key;
     let age = row.age.map(format::short_age).unwrap_or_default();
     view! {
@@ -402,9 +391,11 @@ fn details_row(
                 if move || branch {
                     control(class="disclosure",tabindex=Focus::Sequential,a11y:label="Expand or collapse",on:click=move |event| {
                         event.stop_propagation();
-                        collapsed.update(|set| {let key=toggle.get_value(); if !set.remove(&key) {set.insert(key);}});
+                        collapsed.update(|folds| folds.toggle(toggle.get_value()));
                     }) {Icon(icon=if closed {CHEVRON_RIGHT} else {CHEVRON_DOWN},class="tiny")}
                 }
+                text(class="icon") {{row.icon.to_string()}}
+                if move || can_unfold {control(class="disclosure",tabindex=Focus::Sequential,a11y:label="Fold or unfold programs",on:click=move |event| {event.stop_propagation();collapsed.update(|folds| folds.unfold(fold_key.get_value()));}) {"…"}}
                 row(class="detail-clip") {text {{move || {
                     let room = ((detail_width.get() - inset as f32).max(0.0) / 8.0) as usize;
                     let length = full.chars().count();

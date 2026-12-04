@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-03 16:43
+last_modified: 2026-12-04 14:31
 status: current
 ---
 
@@ -21,17 +21,14 @@ tree and its details. The cards show CPU core activity and vitals, memory and
 swap usage, network peaks and disk capacity. Wide process rows show CPU,
 memory, network and disk histories alongside their current readings. Ages use the
 largest whole unit in both the list and the details tree. Line charts fill to
-the baseline, including the center line for paired network and disk readings. The toolbar groups the six views with the computer menu, which also opens Settings. Pause sampling to show the history controls. Narrow windows use icons for the views. The process
+the baseline, including the center line for paired network and disk readings. The toolbar groups All Hosts and the six single-computer views with the computer menu, which also opens Settings. Pause sampling to show the history controls. Narrow windows use icons for the views. The process
 view supports searching and revealing processes, expanding groups, sorting,
 selecting multiple rows and sending Terminate on live data. Both trees draw branch
 lines and use chevrons to expand or collapse a node. Hover or focus a column’s
 info icon for its meaning. Sorting a metric shows a down arrow beside its name.
 Press the active heading again or select Name to return to the grouped order.
 
-This desktop reads existing settings and saved hosts. Appearance and chart
-changes apply for the current session. Fleet view, host editing, password
-prompts, helper installation, phone pairing, disk-space analysis and live
-session lookup are available in the regular GPUI desktop. The rest of this
+This desktop reads existing settings and saved hosts. The magnifier in the process toolbar opens the finder. Settings opens over the current view. Theme, chart style, history retention and recording interval changes apply for the current session. All Hosts shows resource use across saved computers. The computer menu includes host editing and phone pairing. Disk offers a directory scan through Analyze space. Live session lookup is available in the regular GPUI desktop. The rest of this
 reference describes that desktop and the CLI.
 
 ## The window

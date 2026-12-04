@@ -1,12 +1,19 @@
 use std::sync::Arc;
 
 use syswatch_core::collect::{CollectorHandle, Probes};
+use syswatch_core::config::HistorySettings;
 use syswatch_core::config::{ChartStyle, Settings, SettingsFile, ThemePreference};
-use syswatch_core::remote::{Connection, Event, Host, HostFile, Request, Ssh, Status};
+use syswatch_core::remote::{Connection, Event, Host, HostFile, Request, Status};
 use syswatch_core::signal::{self, Refusal, Signal as ProcessSignal, Target};
 use zgui::prelude::*;
+use zgui_ui::prelude::{DialogContentProps, DialogProps};
 
+mod access;
+mod analysis;
 mod dashboard;
+mod fleet;
+mod hosts;
+mod phone;
 mod processes;
 mod state;
 mod toolbar;
@@ -25,7 +32,8 @@ enum Page {
     Memory,
     Network,
     Disk,
-    Settings,
+    Analysis,
+    Fleet,
 }
 
 impl Page {
@@ -46,7 +54,8 @@ impl Page {
             Self::Memory => "Memory",
             Self::Network => "Network",
             Self::Disk => "Disk",
-            Self::Settings => "Settings",
+            Self::Analysis => "Disk space",
+            Self::Fleet => "All Hosts",
         }
     }
 
@@ -66,6 +75,12 @@ struct Model {
     monitor: RwSignal<Monitor, LocalStorage>,
     page: RwSignal<Page>,
     query: RwSignal<String, LocalStorage>,
+    prompt: RwSignal<Option<syswatch_core::remote::askpass::Prompt>, LocalStorage>,
+    installable: RwSignal<bool>,
+    hosts: RwSignal<Vec<Host>, LocalStorage>,
+    selected_host: RwSignal<Option<Host>, LocalStorage>,
+    settings_open: RwSignal<bool, LocalStorage>,
+    finder: RwSignal<bool>,
     details: RwSignal<bool>,
     hide_system: RwSignal<bool>,
     chart_style: RwSignal<ChartStyle>,
@@ -85,8 +100,14 @@ impl Model {
             monitor: RwSignal::new_local(Monitor::new(&settings)),
             page: RwSignal::new(Page::Overview),
             query: RwSignal::new_local(String::new()),
+            prompt: RwSignal::new_local(None),
+            installable: RwSignal::new(false),
+            hosts: RwSignal::new_local(Vec::new()),
+            selected_host: RwSignal::new_local(None),
+            settings_open: RwSignal::new_local(false),
+            finder: RwSignal::new(false),
             details: RwSignal::new(true),
-            hide_system: RwSignal::new(false),
+            hide_system: RwSignal::new(true),
             chart_style: RwSignal::new(settings.charts),
             paused: RwSignal::new(false),
             collector: RwSignal::new_local(None),
@@ -100,8 +121,15 @@ impl Model {
     }
 
     fn switch(self, host: Option<Host>) {
-        if self.synthetic {
-            return;
+        self.connect(host, true);
+    }
+
+    fn connect(self, host: Option<Host>, interactive: bool) {
+        self.prompt.set(None);
+        self.installable.set(false);
+        self.selected_host.set(host.clone());
+        if self.page.get_untracked() == Page::Analysis {
+            self.page.set(Page::Disk);
         }
         for task in self.tasks.get_untracked() {
             task.cancel();
@@ -111,16 +139,27 @@ impl Model {
         self.monitor
             .set(Monitor::new(&self.settings.get_untracked()));
         self.query.set(String::new());
-        self.hide_system.set(false);
+        self.hide_system.set(true);
         self.paused.set(false);
         self.signal_status.set(String::new());
+        if self.synthetic {
+            let mut monitor = Monitor::new(&self.settings.get_untracked());
+            for second in 0..478 {
+                let mut sample = demo::at(second);
+                if let Some(host) = &host {
+                    sample.host.hostname.clone_from(&host.name);
+                    sample.cpu.usage_pct = 17. + (second as f32 / 4.).sin() * 6.;
+                    sample.mem.total_bytes = 32 << 30;
+                    sample.mem.used_bytes = 8 << 30;
+                    sample.procs.retain(|p| p.ppid <= 2 || p.pid % 2 == 0);
+                }
+                monitor.push(sample);
+            }
+            self.monitor.set(monitor);
+            return;
+        }
         if let Some(host) = host {
-            let ssh = Ssh {
-                program: "ssh".into(),
-                askpass: None,
-                helpers: Default::default(),
-                tick_ms: 1000,
-            };
+            let ssh = access::ssh();
             let connection = Connection::open(&ssh, &host);
             let snapshots = connection.snapshots();
             let events = connection.events();
@@ -135,16 +174,28 @@ impl Model {
                 spawn_local(async move {
                     while let Ok(event) = events.recv().await {
                         match event {
-                            Event::Status(status) => self.status.set(match status {
-                                Status::Connecting => "Connecting…".into(),
-                                Status::Installing => "Installing…".into(),
-                                Status::Live(_) => String::new(),
-                                Status::Ended(reason) => reason,
-                            }),
+                            Event::Status(status) => {
+                                self.installable.set(matches!(
+                                    status,
+                                    Status::Live(syswatch_core::remote::Measure::Shell {
+                                        installable: true
+                                    })
+                                ));
+                                self.status.set(match status {
+                                    Status::Connecting => "Connecting…".into(),
+                                    Status::Installing => "Installing…".into(),
+                                    Status::Live(_) => String::new(),
+                                    Status::Ended(reason) => reason,
+                                });
+                            }
+                            Event::Prompt(prompt) if interactive => self.prompt.set(Some(prompt)),
+                            Event::Prompt(_) => {}
                             Event::Signalled {
                                 asked, refusals, ..
                             } => self.signal_result(asked, refusals),
-                            _ => {}
+                            Event::NotInstalled => self
+                                .status
+                                .set("Could not install the helper on this host.".into()),
                         }
                     }
                 }),
@@ -231,67 +282,96 @@ impl Model {
 fn window(settings: Settings, synthetic: bool) -> impl IntoView {
     let model = Model::new(settings, synthetic);
     let hosts = if synthetic {
-        Vec::new()
+        vec![Host::alias("web")]
     } else {
         HostFile::of_user()
             .and_then(|file| file.load().ok())
             .unwrap_or_default()
     };
-    if synthetic {
-        model.monitor.update(|monitor| {
-            for second in 0..478 {
-                monitor.push(demo::at(second));
-            }
-        });
-    } else {
-        model.switch(None);
-    }
+    model.hosts.set(hosts);
+    model.switch(None);
 
     view! {
         column(class = "window",
             tabindex = Focus::Sequential,
             on:key_down = move |event| {
                 if event.key == Key::Named(NamedKey::Escape) {
-                    if model.query.get_untracked().is_empty() {
-                        model.details.set(false);
-                    } else {
+                    if model.settings_open.get_untracked() { return; }
+                    if model.finder.get_untracked() {
                         model.query.set(String::new());
+                        model.finder.set(false);
+                    } else {
+                        model.details.set(false);
                     }
                 }
             },
             class:light = move || model.settings.with(|settings| settings.theme == ThemePreference::Light),
             class:dark = move || model.settings.with(|settings| settings.theme == ThemePreference::Dark)) {
-            {toolbar::toolbar(model,hosts.clone())}
+            {toolbar::toolbar(model)}
             {dashboard::dashboard(model)}
             if move || matches!(model.page.get(), Page::Overview | Page::Processes) {
                 {processes::processes(model)}
+            } else { if move || model.page.get()==Page::Analysis {
+                {analysis::view(model)}
             } else {
-                {move || {
-                    let page = model.page.get();
-                    if page == Page::Settings { AnyView::new(settings_view(model)) }
-                    else { AnyView::new(dashboard::subsystem(model, page)) }
-                }}
+                {move || if model.page.get()==Page::Fleet {AnyView::new(fleet::view(model))} else {AnyView::new(dashboard::subsystem(model, model.page.get()))}}
             }
+            }
+            {settings_view(model)}
+            {access::prompt(model)}
         }
     }
 }
 
 fn settings_view(model: Model) -> impl IntoView {
     view! {
-        column(class = "subsystem") {
-            text(class = "title") {"Appearance"}
+        Dialog(open=model.settings_open) { DialogContent(dismiss_control=false) { column(class="settings-panel", class:light=move || model.settings.with(|s| s.theme == ThemePreference::Light), class:dark=move || model.settings.with(|s| s.theme == ThemePreference::Dark)) {
+            text(class = "title") {"Settings"}
             row(class = "toolbar") {
+                text {"Theme"} spacer() {}
                 {theme_button(model, "System", ThemePreference::System)}
                 {theme_button(model, "Light", ThemePreference::Light)}
                 {theme_button(model, "Dark", ThemePreference::Dark)}
             }
-            text(class = "title") {"Charts"}
             row(class = "toolbar") {
+                text {"Charts"} spacer() {}
                 {chart_button(model, "Lines", ChartStyle::Lines)}
                 {chart_button(model, "3 px bars", ChartStyle::Bars3)}
                 {chart_button(model, "5 px bars", ChartStyle::Bars5)}
             }
-        }
+            text(class="title") {"History for looking back"}
+            row(class="toolbar") {text {"Keep"} spacer()
+                for value in move || HistorySettings::KEEP, key=|value: &u64| *value {
+                    {history_button(model,value,true)}
+                }
+            }
+            if move || model.settings.with(|s| s.history.keep_secs > 0) {
+                row(class="toolbar") {text {"Record every"} spacer()
+                    for value in move || HistorySettings::EVERY, key=|value: &u64| *value {
+                        {history_button(model,value,false)}
+                    }
+                }
+            }
+            text(class="muted") {{move || model.monitor.with(Monitor::history_estimate)}}
+            row {spacer() control(class="button",tabindex=Focus::Sequential,on:click=move |_|model.settings_open.set(false)) {"Done"}}
+        }}}
+    }
+}
+
+fn history_button(model: Model, value: u64, keep: bool) -> impl IntoView {
+    let label = match (keep, value) {
+        (false, _) => format!("{value} s"),
+        (true, 0) => "Off".into(),
+        (true, n) if n % 3600 == 0 => format!("{} h", n / 3600),
+        _ => format!("{}m", value / 60),
+    };
+    view! {
+        control(class="button",tabindex=Focus::Sequential,
+            class:active=move || model.settings.with(|s| (if keep {s.history.keep_secs} else {s.history.every_secs}) == value),
+            on:click=move |_| {
+                model.settings.update(|s| if keep {s.history.keep_secs=value} else {s.history.every_secs=value});
+                model.monitor.update(|m| m.set_history(model.settings.with_untracked(|s| s.history)));
+            }) {{label}}
     }
 }
 
@@ -311,6 +391,12 @@ fn chart_button(model: Model, name: &'static str, style: ChartStyle) -> impl Int
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(success) = access::answer_ssh() {
+        if success? {
+            return Ok(());
+        }
+        std::process::exit(1);
+    }
     let synthetic = std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--demo");
