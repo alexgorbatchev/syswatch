@@ -21,8 +21,8 @@ if [ "$(uname -s)" = Darwin ]; then
   app=$!
   sleep 15
   kill -0 "$app"
-  if ! agent-snip screen capture -o "$screenshot"; then
-    echo "agent-snip screen capture needs macOS Screen Recording permission; falling back to screencapture -x" >&2
+  if ! perl -e 'alarm 15; exec @ARGV' agent-snip screen capture -o "$screenshot"; then
+    echo "agent-snip screen capture timed out or needs macOS Screen Recording permission; falling back to screencapture -x" >&2
     screencapture -x "$screenshot"
   fi
   exit 0
