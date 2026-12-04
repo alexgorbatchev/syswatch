@@ -128,6 +128,32 @@ impl Monitor {
         self.past = Some((snap, history, tiers));
     }
 
+    fn time_range(&self) -> Option<(SystemTime, SystemTime)> {
+        let end = self.recording.nearest(self.latest.as_ref()?.t)?;
+        Some((self.recording.step(end, isize::MIN)?, end))
+    }
+
+    pub fn history_position(&self) -> f64 {
+        self.time_range()
+            .and_then(|(start, end)| {
+                let span = end.duration_since(start).ok()?.as_secs_f64();
+                let shown = self.shown()?.0.t.duration_since(start).ok()?.as_secs_f64();
+                (span > 0.).then(|| (shown / span).clamp(0., 1.))
+            })
+            .unwrap_or(1.)
+    }
+
+    pub fn seek(&mut self, position: f64) {
+        if let Some((start, end)) = self.time_range() {
+            if let Ok(span) = end.duration_since(start) {
+                let target = start + span.mul_f64(position.clamp(0., 1.));
+                if let Some(time) = self.recording.nearest(target) {
+                    self.look(time);
+                }
+            }
+        }
+    }
+
     pub fn step(&mut self, by: isize) {
         if self.past.is_none() && by > 0 {
             return;
@@ -190,6 +216,47 @@ impl Monitor {
         } else {
             state.choose(key);
         }
+    }
+
+    pub fn navigate(&mut self, key: &str, extend: bool) -> bool {
+        use syswatch_core::process_tree::Step;
+        let step = match key {
+            "k" | "ArrowUp" => Step::Previous(1),
+            "j" | "ArrowDown" => Step::Next(1),
+            "Home" => Step::First,
+            "End" | "G" => Step::Last,
+            "Enter" | " " | "h" | "l" | "ArrowLeft" | "ArrowRight" => Step::Toggle,
+            _ => return false,
+        };
+        let Some(rows) = self.table("") else {
+            return false;
+        };
+        if step == Step::Toggle {
+            let Some(row) = rows.table.selected.and_then(|i| rows.table.rows.get(i)) else {
+                return false;
+            };
+            if !row.expandable
+                || match key {
+                    "h" | "ArrowLeft" => !row.expanded,
+                    "l" | "ArrowRight" => row.expanded,
+                    _ => false,
+                }
+            {
+                return true;
+            }
+        }
+        let keys = rows
+            .table
+            .rows
+            .into_iter()
+            .map(|r| r.key)
+            .collect::<Vec<_>>();
+        if extend && step != Step::Toggle {
+            self.tree.step_extending(&keys, step);
+        } else {
+            self.tree.step(&keys, step);
+        }
+        true
     }
 
     pub fn expand(&mut self, key: RowKey) {

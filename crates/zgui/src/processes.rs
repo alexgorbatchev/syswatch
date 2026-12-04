@@ -6,9 +6,18 @@ use syswatch_core::folds::{Folded, Folds};
 use syswatch_core::format;
 use syswatch_core::order::Sort;
 use syswatch_core::process_tree::RowKey;
+use syswatch_core::signal::{
+    labels::{words, OFFERED},
+    Signal as ProcessSignal, Target,
+};
 use syswatch_core::tone::Tone;
 use zgui::prelude::*;
-use zgui_ui::prelude::{InputProps, TooltipContentProps, TooltipProps, TooltipTriggerProps};
+use zgui::reactive::UnsyncCallback;
+use zgui_ui::prelude::{
+    ContextMenuContentProps, ContextMenuProps, ContextMenuTriggerProps, DialogContentProps,
+    DialogProps, InputProps, MenuItemProps, MenuSeparatorProps, MenuSubContentProps, MenuSubProps,
+    MenuSubTriggerProps, TooltipContentProps, TooltipProps, TooltipTriggerProps,
+};
 use zgui_ui_icons::prelude::*;
 use zgui_ui_icons::set::{
     arrow::ARROW_DOWN,
@@ -26,9 +35,6 @@ pub fn processes(model: Model) -> impl IntoView {
     let name_heading = NodeRef::new();
     let name_size = name_heading.observe_content_size();
     let scale = use_window().scale();
-    let detail_name = NodeRef::new();
-    let detail_size = detail_name.observe_content_size();
-    let detail_width = Memo::new(move |_| detail_size.get().width.0 / scale.get());
     let name_room = Memo::new(move |_| {
         // Maple Mono advances just under eight CSS pixels at the list's font size.
         ((name_size.get().width.0 / scale.get() - 44.0) / 8.0).max(8.0) as usize
@@ -57,6 +63,33 @@ pub fn processes(model: Model) -> impl IntoView {
     let collapsed = RwSignal::new_local(Folds::default());
     let clipboard = StoredValue::new_local(use_clipboard());
 
+    let pending = RwSignal::new_local(
+        None::<(
+            ProcessSignal,
+            Vec<Target>,
+            Option<syswatch_core::remote::Host>,
+        )>,
+    );
+    let request = move |signal| {
+        if model.monitor.with_untracked(Monitor::is_historical) {
+            return;
+        }
+        let targets = table.with_untracked(|rows| {
+            rows.as_ref()
+                .and_then(|r| r.table.subject.as_ref())
+                .map(|s| s.targets.clone())
+                .unwrap_or_default()
+        });
+        if targets.is_empty() {
+            return;
+        }
+        if signal == ProcessSignal::Terminate {
+            model.send_signal(signal, targets);
+        } else {
+            pending.set(Some((signal, targets, model.selected_host.get_untracked())));
+        }
+    };
+    let pane = NodeRef::new();
     view! {
         column(class = "processes") {
             row(class = "work-area") {
@@ -105,13 +138,41 @@ pub fn processes(model: Model) -> impl IntoView {
                                 spacer(class = "disclosure")
                             }
                         }
+                        ContextMenu {ContextMenuTrigger(class="process-menu-trigger") {
                         for key in move || keys.get(), key = |key: &RowKey| key.clone() {
                             {process_row(model, table, name_room, key)}
+                        }
+                        } ContextMenuContent {
+                            MenuSub {MenuSubTrigger {"Kill"} MenuSubContent {
+                                for group in move ||OFFERED,key=|g:&&[ProcessSignal]|g[0].name() {
+                                    for signal in move ||group.iter().copied(),key=|s:&ProcessSignal|s.name() {
+                                        MenuItem(disabled=Signal::derive_local(move ||model.monitor.with(Monitor::is_historical)),on_select=UnsyncCallback::new(move |()|request(signal))) {{words(signal).label}}
+                                    }
+                                    MenuSeparator()
+                                }
+                            }}
+                            MenuItem(on_select=UnsyncCallback::new(move |()|model.details.set(true))) {"Show details"}
+                        }}
+                        if move ||pending.with(Option::is_some) {
+                            Dialog(default_open=true,on_open_change=UnsyncCallback::new(move |open:bool|if !open {pending.set(None)})) {
+                                DialogContent(dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.settings.with(|s|s.theme==syswatch_core::config::ThemePreference::Dark)) {
+                                    text(class="title") {{move ||pending.with(|p|p.as_ref().map(|(sig,_,_)|words(*sig).label).unwrap_or_default())}}
+                                    text {{move ||pending.with(|p|p.as_ref().map(|(sig,targets,host)|format!("{} processes on {} {}",targets.len(),host.as_ref().map(|h|h.name.as_str()).unwrap_or("this computer"),words(*sig).effect)).unwrap_or_default())}}
+                                    row {spacer() control(class="button",on:click=move |_|pending.set(None)) {"Cancel"}
+                                        control(class="button critical",on:click=move |_|{
+                                            if let Some((signal,targets,host))=pending.try_update(Option::take).flatten() {
+                                                if host==model.selected_host.get_untracked(){model.send_signal(signal,targets);}
+                                            }
+                                        }) {{move ||pending.with(|p|p.as_ref().map(|(sig,_,_)|words(*sig).label).unwrap_or_default())}}
+                                    }
+                                }}
+                            }
                         }
                     }
                 }
                 if move || model.details.get() {
-                    column(class = "details-panel") {
+                    {splitter(model,pane)}
+                    column(class = "details-panel",node_ref=pane,style:width=move ||Some(format!("{}px",model.details_width.get()))) {
                         {move || table.with(|rows| rows.as_ref().map(|rows| {
                             let details = &rows.table.details;
                             let title = details.title.clone();
@@ -124,36 +185,15 @@ pub fn processes(model: Model) -> impl IntoView {
                             let clipboard = clipboard.get_value();
                             view! {
                                 column(class = "details-content") {
-                                    if move || !model.synthetic && !model.monitor.with(Monitor::is_historical) {
-                                        control(class = "button critical", tabindex = Focus::Sequential,
-                                            on:click = move |_| {
-                                                let targets = table.with_untracked(|rows| rows.as_ref()
-                                                    .and_then(|rows| rows.table.subject.as_ref())
-                                                    .map(|subject| subject.targets.clone()).unwrap_or_default());
-                                                model.terminate(targets);
-                                            }) {"Terminate selected"}
-                                    }
                                     if move || !model.signal_status.get().is_empty() {text(class = "muted") {{move || model.signal_status.get()}}}
                                     row(class="kind") {label(class = "title ellipsis") {{title}} spacer() text(class="muted") {{kind.name()}} {info(kind.meaning())}}
                                     {key.map(|key| crate::dashboard::process_history(model, key, used))}
                                     if move || has_tree {
-                                        column(class = "detail-tree") {
-                                            row(class = "detail-head muted") {
-                                                row(class="detail-name header-cell",node_ref=detail_name) {text {"Inside"} {info("Processes and groups inside the selection.")}}
-                                                {detail_heading("Age","detail-age","Time since the oldest process in this row started.")}
-                                                {detail_heading("CPU","detail-cpu","Share of this machine’s total CPU capacity.")}
-                                                {detail_heading("Memory","detail-memory","Combined resident memory of the processes in this row.")}
-                                            }
-                                            {move || {
-                                                let tree = tree.get_value();
-                                                let visible = collapsed.with(|folds| folds.rows(&tree));
-                                                let guides = guide_paths(visible.iter().map(|row| row.depth+1));
-                                                let entries = visible.into_iter().zip(guides).collect::<Vec<_>>();
-                                                view! {for entry in move || entries.clone(), key = |e: &(Folded,Vec<bool>)| e.0.row.key.clone() {
-                                                    {details_row(model,entry.0,entry.1,collapsed,detail_width)}
-                                                }}
-                                            }}
-                                        }
+                                        {detail_tree(tree,collapsed,move |key| {
+                                            model.monitor.update(|monitor|monitor.reveal(key));
+                                            model.query.set(String::new());
+                                            if model.page.get_untracked()!=Page::Overview {model.page.set(Page::Processes);}
+                                        })}
                                     }
                                     for fact in move || facts.clone(), key = |fact: &syswatch_core::procs::Fact| fact.label {
                                         {copyable_fact(fact, clipboard.clone())}
@@ -168,7 +208,7 @@ pub fn processes(model: Model) -> impl IntoView {
     }
 }
 
-fn info(tip: &'static str) -> impl IntoView {
+pub(super) fn info(tip: &'static str) -> impl IntoView {
     view! {
         Tooltip {
             TooltipTrigger {control(class="info", tabindex=Focus::Sequential, a11y:label=tip) {Icon(icon=INFO, class="tiny")}}
@@ -204,7 +244,7 @@ fn heading(
     }
 }
 
-fn guides(path: Vec<bool>) -> impl IntoView {
+pub(super) fn guides(path: Vec<bool>) -> impl IntoView {
     let last = path.len().checked_sub(1);
     view! {
         for guide in move || path.iter().copied().enumerate().collect::<Vec<_>>(), key = |item: &(usize,bool)| item.0 {
@@ -240,6 +280,7 @@ fn process_row(
         })
     });
     let select = key.clone();
+    let context_key = key.clone();
     let expand = key.clone();
     let reveal = key.clone();
     let row = Memo::new(move |_| {
@@ -266,6 +307,11 @@ fn process_row(
             }
         }
         row(class = "process-row",
+            on:pointer_down=move |event| {
+                if event.button==Some(zgui::vocab::PointerButton::Secondary) && !row.with_untracked(|r|r.as_ref().is_some_and(|(_,chosen)|*chosen)) {
+                    model.monitor.update(|m|m.choose(context_key.clone(),!model.query.get_untracked().is_empty(),false,false));
+                }
+            },
             class:selected = move || row.with(|value| value.as_ref().is_some_and(|(_, chosen)| *chosen)),
             on:click = move |event| {
                 let searching = !model.query.get_untracked().trim().is_empty();
@@ -338,7 +384,7 @@ fn process_row(
     }
 }
 
-fn tone(tone: Tone) -> &'static str {
+pub(super) fn tone(tone: Tone) -> &'static str {
     match tone {
         Tone::Critical => "critical",
         Tone::Muted => "muted",
@@ -360,8 +406,36 @@ fn copyable_fact(fact: syswatch_core::procs::Fact, clipboard: Clipboards) -> imp
     }
 }
 
+pub(super) fn detail_tree(
+    tree: StoredValue<Vec<syswatch_core::procs::ProcessRow>, LocalStorage>,
+    collapsed: RwSignal<Folds, LocalStorage>,
+    reveal: impl Fn(RowKey) + Copy + 'static,
+) -> impl IntoView {
+    let scale = use_window().scale();
+    let detail_name = NodeRef::new();
+    let detail_size = detail_name.observe_content_size();
+    let detail_width = Memo::new(move |_| detail_size.get().width.0 / scale.get());
+    view! {                                        column(class = "detail-tree") {
+        row(class = "detail-head muted") {
+            row(class="detail-name header-cell",node_ref=detail_name) {text {"Inside"} {info("Processes and groups inside the selection.")}}
+            {detail_heading("Age","detail-age","Time since the oldest process in this row started.")}
+            {detail_heading("CPU","detail-cpu","Share of this machine’s total CPU capacity.")}
+            {detail_heading("Memory","detail-memory","Combined resident memory of the processes in this row.")}
+        }
+        {move || {
+            let tree = tree.get_value();
+            let visible = collapsed.with(|folds| folds.rows(&tree));
+            let guides = guide_paths(visible.iter().map(|row| row.depth+1));
+            let entries = visible.into_iter().zip(guides).collect::<Vec<_>>();
+            view! {for entry in move || entries.clone(), key = |e: &(Folded,Vec<bool>)| e.0.row.key.clone() {
+                {details_row(reveal,entry.0,entry.1,collapsed,detail_width)}
+            }}
+        }}
+    }}
+}
+
 fn details_row(
-    model: Model,
+    reveal: impl Fn(RowKey) + Copy + 'static,
     folded: Folded,
     path: Vec<bool>,
     collapsed: RwSignal<Folds, LocalStorage>,
@@ -380,11 +454,7 @@ fn details_row(
     view! {
         control(class = "detail-row", tabindex = Focus::Sequential,
             on:double_click = move |_| {
-                model.monitor.update(|monitor| monitor.reveal(key.clone()));
-                model.query.set(String::new());
-                if model.page.get_untracked() != Page::Overview {
-                    model.page.set(Page::Processes);
-                }
+                reveal(key.clone());
             }) {
             row(class="detail-name branch-name") {
                 {guides(path)}
@@ -413,4 +483,28 @@ fn details_row(
 
 fn label_span((span, marked): (syswatch_core::procs::Span, bool)) -> impl IntoView {
     view! { text(class = tone(span.tone), class:matched = marked) {{span.text.into_owned()}} }
+}
+
+pub(super) fn splitter(model: Model, pane: NodeRef) -> impl IntoView {
+    let drag = RwSignal::new_local(None::<(f32, f32)>);
+    view! {control(class="pane-divider",tabindex=Focus::Sequential,a11y:label="Resize details",
+        on:pointer_down=move |e| {
+            if let Some(bounds)=pane.bounds() {
+                drag.set(Some((e.position.x.0,bounds.size.width.0/pane.scale())));
+                e.capture_pointer();
+            }
+        },
+        on:pointer_move=move |e| {
+            if let Some((start,width))=drag.get_untracked() {
+                model.details_width.set((width+start-e.position.x.0).max(275.) as u32);
+            }
+        },
+        on:pointer_up=move |e| {
+            if drag.get_untracked().is_some() {
+                model.change_settings(|s|s.details_width=Some(model.details_width.get_untracked()));
+                drag.set(None);e.release_pointer();
+            }
+        },
+        on:pointer_cancel=move |e| {drag.set(None);e.release_pointer();}
+    ) {}}
 }

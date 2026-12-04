@@ -611,3 +611,27 @@ printf '0 1 7 1 f 8388608 1756000000 ./Library/toolchain\000done\000'
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700))?;
     Ok(program)
 }
+
+/// Apply the example remote machine’s readings to a local sample.
+pub fn remote_sample(sample: &mut Snapshot, name: &str, number: usize, second: usize) {
+    let wave = (second as f32 / (3. + number as f32)).sin();
+    sample.host.hostname = name.into();
+    sample.cpu.usage_pct = (number as f32 * 17. + wave * 6.).clamp(1., 97.);
+    sample.mem.total_bytes = [16, 32, 64, 128][number % 4] << 30;
+    sample.mem.used_bytes = sample.mem.total_bytes / 8 * (number as u64 + 1);
+    for link in &mut sample.net {
+        link.rx_rate = f64::from(wave.abs() * 9e6) / number as f64;
+    }
+    for disk in &mut sample.disks {
+        disk.usage_pct = (number as f32 * 17. + 8.).min(97.);
+        disk.used_bytes = (disk.total_bytes as f64 * f64::from(disk.usage_pct) / 100.) as u64;
+    }
+    let mut at = 0;
+    sample.procs.retain(|process| {
+        at += 1;
+        process.ppid <= 2 || at % (number + 1) == 0
+    });
+    for process in &mut sample.procs {
+        process.cpu_pct *= 1. + number as f32;
+    }
+}

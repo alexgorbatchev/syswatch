@@ -136,3 +136,25 @@ fn disabling_history_restores_live_and_stops_recording() {
     assert_eq!(monitor.shown().unwrap().0.t, demo::at(21).t);
     assert!(monitor.history_estimate().contains("off"));
 }
+
+#[test]
+fn picking_a_recorded_moment_moves_the_displayed_sample() {
+    let mut monitor = fixture();
+    monitor.seek(0.);
+    let start = monitor.shown().unwrap().0.t;
+    monitor.seek(0.5);
+    assert!(monitor.shown().unwrap().0.t > start);
+    assert!((monitor.history_position() - 0.5).abs() < 0.1);
+    monitor.seek(1.);
+    assert_eq!(monitor.shown().unwrap().0.t, monitor.host().unwrap().t);
+}
+
+#[test]
+fn keyboard_navigation_extends_the_visible_selection() {
+    let mut monitor = fixture();
+    assert!(monitor.navigate("Home", false));
+    assert!(monitor.navigate("ArrowDown", true));
+    let table = monitor.table("").unwrap().table;
+    assert_eq!(table.selected, Some(1));
+    assert_eq!(table.chosen.len(), 2);
+}

@@ -1,5 +1,7 @@
 //! Ending processes, and sending them other signals.
 
+pub mod labels;
+
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 

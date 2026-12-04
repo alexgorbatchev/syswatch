@@ -79,7 +79,10 @@ struct Model {
     installable: RwSignal<bool>,
     hosts: RwSignal<Vec<Host>, LocalStorage>,
     selected_host: RwSignal<Option<Host>, LocalStorage>,
+    fleet_count: RwSignal<usize>,
+    details_width: RwSignal<u32>,
     settings_open: RwSignal<bool, LocalStorage>,
+    shortcuts: RwSignal<bool, LocalStorage>,
     finder: RwSignal<bool>,
     details: RwSignal<bool>,
     hide_system: RwSignal<bool>,
@@ -104,7 +107,10 @@ impl Model {
             installable: RwSignal::new(false),
             hosts: RwSignal::new_local(Vec::new()),
             selected_host: RwSignal::new_local(None),
+            fleet_count: RwSignal::new(0),
+            details_width: RwSignal::new(settings.details_width.unwrap_or(360)),
             settings_open: RwSignal::new_local(false),
+            shortcuts: RwSignal::new_local(false),
             finder: RwSignal::new(false),
             details: RwSignal::new(true),
             hide_system: RwSignal::new(true),
@@ -117,6 +123,17 @@ impl Model {
             signal_status: RwSignal::new(String::new()),
             settings: RwSignal::new_local(settings),
             synthetic,
+        }
+    }
+
+    fn change_settings(self, change: impl FnOnce(&mut Settings)) {
+        self.settings.update(change);
+        if !self.synthetic {
+            if let Some(file) = SettingsFile::of_user() {
+                if let Err(error) = self.settings.with_untracked(|s| file.save(s)) {
+                    self.status.set(format!("Could not save settings: {error}"));
+                }
+            }
         }
     }
 
@@ -144,15 +161,34 @@ impl Model {
         self.signal_status.set(String::new());
         if self.synthetic {
             let mut monitor = Monitor::new(&self.settings.get_untracked());
-            for second in 0..478 {
-                let mut sample = demo::at(second);
-                if let Some(host) = &host {
-                    sample.host.hostname.clone_from(&host.name);
-                    sample.cpu.usage_pct = 17. + (second as f32 / 4.).sin() * 6.;
-                    sample.mem.total_bytes = 32 << 30;
-                    sample.mem.used_bytes = 8 << 30;
-                    sample.procs.retain(|p| p.ppid <= 2 || p.pid % 2 == 0);
+            self.status.set(String::new());
+            let remote = host.as_ref().map(|h| h.name.as_str());
+            match remote {
+                Some("gpu") => {
+                    self.status.set("Connecting…".into());
+                    return;
                 }
+                Some("ci-runner-long-name") => {
+                    self.status
+                        .set("Permission denied (publickey,password).".into());
+                    return;
+                }
+                _ => {}
+            }
+            let number = match remote {
+                Some("db") => 2,
+                Some("build-mac") => 3,
+                Some("a-longer-host-name") => 5,
+                _ => 1,
+            };
+            let seconds = if remote.is_some() { 358..418 } else { 0..478 };
+            let start = seconds.start;
+            for second in seconds {
+                let mut sample = demo::at(second);
+                if let Some(name) = remote {
+                    demo::remote_sample(&mut sample, name, number, (second - start) as usize);
+                }
+
                 monitor.push(sample);
             }
             self.monitor.set(monitor);
@@ -191,8 +227,10 @@ impl Model {
                             Event::Prompt(prompt) if interactive => self.prompt.set(Some(prompt)),
                             Event::Prompt(_) => {}
                             Event::Signalled {
-                                asked, refusals, ..
-                            } => self.signal_result(asked, refusals),
+                                signal,
+                                asked,
+                                refusals,
+                            } => self.signal_result(signal, asked, refusals),
                             Event::NotInstalled => self
                                 .status
                                 .set("Could not install the helper on this host.".into()),
@@ -220,9 +258,9 @@ impl Model {
         }
     }
 
-    fn signal_result(self, asked: usize, refusals: Vec<Refusal>) {
+    fn signal_result(self, signal: ProcessSignal, asked: usize, refusals: Vec<Refusal>) {
         self.signal_status.set(if refusals.is_empty() {
-            format!("Terminate requested for {asked} processes")
+            format!("{} requested for {asked} processes", signal.name())
         } else {
             refusals
                 .into_iter()
@@ -237,7 +275,7 @@ impl Model {
         });
     }
 
-    fn terminate(self, targets: Vec<Target>) {
+    fn send_signal(self, signal: ProcessSignal, targets: Vec<Target>) {
         if self.synthetic
             || targets.is_empty()
             || self.monitor.with_untracked(Monitor::is_historical)
@@ -247,18 +285,17 @@ impl Model {
         let remote = self.connection.with_untracked(|connection| {
             if let Some(connection) = connection {
                 connection.send(Request::Signal {
-                    signal: ProcessSignal::Terminate,
+                    signal,
                     targets: targets.clone(),
                 });
             }
             connection.is_some()
         });
-        if !remote {
+        if !remote && self.selected_host.get_untracked().is_none() {
             spawn_local(async move {
                 let asked = targets.len();
-                let refusals =
-                    blocking(move || signal::send(ProcessSignal::Terminate, &targets)).await;
-                self.signal_result(asked, refusals);
+                let refusals = blocking(move || signal::send(signal, &targets)).await;
+                self.signal_result(signal, asked, refusals);
             });
         }
     }
@@ -282,7 +319,16 @@ impl Model {
 fn window(settings: Settings, synthetic: bool) -> impl IntoView {
     let model = Model::new(settings, synthetic);
     let hosts = if synthetic {
-        vec![Host::alias("web")]
+        [
+            "web",
+            "db",
+            "build-mac",
+            "ci-runner-long-name",
+            "gpu",
+            "a-longer-host-name",
+        ]
+        .map(Host::alias)
+        .to_vec()
     } else {
         HostFile::of_user()
             .and_then(|file| file.load().ok())
@@ -295,15 +341,29 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
         column(class = "window",
             tabindex = Focus::Sequential,
             on:key_down = move |event| {
-                if event.key == Key::Named(NamedKey::Escape) {
-                    if model.settings_open.get_untracked() { return; }
-                    if model.finder.get_untracked() {
-                        model.query.set(String::new());
-                        model.finder.set(false);
-                    } else {
-                        model.details.set(false);
-                    }
+                if model.settings_open.get_untracked() || model.shortcuts.get_untracked() || model.prompt.with_untracked(Option::is_some) {return;}
+                if model.finder.get_untracked() {
+                    if event.key==Key::Named(NamedKey::Escape) {model.query.set(String::new());model.finder.set(false);}
+                    return;
                 }
+                if model.page.get_untracked()==Page::Analysis || !event.modifiers.is_empty() && !event.modifiers.eq(&Modifiers::SHIFT) {return;}
+                match event.key.as_str() {
+                    Some("Escape") if model.monitor.with_untracked(Monitor::is_historical) => model.monitor.update(Monitor::live),
+                    Some("Escape") if model.details.get_untracked() && matches!(model.page.get_untracked(),Page::Fleet|Page::Overview|Page::Processes) => model.details.set(false),
+                    Some("Escape") => model.page.set(Page::Overview),
+                    Some("0") => model.page.set(Page::Fleet),
+                    Some(key @ ("1"|"2"|"3"|"4"|"5"|"6")) => model.page.set(Page::NAVIGATION[(key.as_bytes()[0]-b'1') as usize]),
+                    Some("p") => model.toggle_pause(),
+                    Some("[") => model.monitor.update(|m|m.step(-1)),
+                    Some("]") => model.monitor.update(|m|m.step(1)),
+                    Some("?") => model.shortcuts.set(true),
+                    Some("/") => {model.page.set(Page::Processes);model.finder.set(true);}
+                    Some(key @ ("k"|"j"|"ArrowUp"|"ArrowDown"|"Home"|"End"|"G"|"Enter"|"h"|"l"|"ArrowLeft"|"ArrowRight")) if matches!(model.page.get_untracked(),Page::Processes|Page::Overview) => {
+                        model.monitor.update(|m|{m.navigate(key,event.modifiers.contains(Modifiers::SHIFT));});
+                    }
+                    _ => return,
+                }
+                event.stop_propagation();
             },
             class:light = move || model.settings.with(|settings| settings.theme == ThemePreference::Light),
             class:dark = move || model.settings.with(|settings| settings.theme == ThemePreference::Dark)) {
@@ -353,7 +413,8 @@ fn settings_view(model: Model) -> impl IntoView {
                 }
             }
             text(class="muted") {{move || model.monitor.with(Monitor::history_estimate)}}
-            row {spacer() control(class="button",tabindex=Focus::Sequential,on:click=move |_|model.settings_open.set(false)) {"Done"}}
+            text(class="muted") {{if model.synthetic {"~/.config/syswatch/settings.json".into()}else{SettingsFile::of_user().map(|f|f.path().display().to_string()).unwrap_or_default()}}}
+            row {spacer() control(class="button active",tabindex=Focus::Sequential,on:click=move |_|model.settings_open.set(false)) {"Done"}}
         }}}
     }
 }
@@ -369,7 +430,7 @@ fn history_button(model: Model, value: u64, keep: bool) -> impl IntoView {
         control(class="button",tabindex=Focus::Sequential,
             class:active=move || model.settings.with(|s| (if keep {s.history.keep_secs} else {s.history.every_secs}) == value),
             on:click=move |_| {
-                model.settings.update(|s| if keep {s.history.keep_secs=value} else {s.history.every_secs=value});
+                model.change_settings(|s| if keep {s.history.keep_secs=value} else {s.history.every_secs=value});
                 model.monitor.update(|m| m.set_history(model.settings.with_untracked(|s| s.history)));
             }) {{label}}
     }
@@ -379,14 +440,14 @@ fn theme_button(model: Model, name: &'static str, theme: ThemePreference) -> imp
     view! {
         control(class = "button", class:active = move || model.settings.with(|settings| settings.theme == theme),
             tabindex = Focus::Sequential,
-            on:click = move |_| model.settings.update(|settings| settings.theme = theme)) {{name}}
+            on:click = move |_| model.change_settings(|settings| settings.theme = theme)) {{name}}
     }
 }
 
 fn chart_button(model: Model, name: &'static str, style: ChartStyle) -> impl IntoView {
     view! {
         control(class = "button", class:active = move || model.chart_style.get() == style,
-            tabindex = Focus::Sequential, on:click = move |_| model.chart_style.set(style)) {{name}}
+            tabindex = Focus::Sequential, on:click = move |_| {model.chart_style.set(style);model.change_settings(|s|s.charts=style);}) {{name}}
     }
 }
 
