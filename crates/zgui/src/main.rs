@@ -9,6 +9,7 @@ use zgui::prelude::*;
 mod dashboard;
 mod processes;
 mod state;
+mod toolbar;
 
 #[path = "../../gui/examples/screenshots/demo.rs"]
 #[allow(dead_code)]
@@ -28,14 +29,13 @@ enum Page {
 }
 
 impl Page {
-    const NAVIGATION: [Self; 7] = [
+    const NAVIGATION: [Self; 6] = [
         Self::Overview,
-        Self::Processes,
         Self::Cpu,
         Self::Memory,
         Self::Network,
         Self::Disk,
-        Self::Settings,
+        Self::Processes,
     ];
 
     fn title(self) -> &'static str {
@@ -261,25 +261,7 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
             },
             class:light = move || model.settings.with(|settings| settings.theme == ThemePreference::Light),
             class:dark = move || model.settings.with(|settings| settings.theme == ThemePreference::Dark)) {
-            row(class = "navigation") {
-                for page in move || Page::NAVIGATION, key = |page: &Page| *page as u8 {
-                    control(class = "button", class:active = move || model.page.get() == page,
-                        tabindex = Focus::Sequential, on:click = move |_| model.page.set(page)) {{page.title()}}
-                }
-                control(class = "button", tabindex = Focus::Sequential, on:click = move |_| model.switch(None)) {"This computer"}
-                for host in move || hosts.clone(), key = |host: &Host| host.name.clone() {
-                    {host_button(model, host)}
-                }
-                spacer()
-                text(class = "muted") {{move || model.status.get()}}
-                text(class = "muted") {{move || model.monitor.with(|monitor| if monitor.is_historical() { "History" } else { "" })}}
-                control(class = "button", tabindex = Focus::Sequential, on:click = move |_| model.toggle_pause()) {
-                    {move || if model.paused.get() { "Resume" } else { "Pause" }}
-                }
-                control(class = "button", tabindex = Focus::Sequential, on:click = move |_| model.monitor.update(|monitor| monitor.step(-1))) {"‹ Earlier"}
-                control(class = "button", tabindex = Focus::Sequential, on:click = move |_| model.monitor.update(|monitor| monitor.step(1))) {"Later ›"}
-                control(class = "button", tabindex = Focus::Sequential, on:click = move |_| model.monitor.update(Monitor::live)) {"Live"}
-            }
+            {toolbar::toolbar(model,hosts.clone())}
             {dashboard::dashboard(model)}
             if move || matches!(model.page.get(), Page::Overview | Page::Processes) {
                 {processes::processes(model)}
@@ -291,13 +273,6 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
                 }}
             }
         }
-    }
-}
-
-fn host_button(model: Model, host: Host) -> impl IntoView {
-    let label = host.name.clone();
-    view! {
-        control(class = "button", tabindex = Focus::Sequential, on:click = move |_| model.switch(Some(host.clone()))) {{label}}
     }
 }
 

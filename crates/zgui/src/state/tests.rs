@@ -110,3 +110,12 @@ fn connectors_end_at_last_sibling_and_continue_past_descendants() {
         ]
     );
 }
+
+#[test]
+fn toolbar_reads_latest_host_even_when_viewing_history() {
+    let mut monitor = fixture();
+    monitor.step(-1);
+    assert!(monitor.host().unwrap().t > monitor.shown().unwrap().0.t);
+    let usage = monitor.self_usage(true).unwrap();
+    assert!(!usage.cpu.is_empty() && !usage.memory.is_empty());
+}

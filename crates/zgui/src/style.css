@@ -209,3 +209,21 @@
 .detail-clip { flex: 1 1 0; }
 .column-help, .header-tip { background: var(--panel); color: var(--text); }
 .column-help { border: 1px solid var(--line); border-radius: 4px; }
+
+.navigation { flex-wrap: nowrap; min-height: 38px; gap: 8px; padding-bottom: 6px; }
+.view-group { align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
+.view-choice, .machine-choice, .bar-action { flex: none; display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 5px; color: var(--muted); }
+.machine-choice { background: transparent; border: 0; }
+.machine-name { max-width: 170px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.view-choice.active { background: var(--selected); color: var(--text); }
+.view-choice:hover, .bar-action:hover { background: var(--hover); }
+.history-strip { align-items: center; gap: 12px; }
+@media (max-width: 1119px) { .uptime { display: none; } }
+@media (max-width: 950px) { .view-label { display: none; } .machine-name { max-width: 115px; } }
+@media (max-width: 759px) { .self-use { display: none; } }
+
+.machine-menu { min-width: 140px; padding: 4px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+.machine-menu .zui-menu__item { min-height: 26px; padding: 4px 8px; color: var(--text); }
+.machine-menu .zui-menu__item:focus, .machine-menu .zui-menu__item:hover { background: var(--selected); color: var(--text); }
+
+.machine-option { width: 100%; background: var(--panel); color: var(--text); padding: 3px 6px; }

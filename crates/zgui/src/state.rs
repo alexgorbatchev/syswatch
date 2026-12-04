@@ -64,6 +64,20 @@ impl Monitor {
         self.latest = Some(snap);
     }
 
+    pub fn host(&self) -> Option<&syswatch_core::collect::Snapshot> {
+        self.latest.as_ref()
+    }
+
+    pub fn self_usage(&self, synthetic: bool) -> Option<syswatch_core::panels::SelfUse> {
+        let snap = self.host()?;
+        let pid = if synthetic {
+            crate::demo::self_pid(snap)?
+        } else {
+            std::process::id()
+        };
+        syswatch_core::panels::SelfUse::of(snap, &self.forests.get(snap), pid)
+    }
+
     pub fn shown(&self) -> Option<(&Snapshot, &History)> {
         if let Some((snap, history, _)) = &self.past {
             return Some((snap, history));
