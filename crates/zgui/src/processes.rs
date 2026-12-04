@@ -9,6 +9,7 @@ use syswatch_core::tone::Tone;
 use zgui::prelude::*;
 use zgui_ui::prelude::InputProps;
 
+use crate::dashboard::{row_chart, Metric};
 use crate::state::{Monitor, Rows};
 use crate::{Model, Page};
 
@@ -63,7 +64,7 @@ pub fn processes(model: Model) -> impl IntoView {
                 text(class = "title") {"Processes"}
                 text(class = "muted") {{move || table.with(|rows| rows.as_ref().map(|rows|
                         if rows.table.of.is_some() { format!("{} matches", rows.table.rows.len()) }
-                        else { format!("{} processes", rows.table.pids) }).unwrap_or_default())}}
+                        else { format!("{} groups · {} processes", rows.table.groups, rows.table.pids) }).unwrap_or_default())}}
                 spacer()
                 Input(value = model.query, label = "Find processes", placeholder = "Find process or PID")
                 control(class = "button", tabindex = Focus::Sequential,
@@ -131,7 +132,7 @@ pub fn processes(model: Model) -> impl IntoView {
                                     {key.map(|key| crate::dashboard::process_history(model, key))}
                                     if move || has_tree {
                                         row(class = "detail-head muted") {
-                                            spacer()
+                                            text(class = "detail-name") {"Inside"}
                                             text(class = "detail-age") {"Age"}
                                             text(class = "detail-cpu") {"CPU"}
                                             text(class = "detail-memory") {"Memory"}
@@ -166,6 +167,9 @@ fn process_row(
     name_room: Memo<usize>,
     key: RowKey,
 ) -> impl IntoView {
+    let charts = [Metric::Cpu, Metric::Memory, Metric::Network, Metric::Disk]
+        .map(|metric| row_chart(model, key.clone(), metric));
+    let [cpu_chart, memory_chart, network_chart, disk_chart] = charts;
     let select = key.clone();
     let expand = key.clone();
     let reveal = key.clone();
@@ -226,16 +230,22 @@ fn process_row(
             text(class = "metric count") {{move || row.with(|value| value.as_ref().map(|(row, _)| row.count.to_string()).unwrap_or_default())}}
             text(class = "metric") {{move || row.with(|value| value.as_ref().and_then(|(row, _)| row.age)
                 .map(format::age).unwrap_or_else(|| "—".into()))}}
-            text(class = "metric",
+            row(class = "metric charted") {
+            text(
                 class:critical = move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.cpu.tone == Tone::Critical)),
                 class:warning = move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.cpu.tone == Tone::Warn))) {
                 {move || row.with(|value| value.as_ref().map(|(row, _)| row.cpu.text.to_string()).unwrap_or_default())}
             }
-            text(class = "metric", class:muted = move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.memory.tone == Tone::Muted))) {
+            {cpu_chart} }
+            row(class = "metric charted") {
+            text(class:muted = move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.memory.tone == Tone::Muted))) {
                 {move || row.with(|value| value.as_ref().map(|(row, _)| row.memory.text.to_string()).unwrap_or_default())}
             }
-            text(class = "metric wide") {{move || row.with(|value| value.as_ref().map(|(row, _)| row.network.text.to_string()).unwrap_or_default())}}
-            text(class = "metric wide") {{move || row.with(|value| value.as_ref().map(|(row, _)| row.disk.text.to_string()).unwrap_or_default())}}
+            {memory_chart} }
+            row(class = "metric charted wide") { text {{move || row.with(|value| value.as_ref().map(|(row, _)| row.network.text.to_string()).unwrap_or_default())}}
+            {network_chart} }
+            row(class = "metric charted wide") { text {{move || row.with(|value| value.as_ref().map(|(row, _)| row.disk.text.to_string()).unwrap_or_default())}}
+            {disk_chart} }
             if move || !model.query.get().trim().is_empty() {
                 control(class = "disclosure", tabindex = Focus::Sequential, a11y:label = "Reveal in tree",
                     on:click = {
@@ -274,7 +284,8 @@ fn copyable_fact(fact: syswatch_core::procs::Fact, clipboard: Clipboards) -> imp
 }
 
 fn details_row(model: Model, row: ProcessRow) -> impl IntoView {
-    let label = row
+    let indent = row.depth * 9;
+    let full = row
         .label
         .iter()
         .map(|span| span.as_str())
@@ -290,7 +301,7 @@ fn details_row(model: Model, row: ProcessRow) -> impl IntoView {
                     model.page.set(Page::Processes);
                 }
             }) {
-            text(class = "detail-name ellipsis", style:padding-left = Some(format!("{}px", row.depth * 9))) {{label}}
+            row(class = "detail-name detail-clip", style:margin-left = Some(format!("{}px", indent))) { text {{full}} }
             text(class = "detail-age muted") {{age}}
             text(class = "detail-cpu", class = tone(row.cpu.tone)) {{row.cpu.text.into_owned()}}
             text(class = "detail-memory", class = tone(row.memory.tone)) {{row.memory.text.into_owned()}}

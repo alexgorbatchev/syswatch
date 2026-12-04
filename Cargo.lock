@@ -8362,6 +8362,7 @@ dependencies = [
  "fontique",
  "syswatch-core",
  "zgui",
+ "zgui-color",
  "zgui-ui",
 ]
 

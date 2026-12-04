@@ -120,6 +120,53 @@ pub fn process_history(model: Model, key: RowKey) -> impl View {
     .into_view()
 }
 
+#[derive(Clone, Copy)]
+pub enum Metric {
+    Cpu,
+    Memory,
+    Network,
+    Disk,
+}
+
+pub fn row_chart(model: Model, key: RowKey, metric: Metric) -> impl IntoView {
+    let class = match metric {
+        Metric::Cpu => "cpu-spark",
+        Metric::Memory => "memory-spark",
+        Metric::Network => "network-spark",
+        Metric::Disk => "disk-spark",
+    };
+    zgui::elements::canvas()
+        .class("row-spark")
+        .class(class)
+        .draw(move |cx| {
+            model.monitor.with(|monitor| {
+                let Some((snap, history)) = monitor.shown() else {
+                    return;
+                };
+                let (first, second) = match metric {
+                    Metric::Cpu => (RowUse::cpu(history, &key), None),
+                    Metric::Memory => (RowUse::memory(history, &key, snap.mem.total_bytes), None),
+                    Metric::Network => {
+                        let (a, b) = RowUse::network(history, &key);
+                        (a, Some(b))
+                    }
+                    Metric::Disk => {
+                        let (a, b) = RowUse::disk(history, &key);
+                        (a, Some(b))
+                    }
+                };
+                let width = f64::from(cx.size.width.0);
+                let height = f64::from(cx.size.height.0) / if second.is_some() { 2.0 } else { 1.0 };
+                let bars = model.chart_style.get().bar().map(|_| 1);
+                trace(cx, &first, bars, width, height, height, false);
+                if let Some(second) = second {
+                    trace(cx, &second, bars, width, height, height, true);
+                }
+            });
+        })
+        .into_view()
+}
+
 fn process_chart(
     model: Model,
     usage: Memo<Option<RowUse>>,
@@ -157,10 +204,44 @@ fn process_chart(
 #[derive(Default, PartialEq)]
 struct Reading {
     caption: String,
+    facts: Vec<String>,
     current: String,
     span: String,
     primary: Series,
     secondary: Option<Series>,
+}
+
+fn core_bars(model: Model) -> impl IntoView {
+    zgui::elements::canvas()
+        .class("core-bars")
+        .draw(move |cx| {
+            model.monitor.with(|monitor| {
+                let Some((snap, _)) = monitor.shown() else {
+                    return;
+                };
+                let cores = &snap.cpu.per_core;
+                let pitch = f64::from(cx.size.width.0) / cores.len().max(1) as f64;
+                let height = f64::from(cx.size.height.0);
+                for (index, usage) in cores.iter().enumerate() {
+                    let left = index as f64 * pitch;
+                    let top = height * (1.0 - f64::from(usage.clamp(0.0, 100.0)) / 100.0);
+                    let (r, g, b) = if *usage >= 95.0 {
+                        (0.91, 0.43, 0.43)
+                    } else if *usage >= 80.0 {
+                        (0.91, 0.70, 0.36)
+                    } else {
+                        (0.49, 0.64, 0.83)
+                    };
+                    let rect = Rect::new(left, top, left + pitch * 0.85, height);
+                    cx.scene.push(
+                        ShapeBuilder::new(rect.to_path(0.1))
+                            .fill(Brush::Solid(zgui_color::Color::srgb(r, g, b, 1.0)))
+                            .build(),
+                    );
+                }
+            });
+        })
+        .into_view()
 }
 
 fn card(model: Model, page: Page) -> impl IntoView {
@@ -175,7 +256,25 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     let panel = CpuPanel::new(snap, history, DETAIL);
                     Reading {
                         caption: panel.subtitle,
-                        current: format!("{:.0}%", panel.usage),
+                        current: format!("{:.1}%", panel.usage),
+                        facts: vec![
+                            format!("Load {:.2}   Peak {:.0}%", panel.load[0], panel.graph.peak),
+                            format!(
+                                "Power {}   Temp {}   Pressure {}",
+                                panel
+                                    .vitals
+                                    .power_w
+                                    .map_or_else(|| "N/A".into(), |w| format!("{w:.1} W")),
+                                panel.vitals.temperature.map_or_else(
+                                    || "N/A".into(),
+                                    |t| format!("{:.0}°C", t.celsius)
+                                ),
+                                panel
+                                    .vitals
+                                    .cpu_pressure
+                                    .map_or_else(|| "N/A".into(), |pct| format!("{pct:.1}%"))
+                            ),
+                        ],
                         span: format::span(panel.span),
                         primary: panel.graph,
                         secondary: None,
@@ -187,6 +286,18 @@ fn card(model: Model, page: Page) -> impl IntoView {
                         caption: format!("{} total", format::bytes(panel.total)),
                         current: format::bytes(panel.meters[0].bytes),
                         span: format::span(panel.span),
+                        facts: vec![
+                            format!(
+                                "Used {:.0}%   Average {}",
+                                panel.meters[0].share * 100.0,
+                                format::bytes(panel.resident.average as u64)
+                            ),
+                            format!(
+                                "Free {}   Swap {}",
+                                format::bytes(panel.meters[1].bytes),
+                                format::bytes(panel.meters[2].bytes)
+                            ),
+                        ],
                         primary: panel.resident,
                         secondary: None,
                     }
@@ -201,6 +312,14 @@ fn card(model: Model, page: Page) -> impl IntoView {
                             format::rate(panel.up.current)
                         ),
                         span: format::span(panel.span),
+                        facts: vec![
+                            format!(
+                                "Peak ↓ {}   ↑ {}",
+                                format::rate(panel.down.peak),
+                                format::rate(panel.up.peak)
+                            ),
+                            format!("Links up {}", panel.interfaces_up),
+                        ],
                         primary: panel.down,
                         secondary: Some(panel.up),
                     }
@@ -215,6 +334,19 @@ fn card(model: Model, page: Page) -> impl IntoView {
                             format::rate(panel.write.current)
                         ),
                         span: format::span(panel.span),
+                        facts: panel
+                            .volumes
+                            .iter()
+                            .take(2)
+                            .map(|v| {
+                                format!(
+                                    "{}   {} of {}",
+                                    v.mount,
+                                    format::bytes(v.used),
+                                    format::bytes(v.total)
+                                )
+                            })
+                            .collect(),
                         primary: panel.read,
                         secondary: Some(panel.write),
                     }
@@ -248,6 +380,10 @@ fn card(model: Model, page: Page) -> impl IntoView {
             }
             text(class = "muted ellipsis") {{move || reading.with(|item| item.caption.clone())}}
             {chart.into_view()}
+            if move || page == Page::Cpu { {core_bars(model)} }
+            for index in move || reading.with(|item| 0..item.facts.len()), key = |i: &usize| *i {
+                text(class = "chart-caption") {{move || reading.with(|item| item.facts.get(index).cloned().unwrap_or_default())}}
+            }
             row(class = "chart-caption muted") {
                 text {{move || reading.with(|item| item.span.clone())}}
                 spacer()
@@ -277,7 +413,13 @@ fn trace(
             baseline - offset
         }
     };
-    let alpha = if inverted { 0.55 } else { 0.95 };
+    let brush = |alpha| {
+        if inverted {
+            Brush::Solid(zgui_color::Color::srgb(0.89, 0.63, 0.34, alpha))
+        } else {
+            Brush::Inherited { alpha }
+        }
+    };
     if let Some(bar_width) = bar_width {
         let bars = if bar_width == 1 {
             series.compact_bars(width as f32, cx.scale)
@@ -308,17 +450,14 @@ fn trace(
                 };
                 cx.scene.push(
                     ShapeBuilder::new(RoundedRect::from_rect(rect, radii).to_path(0.1))
-                        .fill(Brush::Inherited { alpha })
+                        .fill(brush(0.95))
                         .build(),
                 );
                 if bar.age == 0 && bars.latest < bar.peak {
                     let cap = y(bar.peak);
                     let cap = Rect::new(rect.x0, cap - 0.5, right, cap + 0.5);
-                    cx.scene.push(
-                        ShapeBuilder::new(cap.to_path(0.1))
-                            .fill(Brush::Inherited { alpha: 0.5 })
-                            .build(),
-                    );
+                    cx.scene
+                        .push(ShapeBuilder::new(cap.to_path(0.1)).fill(brush(0.5)).build());
                 }
             }
         }
@@ -359,9 +498,6 @@ fn trace(
             (*next_x, *next_y),
         );
     }
-    cx.scene.push(
-        ShapeBuilder::new(line)
-            .stroke(Brush::Inherited { alpha }, 1.5)
-            .build(),
-    );
+    cx.scene
+        .push(ShapeBuilder::new(line).stroke(brush(0.95), 1.5).build());
 }
