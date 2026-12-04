@@ -3,6 +3,7 @@
   rustPlatform,
   pkg-config,
   libpcap,
+  zstd,
   perl,
 }:
 
@@ -39,8 +40,12 @@ rustPlatform.buildRustPackage {
   preBuild = "export LIBGIT2_NO_VENDOR=0";
   preCheck = "export LIBGIT2_NO_VENDOR=0";
 
-  # libpcap comes in through `netwatch-sdk`.
-  buildInputs = [ libpcap ];
+  # libpcap comes in through `netwatch-sdk`; nixpkgs' Rust hook asks `zstd-sys`
+  # for a system libzstd via pkg-config.
+  buildInputs = [
+    libpcap
+    zstd
+  ];
 
   # A test runs perl as a program that buffers its output into pipes, as nettop does.
   nativeCheckInputs = [ perl ];
