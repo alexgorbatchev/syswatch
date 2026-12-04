@@ -77,20 +77,20 @@ pub fn processes(model: Model) -> impl IntoView {
             }
             row(class = "work-area") {
                 column(class = "process-panel") {
-                    row(class = "headings") {
-                        control(class = "name", node_ref = name_heading, tabindex = Focus::Sequential,
-                            on:click = move |_| model.monitor.update(|monitor| monitor.sort(Sort::Tiers))) {"Name"}
-                        text(class = "metric count") {"# procs"}
-                        {heading(model, "Age", "metric", Sort::Age)}
-                        {heading(model, "CPU", "metric", Sort::Cpu)}
-                        {heading(model, "Memory", "metric", Sort::Memory)}
-                        {heading(model, "Network", "metric wide", Sort::Network)}
-                        {heading(model, "Disk", "metric wide", Sort::Disk)}
-                        if move || !model.query.get().trim().is_empty() {
-                            spacer(class = "disclosure")
-                        }
-                    }
                     column(class = "tree-scroll") {
+                        row(class = "headings") {
+                            control(class = "name", node_ref = name_heading, tabindex = Focus::Sequential,
+                                on:click = move |_| model.monitor.update(|monitor| monitor.sort(Sort::Tiers))) {"Name"}
+                            text(class = "metric count") {"# procs"}
+                            {heading(model, "Age", "metric", Sort::Age)}
+                            {heading(model, "CPU", "metric", Sort::Cpu)}
+                            {heading(model, "Memory", "metric", Sort::Memory)}
+                            {heading(model, "Network", "metric wide", Sort::Network)}
+                            {heading(model, "Disk", "metric wide", Sort::Disk)}
+                            if move || !model.query.get().trim().is_empty() {
+                                spacer(class = "disclosure")
+                            }
+                        }
                         for key in move || keys.get(), key = |key: &RowKey| key.clone() {
                             {process_row(model, table, name_room, key)}
                         }
@@ -185,8 +185,16 @@ fn process_row(
     });
     view! {
         if move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.section.is_some())) {
-            label(class = "section") {{move || row.with(|value| value.as_ref()
+            row(class = "section section-grid") { text {{move || row.with(|value| value.as_ref()
                 .and_then(|(row, _)| row.section.as_ref()).map(|section| section.title.clone()).unwrap_or_default())}}
+                spacer(class = "count")
+                spacer(class = "section-divider")
+                spacer(class = "section-divider")
+                spacer(class = "section-divider")
+                spacer(class = "section-divider wide")
+                spacer(class = "section-divider wide")
+                if move || !model.query.get().trim().is_empty() { spacer(class = "disclosure") }
+            }
         }
         row(class = "process-row",
             class:selected = move || row.with(|value| value.as_ref().is_some_and(|(_, chosen)| *chosen)),
@@ -229,7 +237,7 @@ fn process_row(
             }
             text(class = "metric count") {{move || row.with(|value| value.as_ref().map(|(row, _)| row.count.to_string()).unwrap_or_default())}}
             text(class = "metric") {{move || row.with(|value| value.as_ref().and_then(|(row, _)| row.age)
-                .map(format::age).unwrap_or_else(|| "—".into()))}}
+                .map(format::short_age).unwrap_or_default())}}
             row(class = "metric charted") {
             text(
                 class:critical = move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.cpu.tone == Tone::Critical)),
@@ -291,7 +299,7 @@ fn details_row(model: Model, row: ProcessRow) -> impl IntoView {
         .map(|span| span.as_str())
         .collect::<String>();
     let key = row.key;
-    let age = row.age.map(format::age).unwrap_or_else(|| "—".into());
+    let age = row.age.map(format::short_age).unwrap_or_default();
     view! {
         control(class = "detail-row", tabindex = Focus::Sequential,
             on:double_click = move |_| {

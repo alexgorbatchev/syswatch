@@ -97,7 +97,7 @@
 .warning { color: var(--warning); }
 .matched { background: var(--selected); }
 .headings, .process-row { align-items: center; flex: none; min-height: 26px; gap: 0; }
-.headings { color: var(--muted); padding: 0 15px 4px 0; border-bottom: 1px solid var(--line); }
+.headings { color: var(--muted); position: sticky; top: 0; z-index: 1; background: var(--panel); padding: 0 0 4px; border-bottom: 1px solid var(--line); }
 .headings control:hover, .process-row:hover { background: var(--hover); }
 .process-row.selected:hover { background: var(--selected); }
 .tree-scroll { flex: 1 1 0; min-height: 0; overflow-y: scroll; }
@@ -153,3 +153,29 @@
 
 .detail-clip { overflow: hidden; justify-content: flex-end; }
 .detail-clip text { flex: none; min-width: 100%; }
+
+/* Share tracks across headings, search results and tree rows, including the reveal action. */
+.section-grid, .headings, .process-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 64px 48px 100px 128px 140px 140px;
+    grid-auto-columns: 18px;
+    grid-auto-flow: column;
+}
+.metric { min-width: 0; }
+@media (max-width: 1099px) {
+    .section-grid, .headings, .process-row { grid-template-columns: minmax(0, 1fr) 60px 44px 60px 80px 92px 92px; }
+}
+@media (max-width: 1050px) {
+    .section-grid, .headings, .process-row { grid-template-columns: minmax(0, 1fr) 60px 44px 60px 80px; }
+}
+
+.subsystem-readings { grid-template-columns: repeat(auto-fit, minmax(285px, 1fr)); }
+
+.section-grid { padding: 0; }
+.section-grid text { padding: 6px 8px 3px; }
+.section-divider { align-self: stretch; border-left: 1px solid var(--line); }
+@media (max-width: 1050px) { .section-divider.wide { display: none; } }
+.chart-caption { gap: 8px; }
+.network-card .legend-first { color: #4bb4a9; }
+.disk-card .legend-first { color: #7eb57d; }
+.legend-second { color: #e3a157; }

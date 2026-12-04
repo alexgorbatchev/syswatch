@@ -25,30 +25,92 @@ pub fn subsystem(model: Model, page: Page) -> impl IntoView {
     view! {
         column(class = "subsystem") {
             {card(model, page)}
-            if move || page == Page::Cpu {
-                {cores(model)}
-            } else {
             {move || model.monitor.with(|monitor| {
-                let items = monitor.shown().map(|(snap, history)| match page {
-                    Page::Memory => MemPanel::new(snap, history, 0).meters.into_iter()
-                        .map(|meter| format!("{}   {}", meter.label, format::bytes(meter.bytes))).collect(),
-                    Page::Disk => DiskPanel::new(snap, history, 0).volumes.into_iter()
-                        .map(|volume| format!("{}   {} / {}   {:.0}%", volume.mount, format::bytes(volume.used),
-                            format::bytes(volume.total), volume.usage)).collect(),
-                    Page::Network => snap.net.iter().map(|nic| format!("{}   {}",
-                        nic.name, if nic.is_up { "Up" } else { "Down" })).collect(),
-                    _ => Vec::new(),
-                }).unwrap_or_default();
+                let items: Vec<(String, String)> = monitor.shown().map(|(snap, history)| subsystem_readings(page, snap, history)).unwrap_or_default();
                 view! {
-                    column(class = "readings") {
-                        for item in move || items.clone(), key = |item: &String| item.clone() {
-                            label(class = "reading") {{item}}
+                    column(class = "readings subsystem-readings") {
+                        for item in move || items.clone(), key = |item: &(String, String)| item.clone() {
+                            row(class = "reading") { text(class = "muted") {{item.0}} spacer() text {{item.1}} }
                         }
                     }
                 }
             })}
-            }
+            if move || page == Page::Cpu { {cores(model)} }
         }
+    }
+}
+
+fn subsystem_readings(
+    page: Page,
+    snap: &syswatch_core::collect::Snapshot,
+    history: &syswatch_core::history::History,
+) -> Vec<(String, String)> {
+    match page {
+        Page::Cpu => {
+            let panel = CpuPanel::new(snap, history, 0);
+            let mut items = vec![
+                ("Load 5 min".into(), format!("{:.2}", panel.load[1])),
+                ("Load 15 min".into(), format!("{:.2}", panel.load[2])),
+                ("Average CPU".into(), format!("{:.1}%", panel.graph.average)),
+            ];
+            if let Some(rpm) = panel.vitals.fan_rpm {
+                items.push(("Fan".into(), format!("{rpm} rpm")));
+            }
+            items
+        }
+        Page::Memory => {
+            let panel = MemPanel::new(snap, history, 0);
+            let mut items: Vec<_> = panel
+                .meters
+                .into_iter()
+                .map(|m| {
+                    (
+                        m.label,
+                        format!("{} · {:.0}%", format::bytes(m.bytes), m.share * 100.0),
+                    )
+                })
+                .collect();
+            if let Some(p) = panel.pressure {
+                for (key, pct) in [
+                    ("CPU pressure", p.cpu_some),
+                    ("Memory pressure", p.mem_some),
+                    ("I/O pressure", p.io_some),
+                ] {
+                    items.push((key.into(), format!("{pct:.1}%")));
+                }
+            }
+            items
+        }
+        Page::Disk => DiskPanel::new(snap, history, 0)
+            .volumes
+            .into_iter()
+            .map(|v| {
+                (
+                    v.mount,
+                    format!(
+                        "{} / {} · {:.0}%",
+                        format::bytes(v.used),
+                        format::bytes(v.total),
+                        v.usage
+                    ),
+                )
+            })
+            .collect(),
+        Page::Network => {
+            let panel = NetPanel::new(snap, history, 0);
+            let mut items = vec![
+                ("Average download".into(), format::rate(panel.down.average)),
+                ("Average upload".into(), format::rate(panel.up.average)),
+            ];
+            items.extend(snap.net.iter().map(|nic| {
+                (
+                    nic.name.clone(),
+                    if nic.is_up { "Up" } else { "Down" }.into(),
+                )
+            }));
+            items
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -379,15 +441,27 @@ fn card(model: Model, page: Page) -> impl IntoView {
                 text(class = "value") {{move || reading.with(|item| item.current.clone())}}
             }
             text(class = "muted ellipsis") {{move || reading.with(|item| item.caption.clone())}}
+            row(class = "chart-caption muted") {
+                if move || matches!(page, Page::Network | Page::Disk) {
+                    text(class = "legend-first") {{if page == Page::Network { "Download" } else { "Read" }}}
+                    text(class = "legend-second") {{if page == Page::Network { "Upload" } else { "Write" }}}
+                }
+                spacer()
+                text {{move || reading.with(|item| match page {
+                    Page::Cpu => format!("{:.0}%",item.primary.ceiling),
+                    Page::Memory => format::bytes(item.primary.ceiling as u64),
+                    _ => format!("{} each way", format::rate(item.primary.ceiling))
+                })}}
+            }
             {chart.into_view()}
             if move || page == Page::Cpu { {core_bars(model)} }
             for index in move || reading.with(|item| 0..item.facts.len()), key = |i: &usize| *i {
                 text(class = "chart-caption") {{move || reading.with(|item| item.facts.get(index).cloned().unwrap_or_default())}}
             }
             row(class = "chart-caption muted") {
-                text {{move || reading.with(|item| item.span.clone())}}
+                text {{move || reading.with(|item| format!("{} ago", item.span))}}
                 spacer()
-                text {{match page { Page::Network => "↓ Download · ↑ Upload", Page::Disk => "Read · Write", _ => "" }}}
+                text {"now"}
             }
         }
     }
@@ -498,6 +572,37 @@ fn trace(
             (*next_x, *next_y),
         );
     }
+    if let Some(&(last_x, _)) = points.last().filter(|_| points.len() > 1) {
+        let body = area_under(&line, first.0, last_x, baseline);
+        cx.scene
+            .push(ShapeBuilder::new(body).fill(brush(0.20)).build());
+    }
     cx.scene
         .push(ShapeBuilder::new(line).stroke(brush(0.95), 1.5).build());
+}
+
+fn area_under(line: &BezPath, first_x: f64, last_x: f64, baseline: f64) -> BezPath {
+    let mut body = line.clone();
+    body.line_to((last_x, baseline));
+    body.line_to((first_x, baseline));
+    body.close_path();
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_bodies_close_to_their_own_baseline() {
+        for tip in [10.0, 30.0] {
+            let mut line = BezPath::new();
+            line.move_to((3.0, tip));
+            line.line_to((7.0, tip));
+            let body = area_under(&line, 3.0, 7.0, 20.0);
+            assert_eq!(body.area().abs(), 40.0);
+            assert_eq!(body.bounding_box().width(), 4.0);
+            assert_eq!(line.elements().len(), 2);
+        }
+    }
 }

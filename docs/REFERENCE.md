@@ -19,7 +19,9 @@ synthetic samples instead of collecting data from this computer.
 The overview keeps the CPU, memory, network and disk cards above the process
 tree and its details. The cards show CPU core activity and vitals, memory and
 swap usage, network peaks and disk capacity. Wide process rows show CPU,
-memory, network and disk histories alongside their current readings. Use the toolbar to open subsystem pages, switch to one
+memory, network and disk histories alongside their current readings. Ages use the
+largest whole unit in both the list and the details tree. Line charts fill to
+the baseline, including the center line for paired network and disk readings. Use the toolbar to open subsystem pages, switch to one
 saved SSH host at a time, pause sampling or step through history. The process
 view supports searching and revealing processes, expanding groups, sorting,
 selecting multiple rows and sending Terminate on live data.
