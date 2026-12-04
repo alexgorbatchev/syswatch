@@ -1,34 +1,81 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="106" y1="106" x2="382" y2="918">
-      <stop offset="0%" stop-color="#94ABBD"/>
-      <stop offset="50%" stop-color="#7A91A6"/>
-      <stop offset="100%" stop-color="#6D849A"/>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="106" y1="106" x2="471.4" y2="918">
+      <stop offset="0" stop-color="#9EB3C7"/>
+      <stop offset="0.5" stop-color="#5B7086"/>
+      <stop offset="1" stop-color="#7B8FA6"/>
     </linearGradient>
-    <linearGradient id="slate" gradientUnits="userSpaceOnUse" x1="120" y1="120" x2="387" y2="904">
-      <stop offset="0%" stop-color="#344756"/>
-      <stop offset="50%" stop-color="#1C2834"/>
-      <stop offset="100%" stop-color="#151F2B"/>
+    <linearGradient id="plate" gradientUnits="userSpaceOnUse" x1="112" y1="112" x2="472" y2="912">
+      <stop offset="0" stop-color="#4A5B6E"/>
+      <stop offset="0.5" stop-color="#314054"/>
+      <stop offset="1" stop-color="#263345"/>
     </linearGradient>
-    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="220" y1="265" x2="360" y2="501">
-      <stop offset="0%" stop-color="#C4F1FF"/>
-      <stop offset="50%" stop-color="#89C9FC"/>
-      <stop offset="100%" stop-color="#629FED"/>
+    <linearGradient id="lip0" gradientUnits="userSpaceOnUse" x1="233" y1="260" x2="279" y2="764">
+      <stop offset="0" stop-color="#222D3D"/>
+      <stop offset="1" stop-color="#607084"/>
     </linearGradient>
-    <linearGradient id="teal" gradientUnits="userSpaceOnUse" x1="254" y1="413" x2="394" y2="649">
-      <stop offset="0%" stop-color="#A9F5E4"/>
-      <stop offset="50%" stop-color="#68D4CB"/>
-      <stop offset="100%" stop-color="#40B9BC"/>
+    <linearGradient id="well0" gradientUnits="userSpaceOnUse" x1="235" y1="262" x2="279" y2="761">
+      <stop offset="0" stop-color="#141D2B"/>
+      <stop offset="1" stop-color="#1F2B3C"/>
     </linearGradient>
-    <linearGradient id="violet" gradientUnits="userSpaceOnUse" x1="288" y1="561" x2="428" y2="797">
-      <stop offset="0%" stop-color="#D4C7F4"/>
-      <stop offset="50%" stop-color="#B7A4EA"/>
-      <stop offset="100%" stop-color="#9788DB"/>
+    <linearGradient id="meter0" gradientUnits="userSpaceOnUse" x1="237" y1="510" x2="279" y2="759">
+      <stop offset="0" stop-color="#A8D9FF"/>
+      <stop offset="1" stop-color="#578DD8"/>
+    </linearGradient>
+    <linearGradient id="lip1" gradientUnits="userSpaceOnUse" x1="385" y1="260" x2="431" y2="764">
+      <stop offset="0" stop-color="#222D3D"/>
+      <stop offset="1" stop-color="#607084"/>
+    </linearGradient>
+    <linearGradient id="well1" gradientUnits="userSpaceOnUse" x1="387" y1="262" x2="431" y2="761">
+      <stop offset="0" stop-color="#141D2B"/>
+      <stop offset="1" stop-color="#1F2B3C"/>
+    </linearGradient>
+    <linearGradient id="meter1" gradientUnits="userSpaceOnUse" x1="389" y1="276" x2="431" y2="759">
+      <stop offset="0" stop-color="#A5ECFF"/>
+      <stop offset="1" stop-color="#498EF2"/>
+    </linearGradient>
+    <linearGradient id="lip2" gradientUnits="userSpaceOnUse" x1="537" y1="260" x2="583" y2="764">
+      <stop offset="0" stop-color="#222D3D"/>
+      <stop offset="1" stop-color="#607084"/>
+    </linearGradient>
+    <linearGradient id="well2" gradientUnits="userSpaceOnUse" x1="539" y1="262" x2="583" y2="761">
+      <stop offset="0" stop-color="#141D2B"/>
+      <stop offset="1" stop-color="#1F2B3C"/>
+    </linearGradient>
+    <linearGradient id="meter2" gradientUnits="userSpaceOnUse" x1="541" y1="434" x2="583" y2="759">
+      <stop offset="0" stop-color="#97F2E0"/>
+      <stop offset="1" stop-color="#30ADA9"/>
+    </linearGradient>
+    <linearGradient id="lip3" gradientUnits="userSpaceOnUse" x1="689" y1="260" x2="735" y2="764">
+      <stop offset="0" stop-color="#222D3D"/>
+      <stop offset="1" stop-color="#607084"/>
+    </linearGradient>
+    <linearGradient id="well3" gradientUnits="userSpaceOnUse" x1="691" y1="262" x2="735" y2="761">
+      <stop offset="0" stop-color="#141D2B"/>
+      <stop offset="1" stop-color="#1F2B3C"/>
+    </linearGradient>
+    <linearGradient id="meter3" gradientUnits="userSpaceOnUse" x1="693" y1="372" x2="735" y2="759">
+      <stop offset="0" stop-color="#DED2FF"/>
+      <stop offset="1" stop-color="#9681D8"/>
+    </linearGradient>
+    <linearGradient id="peak" gradientUnits="userSpaceOnUse" x1="541" y1="318" x2="583" y2="372">
+      <stop offset="0" stop-color="#FFDA94"/>
+      <stop offset="1" stop-color="#E4A756"/>
     </linearGradient>
   </defs>
-  <path fill="url(#edge)" d="M290 106 H734 A184 184 0 0 1 918 290 V734 A184 184 0 0 1 734 918 H290 A184 184 0 0 1 106 734 V290 A184 184 0 0 1 290 106 Z"/>
-  <path fill="url(#slate)" d="M290 120 H734 A170 170 0 0 1 904 290 V734 A170 170 0 0 1 734 904 H290 A170 170 0 0 1 120 734 V290 A170 170 0 0 1 290 120 Z"/>
-  <path fill="none" stroke="url(#sky)" stroke-width="64" stroke-linecap="round" d="M250.0 445.0 H332.0 a165 165 0 0 0 96.9846 -31.5122 l116.9589 -84.9756 a165 165 0 0 1 96.9846 -31.5122 H750.0"/>
-  <path fill="none" stroke="url(#teal)" stroke-width="64" stroke-linecap="round" d="M284.0 593.0 H366.0 a165 165 0 0 0 96.9846 -31.5122 l116.9589 -84.9756 a165 165 0 0 1 96.9846 -31.5122 H750.0"/>
-  <path fill="none" stroke="url(#violet)" stroke-width="64" stroke-linecap="round" d="M318.0 741.0 H400.0 a165 165 0 0 0 96.9846 -31.5122 l116.9589 -84.9756 a165 165 0 0 1 96.9846 -31.5122 H750.0"/>
+  <rect x="106" y="106" width="812" height="812" rx="184" fill="url(#rim)"/>
+  <rect x="112" y="112" width="800" height="800" rx="178" fill="url(#plate)"/>
+  <rect x="233" y="260" width="102" height="504" rx="24" fill="url(#lip0)"/>
+  <rect x="235" y="262" width="98" height="499" rx="22" fill="url(#well0)"/>
+  <rect x="237" y="510" width="94" height="249" rx="18" fill="url(#meter0)"/>
+  <rect x="385" y="260" width="102" height="504" rx="24" fill="url(#lip1)"/>
+  <rect x="387" y="262" width="98" height="499" rx="22" fill="url(#well1)"/>
+  <rect x="389" y="276" width="94" height="483" rx="18" fill="url(#meter1)"/>
+  <rect x="537" y="260" width="102" height="504" rx="24" fill="url(#lip2)"/>
+  <rect x="539" y="262" width="98" height="499" rx="22" fill="url(#well2)"/>
+  <rect x="541" y="434" width="94" height="325" rx="18" fill="url(#meter2)"/>
+  <rect x="689" y="260" width="102" height="504" rx="24" fill="url(#lip3)"/>
+  <rect x="691" y="262" width="98" height="499" rx="22" fill="url(#well3)"/>
+  <rect x="693" y="372" width="94" height="387" rx="18" fill="url(#meter3)"/>
+  <rect x="541" y="318" width="94" height="54" rx="14" fill="url(#peak)"/>
 </svg>
