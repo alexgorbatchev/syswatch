@@ -1,24 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-<defs>
-<linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="#3a3f47"/>
-<stop offset="1" stop-color="#23262b"/>
-</linearGradient>
-<linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="#79a7e2" stop-opacity="0.7"/>
-<stop offset="1" stop-color="#79a7e2" stop-opacity="0.06"/>
-</linearGradient>
-<clipPath id="plate">
-<rect x="106" y="106" width="812" height="812" rx="184"/>
-</clipPath>
-</defs>
-<rect x="106" y="106" width="812" height="812" rx="184" fill="url(#ground)"/>
-<g clip-path="url(#plate)">
-<rect x="106" y="350" width="812" height="8" fill="#ffffff" fill-opacity="0.08"/>
-<rect x="106" y="548" width="812" height="8" fill="#ffffff" fill-opacity="0.08"/>
-<rect x="106" y="746" width="812" height="8" fill="#ffffff" fill-opacity="0.08"/>
-<path d="M106 690 C170 690 190 600 250 600 C320 600 330 690 390 690 C460 690 460 300 530 300 C600 300 600 590 670 590 C730 590 740 470 800 470 C850 470 870 530 918 530 L918 918 L106 918 Z" fill="url(#area)"/>
-<path d="M106 690 C170 690 190 600 250 600 C320 600 330 690 390 690 C460 690 460 300 530 300 C600 300 600 590 670 590 C730 590 740 470 800 470 C850 470 870 530 918 530" fill="none" stroke="#8fb9f0" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
-</g>
-<rect x="110" y="110" width="804" height="804" rx="180" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="8"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="106" y1="106" x2="382" y2="918">
+      <stop offset="0%" stop-color="#94ABBD"/>
+      <stop offset="50%" stop-color="#7A91A6"/>
+      <stop offset="100%" stop-color="#6D849A"/>
+    </linearGradient>
+    <linearGradient id="slate" gradientUnits="userSpaceOnUse" x1="120" y1="120" x2="387" y2="904">
+      <stop offset="0%" stop-color="#344756"/>
+      <stop offset="50%" stop-color="#1C2834"/>
+      <stop offset="100%" stop-color="#151F2B"/>
+    </linearGradient>
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="220" y1="265" x2="360" y2="501">
+      <stop offset="0%" stop-color="#C4F1FF"/>
+      <stop offset="50%" stop-color="#89C9FC"/>
+      <stop offset="100%" stop-color="#629FED"/>
+    </linearGradient>
+    <linearGradient id="teal" gradientUnits="userSpaceOnUse" x1="254" y1="413" x2="394" y2="649">
+      <stop offset="0%" stop-color="#A9F5E4"/>
+      <stop offset="50%" stop-color="#68D4CB"/>
+      <stop offset="100%" stop-color="#40B9BC"/>
+    </linearGradient>
+    <linearGradient id="violet" gradientUnits="userSpaceOnUse" x1="288" y1="561" x2="428" y2="797">
+      <stop offset="0%" stop-color="#D4C7F4"/>
+      <stop offset="50%" stop-color="#B7A4EA"/>
+      <stop offset="100%" stop-color="#9788DB"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#edge)" d="M290 106 H734 A184 184 0 0 1 918 290 V734 A184 184 0 0 1 734 918 H290 A184 184 0 0 1 106 734 V290 A184 184 0 0 1 290 106 Z"/>
+  <path fill="url(#slate)" d="M290 120 H734 A170 170 0 0 1 904 290 V734 A170 170 0 0 1 734 904 H290 A170 170 0 0 1 120 734 V290 A170 170 0 0 1 290 120 Z"/>
+  <path fill="none" stroke="url(#sky)" stroke-width="64" stroke-linecap="round" d="M250.0 445.0 H332.0 a165 165 0 0 0 96.9846 -31.5122 l116.9589 -84.9756 a165 165 0 0 1 96.9846 -31.5122 H750.0"/>
+  <path fill="none" stroke="url(#teal)" stroke-width="64" stroke-linecap="round" d="M284.0 593.0 H366.0 a165 165 0 0 0 96.9846 -31.5122 l116.9589 -84.9756 a165 165 0 0 1 96.9846 -31.5122 H750.0"/>
+  <path fill="none" stroke="url(#violet)" stroke-width="64" stroke-linecap="round" d="M318.0 741.0 H400.0 a165 165 0 0 0 96.9846 -31.5122 l116.9589 -84.9756 a165 165 0 0 1 96.9846 -31.5122 H750.0"/>
 </svg>
