@@ -21,7 +21,10 @@ if [ "$(uname -s)" = Darwin ]; then
   app=$!
   sleep 15
   kill -0 "$app"
-  screencapture -x "$screenshot"
+  if ! agent-snip screen capture -o "$screenshot"; then
+    echo "agent-snip screen capture needs macOS Screen Recording permission; falling back to screencapture -x" >&2
+    screencapture -x "$screenshot"
+  fi
   exit 0
 fi
 
@@ -29,8 +32,31 @@ fi
 app=$!
 sleep 15
 kill -0 "$app"
-xwininfo -root -tree | grep -F '"syswatch"'
-import -window root "$screenshot"
-colors=$(identify -format "%k" "$screenshot")
-echo "$colors colors drawn"
-[ "$colors" -gt 50 ]
+window=$(xwininfo -root -tree | grep -F '"syswatch"' | head -n 1)
+echo "$window"
+capture=$(agent-snip screen capture -o "$screenshot" --json)
+echo "$capture"
+box=$(jq -rn --arg line "$window" --argjson cap "$capture" '
+  ($line | capture("(?<w>[0-9]+)x(?<h>[0-9]+)(?<x>[+-][0-9]+)(?<y>[+-][0-9]+)")) as $m
+  | ($m.x | sub("^\\+"; "") | tonumber) as $x | ($m.y | sub("^\\+"; "") | tonumber) as $y
+  | ($m.w | tonumber) as $w | ($m.h | tonumber) as $h
+  | ([0, $x] | max) as $x0 | ([0, $y] | max) as $y0
+  | ([$cap.width, $x + $w] | min) as $x1 | ([$cap.height, $y + $h] | min) as $y1
+  | ($x1 - $x0) as $bw | ($y1 - $y0) as $bh
+  | if $bw > 64 and $bh > 64 then
+      "\($x0 + 24),\($y0 + 24),\($bw - 48),\($bh - 48)"
+    elif $bw > 0 and $bh > 0 then
+      "\($x0),\($y0),\($bw),\($bh)"
+    else
+      error("syswatch window is outside the captured display")
+    end
+')
+probe=$(agent-snip image probe "$screenshot" --box "$box" --json)
+echo "$probe"
+printf '%s' "$probe" | jq -e '
+  .background != .foreground
+  and .horizontal_span != null
+  and .vertical_span != null
+  and (.horizontal_span[1] - .horizontal_span[0]) > 100
+  and (.vertical_span[1] - .vertical_span[0]) > 100
+' >/dev/null

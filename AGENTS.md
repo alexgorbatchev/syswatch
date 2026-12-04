@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-03 14:27
+last_modified: 2026-12-03 16:06
 status: current
 ---
 
@@ -30,7 +30,8 @@ over SSH, with their own commands or with a copy of the CLI.
   `just gui screenshots-live capture <directory> [state ...]` shows this computer,
   for nobody else to see.
 - The phone app and pairing: `just mobile test [name]`; its screens of made-up hosts:
-  `just mobile screenshots capture <directory> [screen ...]` (`list` prints screens);
+  `just mobile screenshots capture <directory> [screen ...]` (`list` prints screens,
+  `live <screen>` opens a window);
   the Android package:
   `just mobile package [release|profiling] [target ...]`, `x86_64-linux-android` for an
   emulator. Debug builds crash in emulators.

@@ -9,6 +9,7 @@ on:
       - '.github/workflows/release.yml'
       - 'crates/gui/packaging/**'
       - 'scripts/package-app.sh'
+      - 'scripts/smoke-app.sh'
       - 'crates/gui/sessions/**'
       - 'crates/core/src/remote/**'
 
@@ -240,10 +241,13 @@ jobs:
         include:
           - os: ubuntu-24.04
             name: syswatch-app-linux-x86_64
+            agent_snip: linux_amd64
           - os: ubuntu-24.04-arm
             name: syswatch-app-linux-aarch64
+            agent_snip: linux_arm64
           - os: macos-latest
             name: syswatch-app-macos-aarch64
+            agent_snip: darwin_arm64
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -253,11 +257,30 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: dist
+      - name: Cache agent-snip
+        id: agent-snip-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/agent-snip
+          key: agent-snip-1.0.0-${{ matrix.agent_snip }}
+      - name: Install agent-snip
+        if: steps.agent-snip-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/agent-snip"
+          curl -fsSL "https://github.com/alexgorbatchev/agent-snip/releases/download/v1.0.0/agent-snip_1.0.0_${{ matrix.agent_snip }}.tar.gz" \
+            | tar xzf - -C "${RUNNER_TEMP}/agent-snip" agent-snip
+      - name: Add agent-snip to PATH
+        shell: bash
+        run: |
+          echo "${RUNNER_TEMP}/agent-snip" >> "$GITHUB_PATH"
+          "${RUNNER_TEMP}/agent-snip/agent-snip" --version
       - name: Install a display and a software renderer
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 imagemagick \
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 \
             mesa-vulkan-drivers x11-utils xauth xvfb
       - run: bash scripts/smoke-app.sh dist/*.tar.gz smoke.png
       - uses: actions/upload-artifact@v4
