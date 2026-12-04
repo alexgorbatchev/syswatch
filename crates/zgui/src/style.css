@@ -189,7 +189,7 @@
 .header-tip { max-width: 260px; }
 .headings > *, .process-row > * { align-self: stretch; align-content: center; }
 .branch-name { align-items: center; gap: 0; padding-left: 8px; overflow: hidden; }
-.guide { position: relative; width: 18px; flex: none; align-self: stretch; color: var(--muted); }
+.guide { position: relative; width: 18px; flex: none; align-self: stretch; color: var(--line); }
 .stem, .arm { position: absolute; background: currentColor; left: 9px; }
 .stem { top: 0; height: 100%; width: 1px; }
 .stem.ends { height: 50%; }
