@@ -302,19 +302,24 @@ fn settings_are_changed_saved_and_applied(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(640.), px(400.)));
     cx.run_until_parked();
     // The Charts row put the history below the fold of a small window, so the
-    // wheel turns over the first row.
+    // wheel turns over the first row just far enough to bring the whole panel
+    // into view without scrolling `Keep` past the top when macOS also shows the
+    // reader controls below it.
     let keep = cx.debug_bounds("segment dark").unwrap();
+    let before = cx.debug_bounds("history-settings").unwrap();
+    let scroll = (before.bottom() - px(285.)).max(px(0.));
     cx.simulate_event(gpui::ScrollEvent {
         position: keep.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-200.))),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), -scroll)),
         ..Default::default()
     });
     cx.run_until_parked();
     let segment = cx.debug_bounds("segment 30 s").expect("the choices");
     let history_panel = cx.debug_bounds("history-settings").unwrap();
     assert!(
-        history_panel.bottom() <= px(290.),
-        "the estimate is visible"
+        history_panel.top() >= keep.top() && history_panel.bottom() <= px(290.),
+        "the history controls and estimate are both visible: {history_panel:?} (top >= {:?})",
+        keep.top()
     );
     cx.simulate_click(segment.center(), Modifiers::none());
     cx.run_until_parked();
