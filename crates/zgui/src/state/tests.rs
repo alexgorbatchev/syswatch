@@ -95,3 +95,18 @@ fn hiding_system_rows_updates_the_tree_and_finder() {
     assert!(monitor.table("").unwrap().table.pids < initial);
     assert!(monitor.table("systemd").unwrap().table.rows.is_empty());
 }
+
+#[test]
+fn connectors_end_at_last_sibling_and_continue_past_descendants() {
+    assert_eq!(
+        super::guide_paths([0, 1, 2, 2, 1, 0].into_iter()),
+        vec![
+            vec![],
+            vec![true],
+            vec![true, true],
+            vec![true, false],
+            vec![false],
+            vec![]
+        ]
+    );
+}

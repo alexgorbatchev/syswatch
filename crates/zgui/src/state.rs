@@ -14,7 +14,21 @@ use syswatch_core::tiers::Tiers;
 #[derive(PartialEq)]
 pub struct Rows {
     pub table: ProcessTable,
+    pub guides: Vec<Vec<bool>>,
     pub indices: HashMap<RowKey, usize>,
+}
+
+/// At each indent, whether the branch continues below the current row.
+pub fn guide_paths(depths: impl DoubleEndedIterator<Item = usize>) -> Vec<Vec<bool>> {
+    let mut later = Vec::new();
+    let mut paths = Vec::new();
+    for depth in depths.rev() {
+        later.resize(depth + 1, false);
+        paths.push(later[1..].to_vec());
+        later[depth] = true;
+    }
+    paths.reverse();
+    paths
 }
 
 pub struct Monitor {
@@ -102,7 +116,12 @@ impl Monitor {
             .enumerate()
             .map(|(index, row)| (row.key.clone(), index))
             .collect();
-        Some(Rows { table, indices })
+        let guides = guide_paths(table.rows.iter().map(|row| row.depth));
+        Some(Rows {
+            table,
+            indices,
+            guides,
+        })
     }
 
     pub fn choose(&mut self, key: RowKey, searching: bool, extend: bool, toggle: bool) {
@@ -143,6 +162,10 @@ impl Monitor {
                 .extend(branches_over(snap, &self.forests.get(snap), &key));
             self.tree.choose(key);
         }
+    }
+
+    pub fn order(&self) -> Sort {
+        self.tree.sorting.sort
     }
 
     pub fn sort(&mut self, sort: Sort) {

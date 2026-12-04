@@ -24,7 +24,10 @@ largest whole unit in both the list and the details tree. Line charts fill to
 the baseline, including the center line for paired network and disk readings. Use the toolbar to open subsystem pages, switch to one
 saved SSH host at a time, pause sampling or step through history. The process
 view supports searching and revealing processes, expanding groups, sorting,
-selecting multiple rows and sending Terminate on live data.
+selecting multiple rows and sending Terminate on live data. Both trees draw branch
+lines and use chevrons to expand or collapse a node. Hover or focus a column’s
+info icon for its meaning. Sorting a metric shows a down arrow beside its name.
+Press the active heading again or select Name to return to the grouped order.
 
 This desktop reads existing settings and saved hosts. Appearance and chart
 changes apply for the current session. Fleet view, host editing, password

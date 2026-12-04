@@ -8364,6 +8364,7 @@ dependencies = [
  "zgui",
  "zgui-color",
  "zgui-ui",
+ "zgui-ui-icons",
 ]
 
 [[package]]
