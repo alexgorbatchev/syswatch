@@ -205,3 +205,54 @@ fn moving_back_again_keeps_the_chart_window_frozen() {
     monitor.look(first);
     assert_eq!(monitor.shown().unwrap().1.newest(), frozen);
 }
+
+#[test]
+fn collapsed_group_tracks_termination_until_the_process_exits() {
+    use syswatch_core::signal::{termination::Termination, Refusal};
+    let mut monitor = fixture();
+    let table = monitor.table("").unwrap().table;
+    let key = table.rows[table.selected.unwrap()].key.clone();
+    let target = table.subject.unwrap().targets.into_iter().next().unwrap();
+    let attempt = monitor.mark_termination(std::slice::from_ref(&target));
+    assert_eq!(monitor.terminations.get(&key), Some(&Termination::Sending));
+    let refusal = Refusal {
+        target: target.clone(),
+        reason: "Permission denied".into(),
+    };
+    monitor
+        .terminations
+        .finish(attempt, &[refusal], std::time::Instant::now());
+    assert!(
+        matches!(monitor.terminations.get(&key), Some(Termination::Failed {reason, ..}) if reason == "Permission denied")
+    );
+    let mut snapshot = demo::at(21);
+    snapshot.procs.retain(|p| p.pid != target.pid);
+    monitor.push(snapshot);
+    assert_eq!(monitor.terminations.get(&key), None);
+}
+
+#[test]
+fn holding_cpu_order_keeps_rows_in_place_as_samples_change() {
+    let mut monitor = fixture();
+    monitor.sort(Sort::Cpu);
+    let rows = |m: &mut Monitor| {
+        m.table("")
+            .unwrap()
+            .table
+            .rows
+            .into_iter()
+            .map(|row| row.key)
+            .collect::<Vec<_>>()
+    };
+    let original = rows(&mut monitor);
+    let target = monitor.table("").unwrap().table.subject.unwrap().targets[0].pid;
+    monitor.hold(Some(Sort::Cpu));
+    let mut sample = demo::at(21);
+    for p in &mut sample.procs {
+        p.cpu_pct = if p.pid == target { 0. } else { 99. };
+    }
+    monitor.push(sample);
+    assert_eq!(rows(&mut monitor), original);
+    monitor.hold(None);
+    assert_ne!(rows(&mut monitor), original);
+}

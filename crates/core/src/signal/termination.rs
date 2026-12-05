@@ -1,26 +1,28 @@
+//! Progress of termination requests for one sampled machine.
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use syswatch_core::collect::Snapshot;
-use syswatch_core::process_tree::{Forest, GroupMode, RowKey, Tree};
-use syswatch_core::signal::{Refusal, Target};
+use crate::collect::Snapshot;
+use crate::process_tree::{Forest, GroupMode, RowKey, Tree};
+use crate::signal::{Refusal, Target};
 
 const GRACE: Duration = Duration::from_secs(6);
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Termination {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Termination {
     Sending,
     Waiting(Instant),
     Failed { process: String, reason: String },
 }
 
-pub(super) struct Attempt {
+pub struct Attempt {
     id: u64,
     targets: Vec<Target>,
 }
 
 #[derive(Default)]
-pub(super) struct Terminations {
+pub struct Terminations {
     last: u64,
     processes: HashMap<RowKey, (u64, Termination)>,
     groups: HashMap<RowKey, Vec<RowKey>>,
@@ -31,7 +33,11 @@ fn key(target: &Target) -> RowKey {
 }
 
 impl Terminations {
-    pub(super) fn get(&self, key: &RowKey) -> Option<&Termination> {
+    pub fn is_empty(&self) -> bool {
+        self.processes.is_empty()
+    }
+
+    pub fn get(&self, key: &RowKey) -> Option<&Termination> {
         if let Some((_, state)) = self.processes.get(key) {
             return Some(state);
         }
@@ -42,7 +48,7 @@ impl Terminations {
             .max_by_key(|state| matches!(state, Termination::Failed { .. }))
     }
 
-    pub(super) fn group(&mut self, snapshot: &Snapshot, forest: &Forest) {
+    pub fn group(&mut self, snapshot: &Snapshot, forest: &Forest) {
         self.groups.clear();
         if self.processes.is_empty() {
             return;
@@ -65,7 +71,7 @@ impl Terminations {
         }
     }
 
-    pub(super) fn begin(&mut self, targets: &[Target]) -> Attempt {
+    pub fn begin(&mut self, targets: &[Target]) -> Attempt {
         self.last += 1;
         let id = self.last;
         for target in targets {
@@ -78,7 +84,7 @@ impl Terminations {
         }
     }
 
-    pub(super) fn finish(&mut self, attempt: Attempt, refusals: &[Refusal], now: Instant) {
+    pub fn finish(&mut self, attempt: Attempt, refusals: &[Refusal], now: Instant) {
         let refused: HashMap<_, _> = refusals
             .iter()
             .map(|refusal| (key(&refusal.target), &refusal.reason))
@@ -107,7 +113,7 @@ impl Terminations {
         }
     }
 
-    pub(super) fn observe(&mut self, snapshot: &Snapshot, now: Instant) {
+    pub fn observe(&mut self, snapshot: &Snapshot, now: Instant) {
         if self.processes.is_empty() {
             return;
         }
@@ -136,7 +142,7 @@ impl Terminations {
 mod tests {
     use std::time::SystemTime;
 
-    use syswatch_core::collect::ProcTick;
+    use crate::collect::ProcTick;
 
     use super::*;
 

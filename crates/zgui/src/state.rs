@@ -32,12 +32,15 @@ pub fn guide_paths(depths: impl DoubleEndedIterator<Item = usize>) -> Vec<Vec<bo
 }
 
 pub struct Monitor {
+    pub terminations: syswatch_core::signal::termination::Terminations,
+    pub remote_attempts: std::collections::VecDeque<syswatch_core::signal::termination::Attempt>,
     latest: Option<Snapshot>,
     past: Option<(Snapshot, History, Tiers)>,
     history: History,
     recording: Recording,
     forests: ForestCache,
     tree: TreeState,
+    held: Option<(Sort, syswatch_core::order::Held)>,
     search_tree: TreeState,
 }
 
@@ -49,20 +52,38 @@ impl Monitor {
         tree.sorting.sort = settings.sort;
         tree.hide_system = true;
         Self {
+            terminations: Default::default(),
+            remote_attempts: Default::default(),
             latest: None,
             past: None,
             history,
             recording: Recording::new(settings.history),
             forests: ForestCache::default(),
+            held: None,
             search_tree: tree.clone(),
             tree,
         }
     }
 
     pub fn push(&mut self, snap: Snapshot) {
-        self.history.push_with(&snap, &self.forests.get(&snap));
+        let forest = self.forests.get(&snap);
+        self.terminations.observe(&snap, std::time::Instant::now());
+        self.terminations.group(&snap, &forest);
+        self.history.push_with(&snap, &forest);
         self.recording.push(&snap);
         self.latest = Some(snap);
+    }
+
+    pub fn mark_termination(
+        &mut self,
+        targets: &[syswatch_core::signal::Target],
+    ) -> syswatch_core::signal::termination::Attempt {
+        let attempt = self.terminations.begin(targets);
+        if let Some(snapshot) = &self.latest {
+            self.terminations
+                .group(snapshot, &self.forests.get(snapshot));
+        }
+        attempt
     }
 
     pub fn set_history(&mut self, settings: syswatch_core::config::HistorySettings) {
@@ -116,7 +137,10 @@ impl Monitor {
             .past
             .as_ref()
             .map(|(_, _, tiers)| tiers)
-            .unwrap_or_else(|| history.tiers());
+            .unwrap_or_else(|| {
+                self.held()
+                    .map_or_else(|| history.tiers().as_ref(), |h| h.tiers.as_ref())
+            });
         Some((snap, self.forests.get(snap), tiers))
     }
 
@@ -187,9 +211,16 @@ impl Monitor {
     }
 
     pub fn table(&mut self, query: &str) -> Option<Rows> {
+        self.tree.sorting.held = self.held().and_then(|h| h.used.clone());
+        self.search_tree.sorting.held = self.tree.sorting.held.clone();
         let (snap, tiers) = match &self.past {
             Some((snap, _, tiers)) => (snap, tiers),
-            None => (self.latest.as_ref()?, self.history.tiers().as_ref()),
+            None => (
+                self.latest.as_ref()?,
+                self.held
+                    .as_ref()
+                    .map_or_else(|| self.history.tiers().as_ref(), |(_, h)| h.tiers.as_ref()),
+            ),
         };
         let forest = self.forests.get(snap);
         let table = match Query::new(query) {
@@ -332,6 +363,30 @@ impl Monitor {
                 .extend(branches_over(snap, &self.forests.get(snap), &key));
             self.tree.choose(key);
         }
+    }
+
+    pub fn hold(&mut self, sort: Option<Sort>) {
+        if self.held.as_ref().map(|(sort, _)| *sort) == sort {
+            return;
+        }
+        self.held = sort.map(|sort| {
+            (
+                sort,
+                syswatch_core::order::Held::new(
+                    self.history.tiers(),
+                    self.latest.as_ref(),
+                    &self.forests,
+                    sort,
+                ),
+            )
+        });
+    }
+
+    pub fn held(&self) -> Option<&syswatch_core::order::Held> {
+        self.held
+            .as_ref()
+            .filter(|_| self.past.is_none())
+            .map(|(_, held)| held)
     }
 
     pub fn order(&self) -> Sort {

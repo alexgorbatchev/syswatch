@@ -371,3 +371,15 @@
 .section-grid .section-name text { padding: 5px 0; }
 .section-rule { width: 22px; height: 1px; background: var(--muted); opacity: 0.5; }
 .within .section-rule { opacity: 0.24; }
+
+.process-row, .process-fleet { transition: background-color 180ms; }
+.process-row.section_lit, .process-fleet.section_lit { background-color: color-mix(in srgb, var(--text) 3.5%, var(--panel)); }
+.process-row.section_lit.selected, .process-fleet.section_lit.selected { background-color: var(--selected); }
+
+.section-crossbar { position: absolute; top: 50%; left: 8px; right: 0; height: 1px; background: var(--line); }
+.section-name text { background: var(--panel); }
+.section-grid .section-name text, .fleet-section .section-name text { padding-left: 6px; padding-right: 6px; }
+
+.fleet-row .fleet-reading { align-items: center; justify-content: flex-end; gap: 6px; }
+.fleet_charts .fleet-row .metric:last-child { flex-basis: 178px; }
+.fleet_charts .fleet-reading .row-spark { width: 80px; }

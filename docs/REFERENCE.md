@@ -23,10 +23,10 @@ memory, network and disk histories alongside their current readings. Ages use th
 largest whole unit in both the list and the details tree. Line charts fill to
 the baseline, including the center line for paired network and disk readings. The toolbar groups All Hosts and the six single-computer views with the computer menu, which also opens Settings. Pause sampling to show the history controls. Narrow windows use icons for the views. The process
 view supports searching and revealing processes, expanding groups, sorting,
-selecting multiple rows and sending signals from the Kill submenu on live data. Terminate sends immediately. Other signals ask for confirmation. Both trees draw branch
+selecting multiple rows and sending signals from the Kill submenu on live data. Terminate sends immediately. The process and its collapsed groups show progress. If termination fails, the info icon identifies the process and the reason. Other signals ask for confirmation. Both trees draw branch
 lines and use chevrons to expand or collapse a node. Hover or focus a column’s
 info icon for its meaning. Sorting a metric shows a down arrow beside its name.
-Press the active heading again or select Name to return to the grouped order.
+Press the active heading again or select Name to return to the grouped order. Rows keep their order while the pointer is over the list or its menu is open. Pointing at a tier or one of its rows highlights the rows in that section.
 
 This desktop reads existing settings and saved hosts. The magnifier in the process toolbar opens the finder. Settings opens over the current view. Theme, chart style, history retention, recording interval, All Hosts sort order and the details width are saved between runs. The demo keeps its changes in memory. All Hosts shows resource use across saved computers. The computer menu includes host editing and phone pairing. Add Host opens an SSH alias picker with multiple selection or a custom connection form. In All Hosts, Shift extends a selection, Ctrl or Cmd toggles a row, and Shift F10 opens the selected row’s menu. Signal confirmations list the target count for each affected computer. Disk offers a directory scan through Analyze space. Selecting a local agent process looks up its sessions using the desktop session helper when installed. The rest of this
 reference describes that desktop and the CLI.

@@ -44,12 +44,13 @@ fn with_machines<R>(sources: Sources, read: impl FnOnce(&[Machine<'_>]) -> R) ->
                     snap,
                     forest,
                     tiers,
+                    m.held().and_then(|h| h.used.as_deref()),
                 ))
             })
             .collect::<Vec<_>>();
         let machines = parts
             .iter()
-            .map(|(id, snap, forest, tiers)| Machine {
+            .map(|(id, snap, forest, tiers, held)| Machine {
                 id,
                 name: if id.is_empty() {
                     &snap.host.hostname
@@ -59,7 +60,7 @@ fn with_machines<R>(sources: Sources, read: impl FnOnce(&[Machine<'_>]) -> R) ->
                 snap,
                 forest,
                 tiers,
-                held: None,
+                held: *held,
             })
             .collect::<Vec<_>>();
         read(&machines)
@@ -141,6 +142,19 @@ pub fn view(model: Model) -> impl IntoView {
     });
     let subject = RwSignal::new_local(None::<syswatch_core::fleet::Subject>);
     let menu_open = RwSignal::new(false);
+    let over = RwSignal::new(false);
+    crate::processes::hold_rows(
+        over,
+        menu_open,
+        move || model.settings.with(|s| s.all_hosts_sort.by),
+        move |sort| {
+            if let Some(items) = sources.try_get_value() {
+                for (_, source) in items {
+                    source.monitor.try_update(|m| m.hold(sort));
+                }
+            }
+        },
+    );
     let pending = RwSignal::new_local(None::<(ProcessSignal, Vec<syswatch_core::fleet::On>)>);
     let clipboard = StoredValue::new_local(use_clipboard());
     let send = move |signal, groups: Vec<syswatch_core::fleet::On>| {
@@ -256,25 +270,88 @@ pub fn view(model: Model) -> impl IntoView {
         let across = count.div_ceil(count.div_ceil(per_row).max(1)).max(1);
         Some(format!("repeat({across}, minmax(0px, 1fr))"))
     };
+    let sections = crate::processes::HoverSections::new(Memo::new(move |_| {
+        table.with(|(t, _)| {
+            crate::processes::section_starts(t.rows.iter().map(|r| r.section.is_some()))
+        })
+    }));
     let paths = Memo::new(move |_| {
         table.with(|(t, _)| crate::state::guide_paths(t.rows.iter().map(|r| r.depth)))
     });
+    let endings = Memo::new(move |_| {
+        use syswatch_core::signal::termination::Termination;
+        sources.with_value(|sources| {
+            let tracked = sources
+                .iter()
+                .filter_map(|(host, source)| {
+                    let monitor = source.monitor.read();
+                    if monitor.is_historical() || monitor.terminations.is_empty() {
+                        return None;
+                    }
+                    Some((
+                        host.as_ref().map(|h| h.name.as_str()).unwrap_or(""),
+                        monitor,
+                    ))
+                })
+                .collect::<std::collections::HashMap<_, _>>();
+            let mut endings = std::collections::HashMap::new();
+            if !tracked.is_empty() {
+                table.with(|(table, names)| {
+                    for (index, row) in table.rows.iter().enumerate().filter(|(_, r)| !r.expanded) {
+                        let status = row
+                            .own
+                            .iter()
+                            .zip(names)
+                            .filter_map(|(own, (host, _))| {
+                                tracked.get(host.as_str())?.terminations.get(own.as_ref()?)
+                            })
+                            .max_by_key(|status| matches!(status, Termination::Failed { .. }));
+                        if let Some(status) = status {
+                            endings.insert(index, status.clone());
+                        }
+                    }
+                });
+            }
+            endings
+        })
+    });
+    let ordered_sources = Memo::new(move |_| {
+        table.with(|(_, names)| {
+            sources.with_value(|sources| {
+                names
+                    .iter()
+                    .map(|(id, _)| {
+                        sources
+                            .iter()
+                            .find(|(host, _)| host.as_ref().map_or("", |h| h.name.as_str()) == id)
+                            .map(|(_, m)| m.monitor)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+    });
+    let room = Memo::new(move |_| {
+        table.with(|(_, hosts)| {
+            let columns: usize = hosts.iter().map(|(_, name)| host_width(name)).sum();
+            let spare = list_size.get().width.0 / scale.get()
+                - (columns + 510 + 7 * (hosts.len() + 2)) as f32;
+            (spare < 0., spare >= (88 * (hosts.len() + 1)) as f32)
+        })
+    });
+    let compact = Memo::new(move |_| room.get().0);
+    let charted = Memo::new(move |_| room.get().1);
     let widths = Memo::new(move |_| {
         table.with(|(_, hosts)| {
             hosts
                 .iter()
-                .map(|(_, name)| host_width(name))
+                .map(|(_, name)| {
+                    format!(
+                        "{}px",
+                        host_width(name) + if charted.get() { 88 } else { 0 }
+                    )
+                })
                 .collect::<Vec<_>>()
         })
-    });
-    let compact = Memo::new(move |_| {
-        let needed = table.with(|(_, hosts)| {
-            hosts
-                .iter()
-                .map(|(_, name)| (name.chars().count() * 8 + 33).max(56))
-                .sum::<usize>()
-        }) + 420;
-        list_size.get().width.0 / scale.get() < needed as f32
     });
     view! {column(class="subsystem") {
         row(class="fleet-tiles",node_ref=tiles,style:grid-template-columns=columns) {
@@ -283,20 +360,20 @@ pub fn view(model: Model) -> impl IntoView {
             }
         }
         row(class="work-area") {
-            column(class="process-panel",node_ref=list) {
+            column(class="process-panel",class:fleet_charts=move ||charted.get(),node_ref=list) {
                 row(class="toolbar") {{crate::toolbar::icon(Page::Processes)} text(class="title") {"Processes"} spacer() text(class="muted") {{move ||table.with(|(t,_)|t.of.map(|n|format!("{} matches of {n}",t.rows.len())).unwrap_or_else(||format!("{} groups · {} processes · CPU per computer",t.work,t.pids)))}}
                     control(class="bar-action",a11y:label="Find processes",on:click=move |_|{model.finder.update(|v|*v = !*v);model.query.set(String::new());}) {{crate::toolbar::glyph!("search")}}
                     if move || model.finder.get() {{crate::processes::finder_field(model)}}
                     control(class="bar-action",a11y:label="Toggle details",on:click=move |_|model.details.update(|v|*v = !*v)) {{crate::toolbar::glyph!("panel-right")}}
                 }
-                column(class="tree-scroll",node_ref=list_rows) {
+                column(class="tree-scroll",node_ref=list_rows,on:pointer_enter=move |_|over.set(true),on:pointer_leave=move |_|over.set(false)) {
                     row(class="fleet-row headings-fleet") {
                         {heading(model,state,"Name".into(),"name",Sort::Tiers,None,"Restore the grouped process order.")}
                         row(class="count header-cell") { text {"# procs"} {crate::processes::info("Number of processes across these machines.")} }
                         {heading(model,state,"Age".into(),"metric",Sort::Age,None,"Time since the oldest process in this row started.")}
                         if move ||compact.get() {{heading(model,state,"Busiest CPU".into(),"metric busiest",Sort::Cpu,None,"CPU share on the machine where this row uses the most CPU.")}} else {
                         for host in move ||table.with(|(_,names)|names.clone()),key=|h:&(String,String)|h.0.clone() {
-                            {heading(model,state,host.1,"metric",Sort::Cpu,Some(host.0),"Share of this machine’s total CPU capacity.")}
+                            {heading(model,state,host.1,"metric",Sort::Cpu,Some((host.0,charted)),"Share of this machine’s total CPU capacity.")}
                         }
                         }
                         {heading(model,state,"Memory".into(),"metric",Sort::Memory,None,"Combined resident memory across these machines.")}
@@ -304,7 +381,7 @@ pub fn view(model: Model) -> impl IntoView {
                     ContextMenu(on_open_change=UnsyncCallback::new(move |open:bool| {menu_open.set(open); if open {subject.set(table.with_untracked(|(t,_)|t.subject.clone()));}})) {
                         ContextMenuTrigger(class="process-menu-trigger") {
                     for index in move ||table.with(|(t,_)|0..t.rows.len()),key=|index:&usize| *index {
-                        {fleet_row(model,index,table,state,widths,compact,Memo::new(move |_|paths.with(|p|p.get(index).cloned().unwrap_or_default())))}
+                        {fleet_row(model,index,table,state,widths,compact,FleetDecorations {sections,charted,ordered_sources, path:Memo::new(move |_|paths.with(|p|p.get(index).cloned().unwrap_or_default())),ending:Memo::new(move |_|endings.with(|e|e.get(&index).cloned()))})}
                     }
                         }
                         ContextMenuContent {
@@ -385,8 +462,8 @@ pub fn view(model: Model) -> impl IntoView {
     }}
 }
 
-fn host_width(label: &str) -> String {
-    format!("{}px", (label.chars().count() * 8 + 33).max(56))
+fn host_width(label: &str) -> usize {
+    (label.chars().count() * 8 + 32).max(64)
 }
 
 fn heading(
@@ -395,13 +472,16 @@ fn heading(
     label: String,
     class: &'static str,
     by: Sort,
-    host: Option<String>,
+    host: Option<(String, Memo<bool>)>,
     tip: &'static str,
 ) -> impl IntoView {
-    let width = host.as_ref().map(|_| host_width(&label));
+    let width = host
+        .as_ref()
+        .map(|(_, charted)| (host_width(&label), *charted));
+    let host = host.map(|(id, _)| id);
     let order = StoredValue::new_local(syswatch_core::order::HostSort { by, host });
     let active = move || by != Sort::Tiers && state.with(|s| order.with_value(|o| s.sort == *o));
-    view! {row(class=class,class="header-cell",style:flex-basis=width) {
+    view! {row(class=class,class="header-cell",style:flex-basis=move ||width.map(|(width,charted)| format!("{}px", width + if charted.get(){88}else{0}))) {
         control(class="sort-title",tabindex=Focus::Sequential,on:click=move |_| {
             let next = if active() { Default::default() } else {order.get_value()};
             state.update(|s|s.sort=next.clone());
@@ -495,6 +575,16 @@ fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
     }}
 }
 
+type OrderedSources = Memo<Vec<Option<RwSignal<crate::state::Monitor, LocalStorage>>>>;
+
+struct FleetDecorations {
+    ordered_sources: OrderedSources,
+    charted: Memo<bool>,
+    path: Memo<Vec<bool>>,
+    ending: Memo<Option<syswatch_core::signal::termination::Termination>>,
+    sections: crate::processes::HoverSections,
+}
+
 fn fleet_row(
     model: Model,
     index: usize,
@@ -502,8 +592,16 @@ fn fleet_row(
     state: RwSignal<State, LocalStorage>,
     widths: Memo<Vec<String>>,
     compact: Memo<bool>,
-    path: Memo<Vec<bool>>,
+    decorations: FleetDecorations,
 ) -> impl IntoView {
+    let FleetDecorations {
+        path,
+        ending,
+        sections,
+        ordered_sources,
+        charted,
+    } = decorations;
+    let group = Memo::new(move |_| sections.at(index));
     let item = Memo::new(move |_| table.with(|(t, _)| t.rows.get(index).cloned()));
     let node = NodeRef::new();
     let menu = zgui_ui::context_menu::ContextMenuPlace::current();
@@ -529,8 +627,8 @@ fn fleet_row(
     };
     view! {
         if move ||item.with(|r|r.as_ref().is_some_and(|r|r.section.is_some())) {
-            row(class="fleet-row fleet-section section") {
-                row(class="name section-name",class:within=move ||item.with(|v|v.as_ref().and_then(|r|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move ||item.with(|r|r.as_ref().and_then(|r|r.section.as_ref()).map(|s|s.title.clone()).unwrap_or_default())}}}
+            row(class="fleet-row fleet-section section",on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None)) {
+                box(class="section-crossbar") row(class="name section-name",class:within=move ||item.with(|v|v.as_ref().and_then(|r|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move ||item.with(|r|r.as_ref().and_then(|r|r.section.as_ref()).map(|s|s.title.clone()).unwrap_or_default())}}}
                 spacer(class="count") spacer(class="metric")
                 if move ||compact.get() {spacer(class="metric busiest")} else {
                     for index in move ||widths.with(|w|0..w.len()),key=|i:&usize|*i {spacer(class="metric",style:flex-basis=move ||widths.with(|w|w.get(index).cloned()))}
@@ -538,7 +636,7 @@ fn fleet_row(
                 spacer(class="metric")
             }
         }
-        control(class="fleet-row process-fleet",node_ref=node,class:selected=selected,on:pointer_down=move |e|if e.button==Some(zgui::vocab::PointerButton::Secondary) && !table.with_untracked(|(t,_)|t.chosen.contains(&index)){choose(Modifiers::default())},on:click=move |e|choose(e.modifiers)) {
+        control(class="fleet-row process-fleet",node_ref=node,class:section_lit=move ||sections.lit(group),on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None),class:selected=selected,on:pointer_down=move |e|if e.button==Some(zgui::vocab::PointerButton::Secondary) && !table.with_untracked(|(t,_)|t.chosen.contains(&index)){choose(Modifiers::default())},on:click=move |e|choose(e.modifiers)) {
             row(class="name branch-name") {
                 {move ||crate::processes::guides(path.get())}
                 if move || item.with(|r|r.as_ref().is_some_and(|r|r.expandable)) {
@@ -548,15 +646,77 @@ fn fleet_row(
                     }) {if move ||item.with(|r|r.as_ref().is_some_and(|r|r.expanded)) {Icon(icon=CHEVRON_DOWN,class="tiny")} else {Icon(icon=CHEVRON_RIGHT,class="tiny")}}
                 }
                 {move ||item.with(|r|r.as_ref().map(|r|view!{text(class=crate::processes::tone(r.tone())) {{format!("{} {}",r.icon,r.text())}}}))}
+                {crate::processes::termination_mark(ending)}
             }
             text(class="count") {{move ||item.with(|r|r.as_ref().map(|r|r.count.to_string()).unwrap_or_default())}}
             text(class="metric") {{move ||item.with(|r|r.as_ref().and_then(|r|r.age).map(format::short_age).unwrap_or_default())}}
-            if move || compact.get() {text(class="metric busiest") {{move ||item.with(|r|r.as_ref().and_then(|r|r.busiest()).map(|(_,v)|v.text.clone()).unwrap_or_default())}}
+            if move || compact.get() {text(class="metric busiest") {{move ||item.with(|r|r.as_ref().and_then(|r|r.busiest()).and_then(|(i,v)|table.with(|(_,hosts)|Some(if v.cpu.is_some_and(|v|v<0.5){v.text.clone()}else{format!("{} {}",hosts.get(i)?.1,v.text)}))).unwrap_or_default())}}
             } else {for index in move ||item.with(|r|0..r.as_ref().map_or(0,|r|r.cpu.len())),key=|i:&usize|*i {
-                text(class="metric",style:flex-basis=move ||widths.with(|w|w.get(index).cloned())) {{move ||item.with(|r|r.as_ref().and_then(|r|r.cpu.get(index)?.as_ref()).map(|v|v.text.clone()).unwrap_or_default())}}
+                row(class="metric fleet-reading",style:flex-basis=move ||widths.with(|w|w.get(index).cloned())) {
+                    text {{move ||item.with(|r|r.as_ref().and_then(|r|r.cpu.get(index)?.as_ref()).map(|v|v.text.clone()).unwrap_or_default())}}
+                    if move ||charted.get() {{fleet_chart(model,item,ordered_sources,Some(index))}}
+                }
             }
             }
-            text(class="metric") {{move ||item.with(|r|r.as_ref().map(|r|r.memory.text.to_string()).unwrap_or_default())}}
+            row(class="metric fleet-reading") {
+                text {{move ||item.with(|r|r.as_ref().map(|r|r.memory.text.to_string()).unwrap_or_default())}}
+                if move ||charted.get() {{fleet_chart(model,item,ordered_sources,None)}}
+            }
         }
     }
+}
+
+fn fleet_chart(
+    model: Model,
+    row: Memo<Option<syswatch_core::fleet::Row>>,
+    sources: OrderedSources,
+    cpu: Option<usize>,
+) -> impl IntoView {
+    use syswatch_core::panels::RowUse;
+    zgui::elements::canvas()
+        .class("row-spark")
+        .class(if cpu.is_some() {
+            "cpu-spark"
+        } else {
+            "memory-spark"
+        })
+        .draw(move |cx| {
+            let series = row.with(|row| {
+                sources.with(|sources| {
+                    let row = row.as_ref()?;
+                    if let Some(index) = cpu {
+                        let monitor = sources.get(index)?.as_ref()?.read();
+                        return Some(RowUse::cpu(
+                            monitor.shown()?.1,
+                            row.own.get(index)?.as_ref()?,
+                        ));
+                    }
+                    let monitors = sources
+                        .iter()
+                        .zip(&row.own)
+                        .filter_map(|(source, key)| Some((source.as_ref()?.read(), key.as_ref()?)))
+                        .collect::<Vec<_>>();
+                    let parts = monitors
+                        .iter()
+                        .filter_map(|(m, key)| {
+                            let (snapshot, history) = m.shown()?;
+                            Some((history, *key, snapshot.mem.total_bytes))
+                        })
+                        .collect::<Vec<_>>();
+                    Some(RowUse::memory_together(&parts))
+                })
+            });
+            if let Some(series) = series {
+                crate::dashboard::trace(
+                    cx,
+                    &series,
+                    model.chart_style.get().bar().map(|_| 1),
+                    None,
+                    f64::from(cx.size.height.0),
+                    None,
+                    false,
+                );
+            }
+        })
+        .into_view()
 }

@@ -79,12 +79,30 @@ pub fn processes(model: Model) -> impl IntoView {
             })
         })
     });
+    let sections = HoverSections::new(Memo::new(move |_| {
+        table.with(|rows| {
+            rows.as_ref()
+                .map(|rows| section_starts(rows.table.rows.iter().map(|r| r.section.is_some())))
+                .unwrap_or_default()
+        })
+    }));
     let collapsed = RwSignal::new_local(Folds::default());
     let clipboard = StoredValue::new_local(use_clipboard());
 
     let menu =
         RwSignal::new_local(None::<(syswatch_core::procs::Subject, syswatch_core::procs::Offer)>);
+    let over = RwSignal::new(false);
+    let open_menu = RwSignal::new(false);
+    hold_rows(
+        over,
+        open_menu,
+        move || model.settings.with(|s| s.sort),
+        move |sort| {
+            model.monitor.try_update(|m| m.hold(sort));
+        },
+    );
     let menu_changed = move |open| {
+        open_menu.set(open);
         menu.set(if open {
             table.with_untracked(|rows| {
                 let rows = &rows.as_ref()?.table;
@@ -179,7 +197,7 @@ pub fn processes(model: Model) -> impl IntoView {
                         control(class = "bar-action", a11y:label="Toggle details", tabindex = Focus::Sequential,
                             on:click = move |_| model.details.update(|shown| *shown = !*shown)) {{crate::toolbar::glyph!("panel-right")}}
                     }
-                    column(class = "tree-scroll",node_ref=model.tree_scroll) {
+                    column(class = "tree-scroll",node_ref=model.tree_scroll,on:pointer_enter=move |_|over.set(true),on:pointer_leave=move |_|over.set(false)) {
                         row(class = "headings") {
                             {heading(model, "Name", "name", Some(Sort::Tiers), "Process or group name. Select to restore the default order.", name_heading)}
                             {heading(model, "# procs", "metric count", None, "Number of processes, including those in collapsed branches.", NodeRef::new())}
@@ -194,7 +212,7 @@ pub fn processes(model: Model) -> impl IntoView {
                         }
                         ContextMenu(on_open_change=UnsyncCallback::new(menu_changed)) {ContextMenuTrigger(class="process-menu-trigger") {
                         for key in move || keys.get(), key = |key: &RowKey| key.clone() {
-                            {process_row(model, table, name_room, key)}
+                            {process_row(model, table, name_room, sections, key)}
                         }
                         } ContextMenuContent {
                             MenuSub {MenuSubTrigger {"Kill"} MenuSubContent {
@@ -346,11 +364,19 @@ fn process_row(
     model: Model,
     table: TableSignal,
     name_room: Memo<usize>,
+    sections: HoverSections,
     key: RowKey,
 ) -> impl IntoView {
     let charts = [Metric::Cpu, Metric::Memory, Metric::Network, Metric::Disk]
         .map(|metric| row_chart(model, key.clone(), metric));
     let [cpu_chart, memory_chart, network_chart, disk_chart] = charts;
+    let hover_key = key.clone();
+    let group = Memo::new(move |_| {
+        table.with(|rows| {
+            let index = *rows.as_ref()?.indices.get(&hover_key)?;
+            sections.at(index)
+        })
+    });
     let guide_key = key.clone();
     let path = Memo::new(move |_| {
         table.with(|rows| {
@@ -379,6 +405,21 @@ fn process_row(
             ))
         })
     });
+    let ending = Memo::new(move |_| {
+        row.with(|entry| {
+            let (entry, _) = entry.as_ref()?;
+            if entry.expanded {
+                return None;
+            }
+            model.monitor.with(|m| {
+                if m.is_historical() {
+                    None
+                } else {
+                    m.terminations.get(&entry.key).cloned()
+                }
+            })
+        })
+    });
     let primary = Memo::new(move |_| {
         row.with(|r| {
             r.as_ref().is_some_and(|(entry, chosen)| {
@@ -397,7 +438,7 @@ fn process_row(
     track_selection(model, node, menu, primary);
     view! {
         if move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.section.is_some())) {
-            row(class = "section section-grid") { row(class="section-name",class:within=move ||row.with(|v|v.as_ref().and_then(|(r,_)|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move || row.with(|value| value.as_ref()
+            row(class = "section section-grid",on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None)) { box(class="section-crossbar") row(class="section-name",class:within=move ||row.with(|v|v.as_ref().and_then(|(r,_)|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move || row.with(|value| value.as_ref()
                 .and_then(|(row, _)| row.section.as_ref()).map(|section| section.title.clone()).unwrap_or_default())}}}
                 spacer(class = "count")
                 spacer(class = "section-divider")
@@ -408,7 +449,7 @@ fn process_row(
                 if move || !model.query.get().trim().is_empty() { spacer(class = "disclosure") }
             }
         }
-        row(class = "process-row",node_ref=node,
+        row(class = "process-row",node_ref=node,class:section_lit=move ||sections.lit(group),on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None),
             on:pointer_down=move |event| {
                 if event.button==Some(zgui::vocab::PointerButton::Secondary) && !row.with_untracked(|r|r.as_ref().is_some_and(|(_,chosen)|*chosen)) {
                     model.monitor.update(|m|m.choose(context_key.clone(),!model.query.get_untracked().is_empty(),false,false));
@@ -451,6 +492,7 @@ fn process_row(
                         })
                     }))}
                 }
+                {termination_mark(ending)}
             }
             text(class = "metric count") {{move || row.with(|value| value.as_ref().map(|(row, _)| row.count.to_string()).unwrap_or_default())}}
             text(class = "metric") {{move || row.with(|value| value.as_ref().and_then(|(row, _)| row.age)
@@ -484,6 +526,72 @@ fn process_row(
             }
         }
     }
+}
+
+pub(super) fn termination_mark(
+    ending: Memo<Option<syswatch_core::signal::termination::Termination>>,
+) -> impl IntoView {
+    use syswatch_core::signal::termination::Termination;
+    view! {{move ||ending.get().map(|status|match status {
+        Termination::Failed {process,reason} => AnyView::new(view! {Tooltip {
+            TooltipTrigger {control(class="critical",a11y:label="Termination failed") {Icon(icon=INFO,class="tiny")}}
+            TooltipContent {text {{format!("Could not terminate {process}: {reason}")}}}
+        }}),
+        _ => AnyView::new(view! {text(class="warning") {"Terminating…"}}),
+    })}}
+}
+
+pub(super) fn section_starts(headers: impl Iterator<Item = bool>) -> Vec<Option<usize>> {
+    let mut start = None;
+    headers
+        .enumerate()
+        .map(|(i, header)| {
+            if header {
+                start = Some(i);
+            }
+            start
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct HoverSections {
+    starts: Memo<Vec<Option<usize>>>,
+    pub over: RwSignal<Option<usize>>,
+}
+
+impl HoverSections {
+    pub fn new(starts: Memo<Vec<Option<usize>>>) -> Self {
+        Self {
+            starts,
+            over: RwSignal::new(None),
+        }
+    }
+
+    pub fn at(&self, index: usize) -> Option<usize> {
+        self.starts
+            .with(|starts| starts.get(index).copied().flatten())
+    }
+
+    pub fn lit(&self, group: Memo<Option<usize>>) -> bool {
+        self.over
+            .get()
+            .is_some_and(|over| group.get() == Some(over))
+    }
+}
+
+pub(super) fn hold_rows(
+    over: RwSignal<bool>,
+    menu: RwSignal<bool>,
+    sort: impl Fn() -> Sort + Send + Sync + 'static,
+    apply: impl Fn(Option<Sort>) + Copy + 'static,
+) {
+    let held = Memo::new(move |_| (over.get() || menu.get()).then(&sort));
+    let watch = zgui::reactive::RenderEffect::new(move |_| apply(held.get()));
+    zgui::reactive::on_cleanup_local(move || {
+        drop(watch);
+        apply(None);
+    });
 }
 
 pub(super) fn track_selection(

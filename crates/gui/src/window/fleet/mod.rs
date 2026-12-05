@@ -27,9 +27,10 @@ use crate::monitor::{Monitor, Standing};
 use crate::preferences::Preferences;
 use crate::window::details;
 use crate::window::finder::Finder;
-use crate::window::processes::{holds, Held, Press};
+use crate::window::processes::{holds, Press};
 use crate::window::section::{self, Glows};
 use crate::TICK_MS;
+use syswatch_core::order::Held;
 
 /// How long readings wait for those of other machines, however many there are.
 const TOGETHER: Duration = Duration::from_millis(TICK_MS);

@@ -103,6 +103,7 @@ struct Model {
     collector: RwSignal<Option<CollectorHandle>, LocalStorage>,
     connection: RwSignal<Option<Connection>, LocalStorage>,
     tasks: RwSignal<Vec<Task>, LocalStorage>,
+    generation: RwSignal<u64>,
     remote_status: RwSignal<Option<Status>>,
     status: RwSignal<String>,
     signal_status: RwSignal<String>,
@@ -140,6 +141,7 @@ impl Model {
             collector: RwSignal::new_local(None),
             connection: RwSignal::new_local(None),
             tasks: RwSignal::new_local(Vec::new()),
+            generation: RwSignal::new(0),
             remote_status: RwSignal::new(None),
             status: RwSignal::new(String::new()),
             signal_status: RwSignal::new(String::new()),
@@ -196,10 +198,15 @@ impl Model {
         self.connection.set(None);
         self.remote_status
             .set(Some(Status::Ended("Disconnected".into())));
+        self.monitor.update(|m| {
+            m.remote_attempts.clear();
+            m.terminations = Default::default()
+        });
         self.status.set("Disconnected".into());
     }
 
     fn connect(self, host: Option<Host>, interactive: bool) {
+        self.generation.update(|n| *n = n.wrapping_add(1));
         self.remote_status
             .set(host.as_ref().map(|_| Status::Connecting));
         self.prompt.set(None);
@@ -215,6 +222,12 @@ impl Model {
         }
         self.collector.set(None);
         self.connection.set(None);
+        if reconnecting {
+            self.monitor.update(|m| {
+                m.remote_attempts.clear();
+                m.terminations = Default::default()
+            });
+        }
         if !reconnecting {
             self.monitor
                 .set(Monitor::new(&self.settings.get_untracked()));
@@ -310,7 +323,20 @@ impl Model {
                                 signal,
                                 asked,
                                 refusals,
-                            } => self.signal_result(signal, asked, refusals),
+                            } => {
+                                if signal == ProcessSignal::Terminate {
+                                    self.monitor.update(|m| {
+                                        if let Some(attempt) = m.remote_attempts.pop_front() {
+                                            m.terminations.finish(
+                                                attempt,
+                                                &refusals,
+                                                std::time::Instant::now(),
+                                            );
+                                        }
+                                    });
+                                }
+                                self.signal_result(signal, asked, refusals);
+                            }
                             Event::NotInstalled => self
                                 .status
                                 .set("Could not install the helper on this host.".into()),
@@ -364,6 +390,12 @@ impl Model {
         }
         let remote = self.connection.with_untracked(|connection| {
             if let Some(connection) = connection {
+                if signal == ProcessSignal::Terminate {
+                    self.monitor.update(|m| {
+                        let attempt = m.mark_termination(&targets);
+                        m.remote_attempts.push_back(attempt);
+                    });
+                }
                 connection.send(Request::Signal {
                     signal,
                     targets: targets.clone(),
@@ -372,9 +404,22 @@ impl Model {
             connection.is_some()
         });
         if !remote && self.selected_host.get_untracked().is_none() {
+            let attempt = (signal == ProcessSignal::Terminate)
+                .then(|| self.monitor.try_update(|m| m.mark_termination(&targets)))
+                .flatten();
+            let generation = self.generation.get_untracked();
             spawn_local(async move {
                 let asked = targets.len();
                 let refusals = blocking(move || signal::send(signal, &targets)).await;
+                if self.generation.try_get_untracked() != Some(generation) {
+                    return;
+                }
+                if let Some(attempt) = attempt {
+                    self.monitor.update(|m| {
+                        m.terminations
+                            .finish(attempt, &refusals, std::time::Instant::now())
+                    });
+                }
                 self.signal_result(signal, asked, refusals);
             });
         }

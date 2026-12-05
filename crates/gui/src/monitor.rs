@@ -5,9 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-mod termination;
-pub(crate) use termination::Termination;
-use termination::{Attempt, Terminations};
+pub(crate) use syswatch_core::signal::termination::Termination;
+use syswatch_core::signal::termination::{Attempt, Terminations};
 
 use gpui::{Context, EventEmitter, Task};
 use syswatch_core::collect::{CollectorHandle, Probes, Snapshot};

@@ -1,7 +1,6 @@
 //! The process list.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use ely_core::buttons::{ButtonVariant, IconButton};
 use ely_core::layout::Scrollbar;
@@ -16,15 +15,14 @@ use gpui_components::{Align, Column, ColumnTree, ContextMenu, Menu, Sections as 
 use syswatch_core::collect::Snapshot;
 use syswatch_core::finder::{fitted, marked};
 use syswatch_core::format;
-use syswatch_core::order::Sort;
+use syswatch_core::order::{Held, Sort};
 use syswatch_core::panels::RowUse;
-use syswatch_core::process_tree::{ForestCache, RowKey, Step, TreeState};
+use syswatch_core::process_tree::{RowKey, Step, TreeState};
 use syswatch_core::procs::{
     self, branches_below, main_tone, Kind, Offer, ProcessRow, ProcessTable, Span, Subject,
 };
-use syswatch_core::row_history::{look, RowTotals};
+use syswatch_core::row_history::look;
 use syswatch_core::series::Series;
-use syswatch_core::tiers::Tiers;
 use syswatch_core::tone::Tone;
 
 use super::finder::{self, Finder};
@@ -96,32 +94,6 @@ pub struct Processes {
     preferences: Entity<Preferences>,
     trail: details::Trail<RowKey>,
     activity_wake: Option<Task<()>>,
-}
-
-/// What rows are in the order of while they are not to move.
-#[derive(Clone)]
-pub(super) struct Held {
-    pub tiers: Arc<Tiers>,
-    /// What rows used, where they are sorted by that.
-    pub used: Option<Arc<RowTotals>>,
-}
-
-impl Held {
-    /// What they are in the order of now.
-    pub fn new(
-        tiers: &Arc<Tiers>,
-        snap: Option<&Snapshot>,
-        forests: &ForestCache,
-        sort: Sort,
-    ) -> Self {
-        let snap =
-            snap.filter(|_| matches!(sort, Sort::Cpu | Sort::Memory | Sort::Network | Sort::Disk));
-        let used = snap.map(|snap| RowTotals::of(snap, &forests.get(snap)));
-        Self {
-            tiers: tiers.clone(),
-            used: used.map(Arc::new),
-        }
-    }
 }
 
 /// A row's menu: what it was opened on, even when rows move meanwhile.

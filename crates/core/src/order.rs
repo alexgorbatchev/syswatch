@@ -7,9 +7,35 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::collect::{ProcTick, Snapshot};
-use crate::process_tree::{machine_pct, GroupKey, RowKey, Totals};
+use crate::process_tree::{machine_pct, ForestCache, GroupKey, RowKey, Totals};
 use crate::row_history::{RowTotals, Use};
 use crate::tiers::{Tier, Tiers};
+
+/// What rows are in the order of while they are not to move.
+#[derive(Clone)]
+pub struct Held {
+    pub tiers: Arc<Tiers>,
+    /// What rows used, where they are sorted by that.
+    pub used: Option<Arc<RowTotals>>,
+}
+
+impl Held {
+    /// What they are in the order of now.
+    pub fn new(
+        tiers: &Arc<Tiers>,
+        snap: Option<&Snapshot>,
+        forests: &ForestCache,
+        sort: Sort,
+    ) -> Self {
+        let snap =
+            snap.filter(|_| matches!(sort, Sort::Cpu | Sort::Memory | Sort::Network | Sort::Disk));
+        let used = snap.map(|snap| RowTotals::of(snap, &forests.get(snap)));
+        Self {
+            tiers: tiers.clone(),
+            used: used.map(Arc::new),
+        }
+    }
+}
 
 /// What people want rows in the order of.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
