@@ -76,7 +76,7 @@ fn bars_bridge_sampling_jitter_but_keep_real_gaps() {
         history.push(&sample);
     }
     let graph = CpuPanel::new(&snap(0), &history, 600).graph;
-    let bars = graph.bars(0.015).unwrap();
+    let bars = graph.bars(1. / 60.).unwrap();
     let ages: Vec<_> = bars.bars.iter().map(|bar| bar.age).collect();
     assert_eq!(ages, [6, 5, 4, 0]);
     assert_eq!(bars.bars[0].peak, 40.);
@@ -94,7 +94,7 @@ fn machine_bars_bridge_two_empty_intervals_but_keep_an_interruption() {
         history.push(&sample);
     }
     let graph = CpuPanel::new(&snap(1139), &history, 600).graph;
-    let bars = graph.bars(15. / 1140.).unwrap();
+    let bars = graph.bars(15. / 1139.).unwrap();
     let age = |second: u32| 1139 / 15 - second / 15;
     for second in [600, 615] {
         let bar = bars.bars.iter().find(|bar| bar.age == age(second)).unwrap();
@@ -178,7 +178,7 @@ fn graphs_know_when_their_points_are_and_what_was_read_last() {
     assert_eq!(timing.slots, (0..7).collect::<Vec<i64>>());
     assert_eq!((timing.step, timing.covers, timing.latest), (1, 60., 10.));
     // Six seconds a bar: the first six hold the 90, which the newest does not.
-    let bars = panel.graph.bars(0.09).unwrap();
+    let bars = panel.graph.bars(0.1).unwrap();
     assert_eq!(
         bars.bars.iter().map(|bar| bar.peak).collect::<Vec<_>>(),
         [90., 10.]

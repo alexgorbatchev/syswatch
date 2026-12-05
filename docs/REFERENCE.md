@@ -308,19 +308,19 @@ tiles and the CPU and memory cards in process details are drawn as **Lines**
 and the small CPU core charts use **1 px** bars.
 The CPU and memory cards in process details use faint horizontal guides behind
 their histories.
-Bars have the same width and spacing on each chart, rounded to device pixels.
+Adjacent bars are 1 px apart across all charts, with the width and gap rounded to
+device pixels.
 Bars are only a way of drawing: the history, the axis, the readouts under the pointer
 and the press that picks a moment are the same. The pointer guide moves freely and
 shows a 3 px dot at the tip of each solid bar it crosses.
 
-In machine history charts every bar stands for the same length of time, one of a few round
-lengths such as 5 s or 45 s that a bar of its width needs to fill the chart. The
-bar covers at least the steps an older reading is kept in unless there is room
-to draw between two of them.
-Bars begin with multiples of that time, so a bar that is over keeps its height as newer ones
-arrive and the chart advances one bar at a time. A bar of 5 px advances less often than
-one of 3 px, as it stands for more time. A bar stays visible at the left edge while
-its time falls within the window and its full width fits on the pixel grid.
+In machine history charts, each bar spans the same amount of time. The duration
+comes from the bar pitch, the chart width and the time the axis covers. If the
+duration is shorter than the interval between stored points, the chart can draw
+between them. Bars start at multiples of their duration. While the chart width
+and time span are fixed, finished bars keep their heights and the chart advances
+one bar at a time. A 5 px bar spans more time than a 3 px bar. A bar stays visible
+at the left edge while its time falls within the window and its full width fits.
 For bars at least as long as a history point, the chart interpolates up to two
 empty bars between readings at most three bar intervals and one minute apart.
 Longer interruptions remain visible. A finished bar is as high as the highest

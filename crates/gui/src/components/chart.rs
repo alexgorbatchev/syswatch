@@ -38,7 +38,7 @@ pub fn detail(lines: usize, cx: &App) -> usize {
 
 const BAR_DETAIL: usize = 600;
 const COMPACT_BAR: u32 = 1;
-/// Between bars, at least.
+/// Between adjacent bars in every chart.
 const BAR_GAP: f32 = 1.;
 /// The radius of the round end of a bar.
 const ROUND: f32 = 1.;
@@ -402,11 +402,15 @@ pub(super) fn rounding(growth: Growth, part: Bounds<Pixels>) -> Corners<Pixels> 
     }
 }
 
-/// Fit bars to the chart's pixel grid. Keep the highest point in each bin
-/// and sample the existing curve where a bin falls between points.
-fn pixel_bars(series: &Series, across: f32, scale: f32, width: u32) -> Option<Bars> {
+/// The fraction of the time axis between bars at the shared device-pixel pitch.
+fn bar_spacing(across: f32, scale: f32, width: u32) -> f64 {
     let pitch = (width as f32 * scale).round() + (BAR_GAP * scale).round().max(1.);
-    let spacing = pitch.max(2.) / (scale * across);
+    f64::from(pitch) / (f64::from(scale) * f64::from(across))
+}
+
+/// Keep the highest point in each bin and sample the existing curve where a
+/// bin falls between points.
+fn pixel_bars(series: &Series, spacing: f32) -> Option<Bars> {
     let age = |place: f32| ((1. - place) / spacing).round() as u32;
     let oldest = age(*series.places.first()?);
     let newest = age(*series.places.last()?);
@@ -438,6 +442,15 @@ fn pixel_bars(series: &Series, across: f32, scale: f32, width: u32) -> Option<Ba
 }
 
 impl Trace {
+    fn fitted_bars(&self, across: f32, scale: f32, width: u32) -> Option<Bars> {
+        let spacing = bar_spacing(across, scale, width).min(1.);
+        if self.compact || self.series.timing.is_none() {
+            pixel_bars(&self.series, spacing as f32)
+        } else {
+            self.series.bars(spacing)
+        }
+    }
+
     /// Bars of `width` pixels, each for as long as there is room for. The newest is
     /// the reading as it is now, with the highest it has been held above.
     fn paint_bars(
@@ -452,11 +465,7 @@ impl Trace {
             return None;
         }
         let scale = window.scale_factor();
-        let bars = if self.compact || self.series.timing.is_none() {
-            pixel_bars(&self.series, across, scale, width)?
-        } else {
-            self.series.bars((width as f32 + BAR_GAP) / across)?
-        };
+        let bars = self.fitted_bars(across, scale, width)?;
         let parts = blocks(
             &bars,
             self.series.ceiling,
@@ -714,7 +723,9 @@ mod tests {
             latest: 7.,
         });
         let bounds = Bounds::new(point(px(0.), px(0.)), size(px(across), px(40.)));
-        let bars = series.bars((width + BAR_GAP) / across).unwrap();
+        let bars = Trace::up(series, gpui::red())
+            .fitted_bars(across, 1., width as u32)
+            .unwrap();
         blocks(&bars, 10., Growth::Up, bounds, width, 1.)[0]
             .0
             .left()
@@ -724,11 +735,7 @@ mod tests {
     fn oldest_bar_stays_on_the_pixel_grid_as_history_grows() {
         for seconds in 66..=68 {
             for width in [3., 5.] {
-                // The same 34 slots fit at a seven-pixel pitch on every frame.
-                assert_eq!(
-                    oldest_bar_left(1, seconds, 240., width),
-                    px(240. - width - 33. * 7.)
-                );
+                assert_eq!(oldest_bar_left(1, seconds, 240., width), px(1.));
             }
         }
     }
@@ -736,11 +743,8 @@ mod tests {
     #[test]
     fn a_partial_oldest_interval_does_not_blink_as_the_window_rolls() {
         for start in 0..4 {
-            for width in [3., 5.] {
-                assert_eq!(
-                    oldest_bar_left(start, 67, 246., width),
-                    px(246. - width - 33. * 7.)
-                );
+            for (width, inset) in [(3., 3.), (5., 1.)] {
+                assert_eq!(oldest_bar_left(start, 67, 246., width), px(inset));
             }
         }
     }
@@ -860,7 +864,7 @@ mod tests {
     fn compact_bars_preserve_peaks_and_show_the_latest_reading() {
         let points = [(0.4, 2.), (0.77, 5.), (0.83, 3.), (0.96, 8.), (1., 4.)];
         let series = Series::fixed(points, 0., 8.);
-        let bars = pixel_bars(&series, 10., 2., COMPACT_BAR).unwrap();
+        let bars = pixel_bars(&series, 0.2).unwrap();
         assert_eq!(bars.spacing, 0.2);
         assert_eq!(bars.latest, 4.);
         let peaks: Vec<_> = bars.bars.iter().map(|bar| (bar.age, bar.peak)).collect();
@@ -869,22 +873,35 @@ mod tests {
             [(3, 2.), (2, series.at(0.6).unwrap()), (1, 5.), (0, 8.)]
         );
 
-        let bars = pixel_bars(&timed(series), 10., 2., COMPACT_BAR).unwrap();
+        let bars = pixel_bars(&timed(series), 0.2).unwrap();
         assert_eq!(bars.latest, 1.);
         assert_eq!(bars.bars.last().unwrap().peak, 8.);
-        assert!(pixel_bars(&Series::default(), 10., 2., COMPACT_BAR).is_none());
+        assert!(pixel_bars(&Series::default(), 0.2).is_none());
     }
 
     #[test]
-    fn untimed_bars_fit_the_selected_width_and_gap_to_the_pixel_grid() {
-        let series = Series::fixed([(0., 2.), (0.92, 5.), (1., 4.)], 0., 8.);
-        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(60.), px(20.)));
-        for width in [3, 5] {
-            let scale = 1.5;
-            let bars = pixel_bars(&series, 60., scale, width).unwrap();
+    fn timespan_and_chart_width_do_not_change_the_gap_between_bars() {
+        let points = (0..=173).map(|t| (t as f32 / 173., 4.));
+        let history = Series::fixed(points, 0., 8.);
+        let clocked = history.clone().timed(syswatch_core::series::Timing {
+            step: 1,
+            slots: (0..=173).collect(),
+            covers: 173.,
+            until: 173.,
+            latest: 4.,
+        });
+        for (series, across, width, scale) in [
+            (history, 60., 3, 1.5),
+            (clocked.clone(), 123., 3, 1.5),
+            (clocked.clone(), 186., 5, 2.),
+            (clocked, 123., 5, 1.),
+        ] {
+            let trace = Trace::up(series, gpui::red()).regular();
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(across), px(20.)));
+            let bars = trace.fitted_bars(across, scale, width).unwrap();
             let parts = blocks(
                 &bars,
-                series.ceiling,
+                trace.series.ceiling,
                 Growth::Up,
                 bounds,
                 width as f32,
@@ -902,9 +919,11 @@ mod tests {
             }
             for neighbors in solid.windows(2) {
                 let gap = f32::from(neighbors[1].left() - neighbors[0].right()) * scale;
-                assert!((gap - 2.).abs() < 0.001);
+                assert!((gap - scale.round()).abs() < 0.001);
             }
-            assert_eq!(solid.last().unwrap().right(), bounds.right());
+            let right = (across * scale).round();
+            let drawn = f32::from(solid.last().unwrap().right()) * scale;
+            assert!((drawn - right).abs() < 0.001);
         }
     }
 

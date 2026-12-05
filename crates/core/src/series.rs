@@ -36,15 +36,9 @@ pub struct Timing {
     pub latest: f64,
 }
 
-/// Seconds a bar may stand for: round, and each at most a third more than the one
-/// before, so that bars regroup seldom while the axis grows.
-const BAR_LENGTHS: [i64; 23] = [
-    1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 36, 45, 60, 72, 90, 120, 150, 180, 240, 300,
-];
-
 /// Interpolate at most two empty bars, and never across more than a minute.
 const MAX_EMPTY_BARS: u32 = 2;
-const MAX_BRIDGE_SECONDS: i64 = 60;
+const MAX_BRIDGE_SECONDS: f64 = 60.;
 
 /// One bar of a chart, which stands for the same time as every other.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,42 +110,38 @@ impl Series {
         self
     }
 
-    /// The points as bars of about `wanted`, a share of the axis, from one to the
-    /// next. Every bar stands for as long as another and begins with a multiple of
-    /// that time, so the bars keep what they hold while newer ones arrive, and
-    /// the newest is the one that is not over yet.
+    /// The points as bars at `spacing`, a share of the axis from one to the next.
+    /// When the chart covers a fixed duration, bars keep what they hold as newer
+    /// ones arrive because each bar starts at a multiple of its duration.
     ///
     /// Where the points stand for longer than that, as those of the older past
     /// do, a bar is between the points on either side of it.
-    pub fn bars(&self, wanted: f32) -> Option<Bars> {
+    pub fn bars(&self, spacing: f64) -> Option<Bars> {
         let timing = self.timing.as_ref()?;
-        let step = timing.step.max(1) as i64;
-        let seconds = f64::from(wanted.max(0.)) * timing.covers;
-        let length = BAR_LENGTHS
-            .into_iter()
-            .find(|&length| length as f64 >= seconds)
-            .unwrap_or_else(|| seconds.ceil() as i64);
-        let bars = match length >= step {
+        if !(0. < spacing && spacing <= 1.) {
+            return None;
+        }
+        let length = spacing * timing.covers;
+        let bars = match length >= timing.step.max(1) as f64 {
             true => self.binned(timing, length),
             false => self.resampled(timing, length),
         };
         let held = bars.last()?.peak;
         Some(Bars {
             bars,
-            spacing: (length as f64 / timing.covers) as f32,
+            spacing: spacing as f32,
             latest: timing.latest.min(held),
         })
     }
 
     /// Each stretch of `length` seconds, from multiples of it, with the highest of
     /// the points in it.
-    fn binned(&self, timing: &Timing, length: i64) -> Vec<Bar> {
-        let step = timing.step.max(1) as i64;
-        let bin = |slot: i64| (slot * step).div_euclid(length);
+    fn binned(&self, timing: &Timing, length: f64) -> Vec<Bar> {
+        let step = timing.step.max(1) as f64;
+        let bin = |slot: i64| (slot as f64 * step / length).floor() as i64;
         let newest = timing.slots.last().map_or(0, |slot| bin(*slot));
         let time = |place: f32| timing.until - (1. - f64::from(place)) * timing.covers;
-        let bridge = length.saturating_mul(i64::from(MAX_EMPTY_BARS) + 1);
-        let bridge = bridge.min(MAX_BRIDGE_SECONDS) as f64;
+        let bridge = (length * f64::from(MAX_EMPTY_BARS + 1)).min(MAX_BRIDGE_SECONDS);
         let mut bars: Vec<Bar> = Vec::with_capacity(self.values.len());
         for (index, (value, slot)) in self.values.iter().zip(&timing.slots).enumerate() {
             let bucket = bin(*slot);
@@ -168,7 +158,7 @@ impl Series {
                     if elapsed > 0. && elapsed <= bridge {
                         let previous = self.values[index - 1];
                         for missing in (1..last.age - age).rev() {
-                            let middle = (bucket as f64 - f64::from(missing) + 0.5) * length as f64;
+                            let middle = (bucket as f64 - f64::from(missing) + 0.5) * length;
                             // A point's bin is based on its clock slot. Its sample
                             // may be later than the middle of an adjacent bin.
                             let way = ((middle - before) / elapsed).clamp(0., 1.);
@@ -190,9 +180,8 @@ impl Series {
     /// it, at what lies in a line between the points around its middle. The newest
     /// is the newest point, and where points are further apart than two of their
     /// steps nothing was measured between them.
-    fn resampled(&self, timing: &Timing, length: i64) -> Vec<Bar> {
+    fn resampled(&self, timing: &Timing, length: f64) -> Vec<Bar> {
         let step = timing.step.max(1) as f64;
-        let length = length as f64;
         let middle = |slot: i64| (slot as f64 + 0.5) * step;
         let (Some(first), Some(last)) = (timing.slots.first(), self.values.last()) else {
             return Vec::new();
@@ -473,17 +462,17 @@ mod tests {
     fn bars_keep_what_they_hold_while_newer_ones_arrive() {
         let value = |slot: i64| ((slot * 37) % 11) as f64;
         let at = |last: i64| clocked(&(60..=last).collect::<Vec<_>>(), 1, 40., value);
-        let before = at(120).bars(0.09).unwrap();
-        // Four seconds each: the bar of 120..123 is still open at 121 and at 123.
-        for last in [121, 122, 123] {
-            let after = at(last).bars(0.09).unwrap();
+        let before = at(117).bars(0.1125).unwrap();
+        // The 4.5-second interval beginning at 117 contains the slots through 121.
+        for last in 118..=121 {
+            let after = at(last).bars(0.1125).unwrap();
             let kept = after.bars.len() - 1;
             assert_eq!(peaks(&after)[..kept], peaks(&before)[..kept], "{last}");
             let (old, new) = (before.bars[kept - 1].age, after.bars[kept - 1].age);
             assert_eq!(old, new, "{last}: nothing moved yet");
         }
-        // At 124 a bar begins, and every other is one further from the newest.
-        let after = at(124).bars(0.09).unwrap();
+        // At 122 the next interval receives its first slot.
+        let after = at(122).bars(0.1125).unwrap();
         assert_eq!(after.bars.len(), before.bars.len() + 1);
         let done = before.bars.len() - 1;
         assert_eq!(peaks(&after)[..done], peaks(&before)[..done]);
@@ -495,7 +484,7 @@ mod tests {
     #[test]
     fn a_stretch_that_was_not_measured_has_no_bar() {
         let series = clocked(&[10, 11, 20], 1, 11., |_| 5.0);
-        let bars = series.bars(0.05).unwrap();
+        let bars = series.bars(1. / 11.).unwrap();
         assert_eq!(
             bars.bars.iter().map(|bar| bar.age).collect::<Vec<_>>(),
             [10, 9, 0]
@@ -507,15 +496,13 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_longer_than_a_point_is_of_a_round_length() {
-        let slots: Vec<i64> = (0..6).collect();
-        let series = clocked(&slots, 10, 3_600., |_| 1.0);
-        // A bar of 40 s is one of 45, from multiples of that.
-        let wide = series.bars(40. / 3_600.).unwrap();
-        near(wide.spacing, 45. / 3_600.);
-        assert_eq!(wide.bars.len(), 2);
-        let long = clocked(&slots, 1, 1_000_000., |_| 1.0).bars(1.).unwrap();
-        near(long.spacing, 1.);
+    fn a_bar_can_cover_a_fractional_number_of_seconds() {
+        let slots: Vec<i64> = (0..10).collect();
+        let series = clocked(&slots, 1, 36., |slot| slot as f64);
+        let bars = series.bars(0.125).unwrap();
+        near(bars.spacing, 0.125);
+        // The intervals start at 0, 4.5 and 9 seconds.
+        assert_eq!(peaks(&bars), [4., 8., 9.]);
     }
 
     #[test]
@@ -523,7 +510,7 @@ mod tests {
         // Points of ten seconds, whose middles are 5, 15, ... 55 s, as high as that.
         let slots: Vec<i64> = (0..6).collect();
         let series = clocked(&slots, 10, 3_600., |slot| (slot * 10) as f64);
-        let bars = series.bars(0.0).unwrap();
+        let bars = series.bars(1. / 3_600.).unwrap();
         near(bars.spacing, 1. / 3_600.);
         assert_eq!(bars.bars.len(), 51);
         assert_eq!(bars.bars[0].age, 50);
@@ -541,7 +528,7 @@ mod tests {
         let later = clocked(&(0..7).collect::<Vec<_>>(), 10, 3_600., |slot| {
             (slot * 10) as f64
         });
-        let later = later.bars(0.0).unwrap();
+        let later = later.bars(1. / 3_600.).unwrap();
         assert_eq!(peaks(&later)[..50], peaks(&bars)[..50]);
         assert_eq!(later.bars[0].age, 60);
     }
@@ -550,7 +537,7 @@ mod tests {
     fn nothing_is_drawn_between_points_that_are_far_apart() {
         let series = clocked(&[0, 1, 5], 10, 3_600., |_| 1.0);
         let ages: Vec<u32> = series
-            .bars(0.0)
+            .bars(1. / 3_600.)
             .unwrap()
             .bars
             .iter()
@@ -561,15 +548,10 @@ mod tests {
     }
 
     #[test]
-    fn bars_are_of_round_lengths_that_grow_slowly() {
-        let slots: Vec<i64> = (0..3).collect();
-        let series = clocked(&slots, 1, 3_600., |_| 1.0);
-        let seconds = |wanted: f32| f64::from(series.bars(wanted).unwrap().spacing) * 3_600.;
-        for (wanted, length) in [(0.5, 1.), (1.5, 2.), (7., 8.), (36., 36.), (37., 45.)] {
-            assert!((seconds(wanted / 3_600.) - length).abs() < 0.01, "{wanted}");
-        }
-        for pair in BAR_LENGTHS.windows(2).skip(2) {
-            assert!(pair[1] as f64 <= pair[0] as f64 * 4. / 3., "{pair:?}");
+    fn impossible_spacing_produces_no_bars() {
+        let series = clocked(&[0, 1, 2], 1, 60., |_| 1.);
+        for spacing in [0., -0.5, 1.5, f64::NAN] {
+            assert_eq!(series.bars(spacing), None);
         }
     }
 
