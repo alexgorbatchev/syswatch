@@ -628,7 +628,7 @@ fn fleet_row(
     view! {
         if move ||item.with(|r|r.as_ref().is_some_and(|r|r.section.is_some())) {
             row(class="fleet-row fleet-section section",on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None)) {
-                box(class="section-crossbar") row(class="name section-name",class:within=move ||item.with(|v|v.as_ref().and_then(|r|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move ||item.with(|r|r.as_ref().and_then(|r|r.section.as_ref()).map(|s|s.title.clone()).unwrap_or_default())}}}
+                row(class="name section-name",class:within=move ||item.with(|v|v.as_ref().and_then(|r|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move ||item.with(|r|r.as_ref().and_then(|r|r.section.as_ref()).map(|s|s.title.clone()).unwrap_or_default())}} box(class="section-tail")}
                 spacer(class="count") spacer(class="metric")
                 if move ||compact.get() {spacer(class="metric busiest")} else {
                     for index in move ||widths.with(|w|0..w.len()),key=|i:&usize|*i {spacer(class="metric",style:flex-basis=move ||widths.with(|w|w.get(index).cloned()))}

@@ -348,7 +348,7 @@
 .host-fields .zui-input { width: 100%; }
 .button.unavailable { opacity: 0.45; }
 
-.idle-label { color: color-mix(in srgb, var(--text) 62%, var(--muted)); }
+.idle-label { color: color-mix(in srgb, var(--text) 40%, var(--muted)); }
 .memory-value, .memory_value { color: #ad99d9; }
 .disk-card .legend-second { color: #df927b; }
 .card-head .button { border: 1px solid var(--line); }
@@ -376,10 +376,29 @@
 .process-row.section_lit, .process-fleet.section_lit { background-color: color-mix(in srgb, var(--text) 3.5%, var(--panel)); }
 .process-row.section_lit.selected, .process-fleet.section_lit.selected { background-color: var(--selected); }
 
-.section-crossbar { position: absolute; top: 50%; left: 8px; right: 0; height: 1px; background: var(--line); }
+.section-tail { flex: 1; height: 1px; background: var(--line); }
 .section-name text { background: var(--panel); }
 .section-grid .section-name text, .fleet-section .section-name text { padding-left: 6px; padding-right: 6px; }
 
 .fleet-row .fleet-reading { align-items: center; justify-content: flex-end; gap: 6px; }
 .fleet_charts .fleet-row .metric:last-child { flex-basis: 178px; }
 .fleet_charts .fleet-reading .row-spark { width: 80px; }
+
+.cards .card { gap: 4px; }
+.cards .headline, .cards .duplex { height: 39px; flex: none; }
+.readouts { column-gap: 24px; row-gap: 12px; }
+.readouts .reading { flex: 0 0 120px; min-width: 120px; }
+.subsystem-readings.memory .free .capacity-meter { color: var(--muted); }
+.branch-name > .icon { width: 18px; margin-right: 5px; }
+.detail-name > .icon { width: 13px; margin-right: 2px; }
+.detail-age { flex-basis: 49px; }
+.detail-cpu { flex-basis: 44px; }
+.process-row .row-spark { opacity: 0.55; }
+.process-row.selected .row-spark, .process-row:hover .row-spark { opacity: 1; }
+.settings-panel .history-options .button { min-width: 39px; }
+.settings-panel .settings-done { background: var(--text); color: var(--panel); padding: 5px 12px; }
+
+.fold-label { flex: 1 1 0; min-width: 0; align-items: center; gap: 2px; overflow: hidden; }
+.fold-names { flex: 0 1 auto; min-width: 0; justify-content: flex-end; overflow: hidden; }
+.fold-names text { flex: none; white-space: nowrap; }
+.fold-button { flex: none; padding: 1px 3px; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); }

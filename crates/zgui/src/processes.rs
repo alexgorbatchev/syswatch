@@ -334,7 +334,7 @@ fn heading(
     view! {
         row(class=class, class="header-cell", node_ref=node) {
             if move || sort.is_some() {
-                control(class="sort-title", tabindex=Focus::Sequential, on:click=move |_| model.monitor.update(|monitor| monitor.sort(sort.unwrap_or_default()))) {
+                control(class="sort-title", tabindex=Focus::Sequential, on:click=move |_| {if let Some(next)=model.monitor.try_update(|monitor| {monitor.sort(sort.unwrap_or_default());monitor.order()}) {model.change_settings(|settings|settings.sort=next);}}) {
                     if move || sort != Some(Sort::Tiers) && model.query.get().trim().is_empty() && Some(model.monitor.with(Monitor::order)) == sort {
                         Icon(icon=ARROW_DOWN,class="tiny",label="Sorted descending")
                     }
@@ -438,8 +438,8 @@ fn process_row(
     track_selection(model, node, menu, primary);
     view! {
         if move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.section.is_some())) {
-            row(class = "section section-grid",on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None)) { box(class="section-crossbar") row(class="section-name",class:within=move ||row.with(|v|v.as_ref().and_then(|(r,_)|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move || row.with(|value| value.as_ref()
-                .and_then(|(row, _)| row.section.as_ref()).map(|section| section.title.clone()).unwrap_or_default())}}}
+            row(class = "section section-grid",on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None)) { row(class="section-name",class:within=move ||row.with(|v|v.as_ref().and_then(|(r,_)|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move || row.with(|value| value.as_ref()
+                .and_then(|(row, _)| row.section.as_ref()).map(|section| section.title.clone()).unwrap_or_default())}} box(class="section-tail")}
                 spacer(class = "count")
                 spacer(class = "section-divider")
                 spacer(class = "section-divider")
@@ -680,13 +680,9 @@ pub(super) fn detail_tree(
     collapsed: RwSignal<Folds, LocalStorage>,
     reveal: impl Fn(RowKey) + Copy + 'static,
 ) -> impl IntoView {
-    let scale = use_window().scale();
-    let detail_name = NodeRef::new();
-    let detail_size = detail_name.observe_content_size();
-    let detail_width = Memo::new(move |_| detail_size.get().width.0 / scale.get());
     view! {                                        column(class = "detail-tree") {
         row(class = "detail-head muted") {
-            row(class="detail-name header-cell",node_ref=detail_name) {text {"Inside"} {info("Processes and groups inside the selection.")}}
+            row(class="detail-name header-cell") {text {"Inside"} {info("Processes and groups inside the selection.")}}
             {detail_heading("Age","detail-age","Time since the oldest process in this row started.")}
             {detail_heading("CPU","detail-cpu","Share of this machine’s total CPU capacity.")}
             {detail_heading("Memory","detail-memory","Combined resident memory of the processes in this row.")}
@@ -697,7 +693,7 @@ pub(super) fn detail_tree(
             let guides = guide_paths(visible.iter().map(|row| row.depth+1));
             let entries = visible.into_iter().zip(guides).collect::<Vec<_>>();
             view! {for entry in move || entries.clone(), key = |e: &(Folded,Vec<bool>)| e.0.row.key.clone() {
-                {details_row(reveal,entry.0,entry.1,collapsed,detail_width)}
+                {details_row(reveal,entry.0,entry.1,collapsed)}
             }}
         }}
     }}
@@ -708,7 +704,6 @@ fn details_row(
     folded: Folded,
     path: Vec<bool>,
     collapsed: RwSignal<Folds, LocalStorage>,
-    detail_width: Memo<f32>,
 ) -> impl IntoView {
     let whole = folded.whole();
     let age = whole.age.map(format::short_age).unwrap_or_default();
@@ -716,11 +711,23 @@ fn details_row(
     let memory = whole.memory.clone();
     let fold_key = StoredValue::new_local(folded.whole().key.clone());
     let can_unfold = folded.unfolded || !folded.through.is_empty();
+    let unfolded = folded.unfolded;
     let row = folded.row.clone();
     let branch = row.expandable;
     let closed = !row.expanded;
     let toggle = StoredValue::new_local(row.key.clone());
-    let inset = 20 + path.len() * 12 + usize::from(branch) * 18;
+    let label = NodeRef::new();
+    let size = label.observe_content_size();
+    let scale = use_window().scale();
+    let room = Memo::new(move |_| (size.get().width.0 / scale.get() / 7.3) as usize);
+    let pieces = Memo::new(move |_| folded.label(room.get()));
+    let show_fold = move || {
+        can_unfold
+            && !pieces.with(|p| {
+                p.iter()
+                    .any(|v| matches!(v, syswatch_core::folds::Piece::LeftOut(_)))
+            })
+    };
     let key = row.key;
     view! {
         control(class = "detail-row", tabindex = Focus::Sequential,
@@ -736,18 +743,13 @@ fn details_row(
                     }) {Icon(icon=if closed {CHEVRON_RIGHT} else {CHEVRON_DOWN},class="tiny")}
                 }
                 text(class="icon") {{row.icon.to_string()}}
-                if move || can_unfold {control(class="disclosure",tabindex=Focus::Sequential,a11y:label="Fold or unfold programs",on:click=move |event| {event.stop_propagation();collapsed.update(|folds| folds.unfold(fold_key.get_value()));}) {"…"}}
-                row(class="detail-clip") {text {{move || {
-                    let room = ((detail_width.get() - inset as f32).max(0.0) / 8.0) as usize;
-                    let full = folded.label(room).into_iter().map(|piece| match piece {
-                        syswatch_core::folds::Piece::LeftOut(n) => format!("+{n} "),
-                        syswatch_core::folds::Piece::Names(spans) => spans.into_iter().map(|s|s.text).collect::<String>(),
-                    }).collect::<String>();
-                    let length = full.chars().count();
-                    if length <= room { full.clone() } else {
-                        format!("…{}",full.chars().skip(length.saturating_sub(room.saturating_sub(1))).collect::<String>())
-                    }
-                }}}}
+                row(class="fold-label",node_ref=label) {
+                    {move ||pieces.get().into_iter().map(|piece|match piece {
+                        syswatch_core::folds::Piece::LeftOut(n) => AnyView::new(view! {control(class="fold-button",tabindex=Focus::Sequential,a11y:label="Show folded programs",on:click=move |e|{e.stop_propagation();collapsed.update(|f|f.unfold(fold_key.get_value()));}) {{format!("+{n}")}}}),
+                        syswatch_core::folds::Piece::Names(spans) => AnyView::new(view! {row(class="fold-names"){ {spans.into_iter().map(|span|label_span((span,false)).into_view()).collect::<Vec<_>>()} }}),
+                    }).collect::<Vec<_>>()}
+                    Show(when=show_fold) {control(class="fold-button",tabindex=Focus::Sequential,a11y:label="Fold or unfold programs",on:click=move |e|{e.stop_propagation();collapsed.update(|f|f.unfold(fold_key.get_value()));}) {{if unfolded {"↙"}else{"↗"}}}}
+                }
             }
             text(class = "detail-age muted") {{age}}
             text(class = "detail-cpu", class = tone(cpu.tone)) {{cpu.text.into_owned()}}

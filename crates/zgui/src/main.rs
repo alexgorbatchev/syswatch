@@ -579,20 +579,20 @@ fn settings_view(model: Model) -> impl IntoView {
             }
             text(class="title") {"History for looking back"}
             row(class="toolbar") {text {"Keep"} spacer()
-                row(class="segments") {for value in move || HistorySettings::KEEP, key=|value: &u64| *value {
+                row(class="segments history-options") {for value in move || HistorySettings::KEEP, key=|value: &u64| *value {
                     {history_button(model,value,true)}}
                 }
             }
             if move || model.settings.with(|s| s.history.keep_secs > 0) {
                 row(class="toolbar") {text {"Record every"} spacer()
-                    row(class="segments") {for value in move || HistorySettings::EVERY, key=|value: &u64| *value {
+                    row(class="segments history-options") {for value in move || HistorySettings::EVERY, key=|value: &u64| *value {
                         {history_button(model,value,false)}}
                     }
                 }
             }
             text(class="muted") {{move || model.monitor.with(Monitor::history_estimate)}}
 
-            row {spacer() control(class="button active",tabindex=Focus::Sequential,on:click=move |_|model.settings_open.set(false)) {"Done"}}
+            row {spacer() control(class="button settings-done",tabindex=Focus::Sequential,on:click=move |_|model.settings_open.set(false)) {"Done"}}
         }}}
     }
 }

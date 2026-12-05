@@ -1,7 +1,8 @@
 use syswatch_core::format;
-use syswatch_core::panels::{Core, CoresPanel, CpuPanel, DiskPanel, MemPanel, NetPanel, RowUse};
+use syswatch_core::panels::{CoresPanel, CpuPanel, DiskPanel, MemPanel, NetPanel, RowUse};
 use syswatch_core::process_tree::RowKey;
 use syswatch_core::series::{curve_slope, Series};
+use syswatch_core::tone::Tone;
 use zgui::canvas::{Brush, ShapeBuilder};
 use zgui::elements::kurbo::{BezPath, Circle, Rect, RoundedRect, Shape};
 use zgui::prelude::*;
@@ -38,13 +39,13 @@ pub fn subsystem(model: Model, page: Page) -> impl IntoView {
                 column(class="subsystem-readings") {
                     row {text(class="section-title") {{match page {Page::Cpu=>"Vitals",Page::Memory=>"Pressure",_=>"Traffic"}}} spacer() if move ||page==Page::Memory {text(class="muted") {"time some tasks waited, over 10 s"}}}
                     row(class="readouts") {
-                        for item in move || readings.get(), key = |item: &(String, String)| item.clone() {
-                            column(class="reading") { text(class="muted") {{item.0}} text {{item.1}} }
+                        for item in move || readings.get(), key = |item: &(String, String, Tone)| item.clone() {
+                            column(class="reading") { text(class="muted") {{item.0}} text(class=crate::processes::tone(item.2)) {{item.1}} }
                         }
                     }
                 }
             }
-            if move || page == Page::Cpu { column(class="subsystem-readings") {text(class="section-title") {"Cores"} {cores(model)}} }
+            if move || page == Page::Cpu { {cores(model)} }
         }
     }
 }
@@ -53,25 +54,48 @@ fn subsystem_readings(
     page: Page,
     snap: &syswatch_core::collect::Snapshot,
     history: &syswatch_core::history::History,
-) -> Vec<(String, String)> {
+) -> Vec<(String, String, Tone)> {
     match page {
         Page::Cpu => {
             let panel = CpuPanel::new(snap, history, 0);
-            let mut items = vec![
+            let items = vec![
                 ("Peak".into(), format!("{:.1}%", panel.graph.peak)),
                 ("Average".into(), format!("{:.1}%", panel.graph.average)),
                 ("Load 1 min".into(), format!("{:.2}", panel.load[0])),
                 ("Load 5 min".into(), format!("{:.2}", panel.load[1])),
                 ("Load 15 min".into(), format!("{:.2}", panel.load[2])),
             ];
+            let mut items: Vec<_> = items
+                .into_iter()
+                .map(|(k, v)| (k, v, Tone::Primary))
+                .collect();
             if let Some(temp) = panel.vitals.temperature {
-                items.push(("Temperature".into(), format!("{:.0}°C", temp.celsius)));
-            }
-            if let Some(pressure) = panel.vitals.cpu_pressure {
-                items.push(("Pressure".into(), format!("{pressure:.1}%")));
+                items.push((
+                    "Temperature".into(),
+                    format!("{:.0}°C", temp.celsius),
+                    if temp.hot {
+                        Tone::Critical
+                    } else {
+                        Tone::Primary
+                    },
+                ));
             }
             if let Some(rpm) = panel.vitals.fan_rpm {
-                items.push(("Fan".into(), format!("{rpm} rpm")));
+                items.push(("Fan".into(), format!("{rpm} rpm"), Tone::Primary));
+            }
+            if let Some(watts) = panel.vitals.power_w {
+                items.push(("Power".into(), format!("{watts:.1} W"), Tone::Primary));
+            }
+            if let Some(pct) = panel.vitals.cpu_pressure {
+                items.push(("Pressure".into(), format!("{pct:.1}%"), Tone::pressure(pct)));
+            }
+            if let Some(limit) = panel.vitals.throttle {
+                use syswatch_core::panels::Throttle;
+                let (value, tone) = match limit {
+                    Throttle::None => ("None".into(), Tone::Primary),
+                    Throttle::Capped(p) => (format!("Clocks capped at {p}%"), Tone::Critical),
+                };
+                items.push(("Throttling".into(), value, tone));
             }
             items
         }
@@ -84,7 +108,7 @@ fn subsystem_readings(
                     ("Memory", p.mem_some),
                     ("I/O", p.io_some),
                 ] {
-                    items.push((key.into(), format!("{pct:.1}%")));
+                    items.push((key.into(), format!("{pct:.1}%"), Tone::pressure(pct)));
                 }
             }
             items
@@ -100,6 +124,9 @@ fn subsystem_readings(
                 ("Links up".into(), panel.interfaces_up.to_string()),
             ];
             items
+                .into_iter()
+                .map(|(k, v)| (k, v, Tone::Primary))
+                .collect()
         }
         _ => Vec::new(),
     }
@@ -142,7 +169,7 @@ fn capacity_panel(model: Model, page: Page) -> impl IntoView {
         row {text(class="section-title") {{if page==Page::Memory {"Composition"} else {"Volumes"}}} spacer() if move ||page==Page::Disk {text(class="muted") {{move ||meters.with(Vec::len).to_string()}}}}
         column(class:volume-grid=page==Page::Disk) {
         for index in move || meters.with(|m| 0..m.len()), key=|i: &usize| *i {
-            column(class="capacity-entry") {row(class="chart-caption") {text {{move || meters.with(|m|m.get(index).map(|v|v.0.clone()).unwrap_or_default())}} spacer()
+            column(class="capacity-entry",class:free=page==Page::Memory && index==1) {row(class="chart-caption") {text {{move || meters.with(|m|m.get(index).map(|v|v.0.clone()).unwrap_or_default())}} spacer()
                 text {{move || meters.with(|m|m.get(index).map(|v|v.1.clone()).unwrap_or_default())}}}
             {meter(move || meters.with(|m|m.get(index).map(|v|v.2).unwrap_or_default()), if page==Page::Disk {0.85} else if index==1 {f32::INFINITY} else {0.8})}}
         }
@@ -180,31 +207,37 @@ pub(super) fn meter(share: impl Fn() -> f32 + 'static, warning: f32) -> impl Int
 }
 
 fn cores(model: Model) -> impl IntoView {
-    let cores = Memo::new(move |_| {
+    let panel = Memo::new(move |_| {
         model.monitor.with(|monitor| {
-            monitor
-                .shown()
-                .map(|(snap, history)| CoresPanel::new(snap, history, 60).cores)
-                .unwrap_or_default()
+            let (snap, history) = monitor.shown()?;
+            Some(CoresPanel::new(snap, history, 60))
         })
     });
-    view! {
+    view! {column(class="subsystem-readings") {
+        row {text(class="section-title") {"Cores"} spacer() text(class="muted") {{move ||panel.with(|p|format!("last {}",format::span(p.as_ref().and_then(|p|p.span)) ))}}}
         column(class = "readings cores-grid") {
-            for index in move || 0..cores.with(Vec::len), key = |index: &usize| *index {
-                {core_reading(model, cores, index)}
+            for index in move || 0..panel.with(|p|p.as_ref().map_or(0,|p|p.cores.len())), key = |index: &usize| *index {
+                {core_reading(model, panel, index)}
             }
         }
-    }
+    }}
 }
 
-fn core_reading(model: Model, cores: Memo<Vec<Core>>, index: usize) -> impl IntoView {
-    let usage = move || cores.with(|cores| cores.get(index).map_or(0.0, |core| core.usage));
+fn core_reading(model: Model, cores: Memo<Option<CoresPanel>>, index: usize) -> impl IntoView {
+    let usage = move || {
+        cores.with(|cores| {
+            cores
+                .as_ref()
+                .and_then(|p| p.cores.get(index))
+                .map_or(0.0, |core| core.usage)
+        })
+    };
     let chart = zgui::elements::canvas()
         .class("core-chart")
         .draw(move |cx| {
             let height = f64::from(cx.size.height.0);
             cores.with(|cores| {
-                if let Some(core) = cores.get(index) {
+                if let Some(core) = cores.as_ref().and_then(|p| p.cores.get(index)) {
                     trace(
                         cx,
                         &core.graph,
@@ -344,6 +377,7 @@ struct Reading {
     note: String,
     axis_label: String,
     facts: Vec<String>,
+    pressure: Option<f32>,
     shares: Vec<f32>,
     current: String,
     span: String,
@@ -409,7 +443,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                         shares: vec![],
                         current: format!("{:.1}%", panel.usage),
                         facts: vec![format!(
-                            "Power {}   Temp {}   Pressure {}",
+                            "Power {}   Temp {}   Pressure",
                             panel
                                 .vitals
                                 .power_w
@@ -417,12 +451,9 @@ fn card(model: Model, page: Page) -> impl IntoView {
                             panel
                                 .vitals
                                 .temperature
-                                .map_or_else(|| "N/A".into(), |t| format!("{:.0}°C", t.celsius)),
-                            panel
-                                .vitals
-                                .cpu_pressure
-                                .map_or_else(|| "N/A".into(), |pct| format!("{pct:.1}%"))
+                                .map_or_else(|| "N/A".into(), |t| format!("{:.0}°C", t.celsius))
                         )],
+                        pressure: panel.vitals.cpu_pressure,
                         span: format::span(panel.span),
                         primary: panel.graph,
                         secondary: None,
@@ -432,6 +463,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     let panel = MemPanel::new(snap, history, DETAIL);
                     Reading {
                         caption: String::new(),
+                        pressure: None,
                         note: format!(
                             "of {}{}",
                             format::bytes(panel.total),
@@ -464,6 +496,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     let panel = NetPanel::new(snap, history, DETAIL);
                     Reading {
                         caption: panel.interface,
+                        pressure: None,
                         note: String::new(),
                         axis_label: String::new(),
                         shares: vec![],
@@ -486,6 +519,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     let panel = DiskPanel::new(snap, history, DETAIL);
                     Reading {
                         caption: panel.device,
+                        pressure: None,
                         note: String::new(),
                         axis_label: if model.page.get() == Page::Disk {
                             format!(
@@ -645,7 +679,9 @@ fn card(model: Model, page: Page) -> impl IntoView {
             }
             if move || page == Page::Cpu && model.page.get()==Page::Overview { row(class="core-summary"){text(class="muted"){"Cores"} {core_bars(model)}} }
             for index in move || reading.with(|item| 0..if model.page.get()==Page::Overview {item.facts.len()} else {0}), key = |i: &usize| *i {
-                text(class = "chart-caption") {{move || reading.with(|item| item.facts.get(index).cloned().unwrap_or_default())}}
+                row(class="chart-caption") {text {{move || reading.with(|item| item.facts.get(index).cloned().unwrap_or_default())}}
+                    if move ||page==Page::Cpu {text(class:critical=move ||reading.with(|r|r.pressure.map(Tone::pressure)==Some(Tone::Critical))) {{move ||reading.with(|r|r.pressure.map_or_else(||" N/A".into(),|v|format!(" {v:.1}%")))}}}
+                }
                 if move || reading.with(|r| index < r.shares.len()) {
                     {meter(move || reading.with(|r|r.shares.get(index).copied().unwrap_or_default()),if page==Page::Disk {0.85} else {0.8})}
                 }
@@ -857,6 +893,20 @@ fn area_under(line: &BezPath, first_x: f64, last_x: f64, baseline: f64) -> BezPa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressure_cards_share_warning_tones_and_cpu_vital_order() {
+        let mut snapshot = crate::demo::at(20);
+        snapshot.pressure.as_mut().unwrap().cpu_some = 11.1;
+        let history = syswatch_core::history::History::default();
+        let cpu = subsystem_readings(Page::Cpu, &snapshot, &history);
+        let memory = subsystem_readings(Page::Memory, &snapshot, &history);
+        let pressure = cpu.iter().position(|r| r.0 == "Pressure").unwrap();
+        let fan = cpu.iter().position(|r| r.0 == "Fan").unwrap();
+        assert!(fan < pressure);
+        assert_eq!(cpu[pressure].2, Tone::Critical);
+        assert_eq!(memory[0], ("CPU".into(), "11.1%".into(), Tone::Critical));
+    }
 
     #[test]
     fn line_bodies_close_to_their_own_baseline() {
