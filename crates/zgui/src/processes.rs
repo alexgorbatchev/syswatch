@@ -32,7 +32,7 @@ use crate::{Model, Page};
 
 type TableSignal = Memo<Option<Arc<Rows>>>;
 
-const NAME_ADVANCE: f32 = 7.8;
+pub(super) const NAME_ADVANCE: f32 = 7.8;
 const TREE_INDENT: f32 = 16.0;
 
 fn shrunk_charts(width: f32, depth: usize, searching: bool) -> [f32; 4] {
@@ -57,7 +57,7 @@ fn shrunk_charts(width: f32, depth: usize, searching: bool) -> [f32; 4] {
     minimum.map(|min| (natural - min) * share)
 }
 
-fn fitted_label(label: &[Span], marks: &[usize], room: usize) -> Vec<(Span, bool)> {
+pub(super) fn fitted_label(label: &[Span], marks: &[usize], room: usize) -> Vec<(Span, bool)> {
     let (mut label, marks) = finder::fitted(label, marks, room);
     let length: usize = label.iter().map(|span| span.text.chars().count()).sum();
     if length <= room || label.is_empty() {
@@ -358,7 +358,7 @@ pub fn processes(model: Model) -> impl IntoView {
                             view! {
                                 column(class = "details-content") {
                                     if move || !model.signal_status.get().is_empty() {text(class = "muted") {{move || model.signal_status.get()}}}
-                                    row(class="kind") {{details.icon.map(|c|view!{text {{c.to_string()}}})} label(class = "title ellipsis") {{title}} spacer() text(class="muted") {{kind.name()}} {info(kind.meaning())}}
+                                    row(class="kind") {{details.icon.map(|c|view!{text(class="detail-icon") {{c.to_string()}}})} label(class = "title ellipsis") {{title}} spacer() text(class="muted") {{kind.name()}} {info(kind.meaning())}}
                                     {crate::dashboard::process_history(key.map(|key|(model,key)), used)}
                                     {details.command().map(|value|copy_line("Command",value.to_owned(),clipboard.get_value()).into_view())}
                                 }
@@ -559,7 +559,7 @@ fn process_row(
                 model.monitor.update(|monitor| monitor.choose(select.clone(), searching, shift && !searching, toggle));
             }
         ) {
-            row(class = "name branch-name") {
+            row(class = "name branch-name", class:has_branch=move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.expandable))) {
                 {move || guides(path.get())}
                 if move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.expandable)) {
                     control(class = "disclosure", tabindex = Focus::Sequential, a11y:label = "Expand or collapse",
@@ -766,11 +766,13 @@ pub(super) fn copy_line(
     clipboard: Clipboards,
 ) -> impl IntoView {
     let copy = value.clone();
-    view! {column(class="details-content") {
-        text(class="muted") {{label}}
-        row(class="command-field") {text(class="ellipsis") {{value}} spacer()
-            control(class="button",a11y:label="Copy",tabindex=Focus::Sequential,on:click=move |_|clipboard.set_text(ClipboardKind::Standard,copy.clone())) {""}
+    view! {column(class="command-block") {
+        row(class="command-heading") {
+            text {{label}}
+            spacer()
+            control(class="bar-action",a11y:label="Copy command",tabindex=Focus::Sequential,on:click=move |_|clipboard.set_text(ClipboardKind::Standard,copy.clone())) {{crate::toolbar::glyph!("copy")}}
         }
+        row(class="command-field") {text(class="ellipsis") {{value}}}
     }}
 }
 
@@ -778,13 +780,26 @@ pub(super) fn detail_facts(
     details: &syswatch_core::procs::Details,
     clipboard: Clipboards,
 ) -> impl IntoView {
-    use syswatch_core::procs::Items;
-    let facts = details.facts.clone();
+    use syswatch_core::procs::{Fact, Items};
+    let (wide, compact): (Vec<_>, Vec<_>) = details
+        .facts
+        .iter()
+        .cloned()
+        .partition(|fact| fact.label.len() + fact.value.chars().count() > 22);
+    let middle = compact.len().div_ceil(2);
+    let fact = |fact: Fact| {
+        view! {row(class="fact") {
+            text(class="muted") {{fact.label}}
+            text(class="fact-value ellipsis") {{fact.value}}
+        }}
+    };
     let lists = details.clone().without_command().lists;
-    view! {column(class="details-content") {
-        for fact in move ||facts.clone(),key=|f:&syswatch_core::procs::Fact|f.label {
-            row(class="fact") {text(class="muted") {{fact.label}} text(class="fact-value ellipsis") {{fact.value}}}
-        }
+    view! {column(class="details-content detail-facts") {
+        {(!compact.is_empty()).then(|| view! {row(class="fact-columns") {
+                column { {compact[..middle].iter().cloned().map(fact).collect::<Vec<_>>()} }
+                column { {compact[middle..].iter().cloned().map(fact).collect::<Vec<_>>()} }
+        }})}
+        {wide.into_iter().map(fact).collect::<Vec<_>>()}
         for list in move ||lists.clone(),key=|l:&syswatch_core::procs::List|l.label {
             column(class="details-content") {
                 text(class="muted") {{list.label}}
@@ -814,7 +829,7 @@ pub(super) fn detail_tree(
             text(class="detail-cpu") {"CPU"}
             text(class="detail-memory") {"Memory"}
         }
-        {move || {
+        column(class="detail-rows") { {move || {
             let tree = tree.get_value();
             let visible = collapsed.with(|folds| folds.rows(&tree));
             let guides = guide_paths(visible.iter().map(|row| row.depth));
@@ -822,7 +837,7 @@ pub(super) fn detail_tree(
             view! {for entry in move || entries.clone(), key = |e: &(Folded,Vec<bool>)| e.0.row.key.clone() {
                 {details_row(source,reveal,entry.0,entry.1,collapsed)}
             }}
-        }}
+        }} }
     }}
 }
 

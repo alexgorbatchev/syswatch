@@ -127,17 +127,21 @@ pub fn toolbar(model: Model) -> impl IntoView {
         {crate::hosts::dialog(model, hosts, manage)}
         Dialog(open=help) {DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel shortcuts-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
             text(class="title") {"Keyboard shortcuts"}
-            {syswatch_core::shortcuts::SHORTCUTS.iter().map(|group| view!{
-                column(class="shortcut-group") {
-                    {group.iter().map(|(keys,action)|view!{row(class="shortcut-row") {
-                        text(class="muted") {{*action}} spacer {}
-                        {keys.iter().enumerate().map(|(i,key)|view!{row(class="shortcut-combo"){
-                            if move || i>0 {text(class="muted") {"or"}}
-                            {shortcut(key)}
+            column(class="shortcut-groups") {
+                {syswatch_core::shortcuts::SHORTCUTS.iter().map(|group| view!{
+                    column(class="shortcut-group") {
+                        {group.iter().map(|(keys,action)|view!{row(class="shortcut-row") {
+                            text(class="muted shortcut-action") {{*action}}
+                            row(class="shortcut-options") {
+                                {keys.iter().enumerate().map(|(i,key)|view!{row(class="shortcut-combo"){
+                                    if move || i>0 {text(class="muted") {"or"}}
+                                    {shortcut(key)}
+                                }}).collect::<Vec<_>>()}
+                            }
                         }}).collect::<Vec<_>>()}
-                    }}).collect::<Vec<_>>()}
-                }
-            }).collect::<Vec<_>>()}
+                    }
+                }).collect::<Vec<_>>()}
+            }
             row {spacer() control(class="button settings-done",on:click=move |_|help.set(false)) {"Done"}}
         }}}
         if move || history.get() || model.paused.get() {

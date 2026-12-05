@@ -8,6 +8,7 @@ use syswatch_core::{
     format,
     order::Sort,
     remote::Host,
+    tone::Tone,
 };
 use zgui::prelude::*;
 use zgui::reactive::UnsyncCallback;
@@ -279,6 +280,18 @@ pub fn view(model: Model) -> impl IntoView {
     let tiles = NodeRef::new();
     let available = tiles.observe_content_size();
     let scale = use_window().scale();
+    let list_scroll = list_rows.observe_scroll();
+    let header_width = Memo::new(move |_| {
+        let width = list_scroll.get().scrollport.width.0 / scale.get();
+        (width > 0.0).then(|| format!("{width}px"))
+    });
+    let name_heading = NodeRef::new();
+    let name_size = name_heading.observe_border_size();
+    let name_width = Memo::new(move |_| {
+        name_size
+            .get()
+            .map_or(0.0, |size| size.width.0 / scale.get())
+    });
     let columns = move || {
         let width = available.get().width.0 / scale.get();
         let per_row = ((width + 8.) / 218.).floor().max(1.) as usize;
@@ -382,22 +395,22 @@ pub fn view(model: Model) -> impl IntoView {
                     if move || model.finder.get() {{crate::processes::finder_field(model)}}
                     control(class="bar-action",a11y:label="Toggle details",on:click=move |_|model.details.update(|v|*v = !*v)) {row(class="side-details-icon") {{crate::toolbar::glyph!("panel-right")}} row(class="bottom-details-icon") {{crate::toolbar::glyph!("panel-bottom")}}}
                 }
-                    row(class="fleet-row headings-fleet") {
-                        {heading(model,state,"Name".into(),"name",Sort::Tiers,None,"Restore the grouped process order.")}
+                    row(class="fleet-row headings-fleet",style:width=move ||header_width.get()) {
+                        {heading(model,state,"Name".into(),Sort::Tiers,None,"Restore the grouped process order.",name_heading)}
                         row(class="count header-cell") { text {"# procs"} {crate::processes::info("Number of processes across these machines.")} }
-                        {heading(model,state,"Age".into(),"metric",Sort::Age,None,"Time since the oldest process in this row started.")}
-                        if move ||compact.get() {{heading(model,state,"Busiest CPU".into(),"metric busiest",Sort::Cpu,None,"CPU share on the machine where this row uses the most CPU.")}} else {
+                        {heading(model,state,"Age".into(),Sort::Age,None,"Time since the oldest process in this row started.",NodeRef::new())}
+                        if move ||compact.get() {{heading(model,state,"Busiest CPU".into(),Sort::Cpu,None,"CPU share on the machine where this row uses the most CPU.",NodeRef::new())}} else {
                         for host in move ||table.with(|(_,names)|names.clone()),key=|h:&(String,String)|h.0.clone() {
-                            {heading(model,state,host.1,"metric",Sort::Cpu,Some((host.0,charted)),"Share of this machine’s total CPU capacity.")}
+                            {heading(model,state,host.1,Sort::Cpu,Some((host.0,charted)),"Share of this machine’s total CPU capacity.",NodeRef::new())}
                         }
                         }
-                        {heading(model,state,"Memory".into(),"metric",Sort::Memory,None,"Combined resident memory across these machines.")}
+                        {heading(model,state,"Memory".into(),Sort::Memory,None,"Combined resident memory across these machines.",NodeRef::new())}
                     }
                 column(class="tree-scroll",node_ref=list_rows,on:pointer_enter=move |_|over.set(true),on:pointer_leave=move |_|over.set(false)) {
                     ContextMenu(on_open_change=UnsyncCallback::new(move |open:bool| {menu_open.set(open); if open {subject.set(table.with_untracked(|(t,_)|t.subject.clone()));}})) {
                         ContextMenuTrigger(class="process-menu-trigger") {
                     for index in move ||table.with(|(t,_)|0..t.rows.len()),key=|index:&usize| *index {
-                        {fleet_row(model,index,table,state,widths,compact,FleetDecorations {sections,charted,ordered_sources, path:Memo::new(move |_|paths.with(|p|p.get(index).cloned().unwrap_or_default())),ending:Memo::new(move |_|endings.with(|e|e.get(&index).cloned()))})}
+                        {fleet_row(model,index,table,state,widths,compact,FleetDecorations {sections,charted,ordered_sources,name_width,path:Memo::new(move |_|paths.with(|p|p.get(index).cloned().unwrap_or_default())),ending:Memo::new(move |_|endings.with(|e|e.get(&index).cloned()))})}
                     }
                         }
                         ContextMenuContent(class="row-menu",placement=zgui_ui_primitives::Placement::new(zgui_ui_primitives::Side::Right,zgui_ui_primitives::Align::Start)) {
@@ -452,11 +465,14 @@ pub fn view(model: Model) -> impl IntoView {
                     }
                     if move ||pending.with(Option::is_some) {
                         Dialog(default_open=true,on_open_change=UnsyncCallback::new(move |open:bool|if !open {pending.set(None)})) {
-                            DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
+                            DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel signal-confirmation",class:dark=move ||model.dark(),class:light=move ||model.light()) {
                                 text(class="title") {{move ||confirmation.with(|q|q.as_ref().map(|q|q.0.clone()).unwrap_or_default())}}
-                                text {{move ||confirmation.with(|q|q.as_ref().map(|q|format!("{} {}",q.1,q.2)).unwrap_or_default())}}
-                                row {spacer() control(class="button",on:click=move |_|pending.set(None)) {"Cancel"}
-                                    control(class="button destructive",on:click=move |_|if let Some((signal,groups))=pending.try_update(Option::take).flatten(){send(signal,groups)}) {{move ||pending.with(|p|p.as_ref().map(|(sig,_)|words(*sig).label).unwrap_or_default())}}
+                                box(class="signal-question") {
+                                    text(class="signal-targets") {{move ||confirmation.with(|q|q.as_ref().map(|q|q.1.clone()).unwrap_or_default())}}
+                                    text {{move ||confirmation.with(|q|q.as_ref().map(|q|format!(" {}",q.2)).unwrap_or_default())}}
+                                }
+                                row(class="signal-actions") {spacer() control(class="button signal-cancel",tabindex=Focus::Sequential,on:click=move |_|pending.set(None)) {"Cancel"}
+                                    control(class="button signal-send",class:destructive=move ||pending.with(|p|p.as_ref().is_some_and(|(sig,_)|*sig!=ProcessSignal::Resume)),tabindex=Focus::Sequential,on:click=move |_|if let Some((signal,groups))=pending.try_update(Option::take).flatten(){send(signal,groups)}) {{move ||pending.with(|p|p.as_ref().map(|(sig,_)|{let words=words(*sig);words.asking.strip_suffix(" to").unwrap_or(words.label)}).unwrap_or_default())}}
                                 }
                             }}
                         }
@@ -465,7 +481,7 @@ pub fn view(model: Model) -> impl IntoView {
             }
             if move ||model.details.get() {
                 {crate::processes::splitter(model,pane)}
-                column(class="details-panel",node_ref=pane,style:width=move ||Some(format!("{}px",model.details_width.get()))) {
+                column(class="details-panel fleet-details",class:with_tree=move ||table.with(|(t,_)|!t.details.tree.is_empty()),node_ref=pane,style:width=move ||Some(format!("{}px",model.details_width.get()))) {
                     {move ||table.with(|(t,_)| {
                         let d=&t.details;
                         let machine=d.machine.clone();
@@ -476,7 +492,7 @@ pub fn view(model: Model) -> impl IntoView {
                         let clipboard=use_clipboard();
                         let parts=d.machines.clone();
                         view! {column(class="details-content") {
-                            row(class="kind") {{d.icon.map(|icon|view!{text {{icon.to_string()}}})} text(class="title") {{d.title.clone()}} spacer() text(class="muted") {{kind.name()}} {crate::processes::info(kind.meaning())}}
+                            row(class="kind") {{d.icon.map(|icon|view!{text(class="detail-icon") {{icon.to_string()}}})} text(class="title ellipsis") {{d.title.clone()}} spacer() text(class="muted") {{kind.name()}} {crate::processes::info(kind.meaning())}}
                             {crate::dashboard::process_history(source.zip(d.key.clone()), d.used.clone())}
                             {d.command().map(|command|crate::processes::copy_line("Command",command.to_owned(),clipboard.clone()).into_view())}
                             for part in move ||parts.clone(),key=|p:&syswatch_core::procs::Part|p.id.clone() {
@@ -496,25 +512,31 @@ pub fn view(model: Model) -> impl IntoView {
 }
 
 fn host_width(label: &str) -> usize {
-    (label.chars().count() * 7 + 38).max(64)
+    let heading = (label.chars().count() * 66).div_ceil(10);
+    (heading + 32).max(64) + 7
 }
 
 fn heading(
     model: Model,
     state: RwSignal<State, LocalStorage>,
     label: String,
-    class: &'static str,
     by: Sort,
     host: Option<(String, Memo<bool>)>,
     tip: &'static str,
+    node: NodeRef,
 ) -> impl IntoView {
+    let class = match by {
+        Sort::Tiers => "name",
+        Sort::Cpu if host.is_none() => "metric busiest",
+        _ => "metric",
+    };
     let width = host
         .as_ref()
         .map(|(_, charted)| (host_width(&label), *charted));
     let host = host.map(|(id, _)| id);
     let order = StoredValue::new_local(syswatch_core::order::HostSort { by, host });
     let active = move || by != Sort::Tiers && state.with(|s| order.with_value(|o| s.sort == *o));
-    view! {row(class=class,class="header-cell",style:flex-basis=move ||width.map(|(width,charted)| format!("{}px", width + if charted.get(){88}else{0}))) {
+    view! {row(class=class,class="header-cell",node_ref=node,style:flex-basis=move ||width.map(|(width,charted)| format!("{}px", width + if charted.get(){88}else{0}))) {
         control(class="sort-title",tabindex=Focus::Sequential,on:click=move |_| {
             let next = if active() { Default::default() } else {order.get_value()};
             state.update(|s|s.sort=next.clone());
@@ -653,6 +675,7 @@ type OrderedSources = Memo<Vec<Option<RwSignal<crate::state::Monitor, LocalStora
 struct FleetDecorations {
     ordered_sources: OrderedSources,
     charted: Memo<bool>,
+    name_width: Memo<f32>,
     path: Memo<Vec<bool>>,
     ending: Memo<Option<syswatch_core::signal::termination::Termination>>,
     sections: crate::processes::HoverSections,
@@ -673,6 +696,7 @@ fn fleet_row(
         sections,
         ordered_sources,
         charted,
+        name_width,
     } = decorations;
     let group = Memo::new(move |_| sections.at(index));
     let item = Memo::new(move |_| table.with(|(t, _)| t.rows.get(index).cloned()));
@@ -710,32 +734,66 @@ fn fleet_row(
             }
         }
         control(class="fleet-row process-fleet",node_ref=node,class:section_lit=move ||sections.lit(group),on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None),class:selected=selected,on:pointer_down=move |e|if e.button==Some(zgui::vocab::PointerButton::Secondary) && !table.with_untracked(|(t,_)|t.chosen.contains(&index)){choose(Modifiers::default())},on:click=move |e|choose(e.modifiers)) {
-            row(class="name branch-name") {
+            row(class="name branch-name",class:has_branch=move ||item.with(|r|r.as_ref().is_some_and(|r|r.expandable))) {
                 {move ||crate::processes::guides(path.get())}
                 if move || item.with(|r|r.as_ref().is_some_and(|r|r.expandable)) {
-                    control(class="disclosure",on:click=move |e| {
+                    control(class="disclosure",tabindex=Focus::Sequential,a11y:label="Expand or collapse",on:click=move |e| {
                         e.stop_propagation();
                         item.with_untracked(|row| if let Some(r)=row {state.update(|s|s.set_expanded(&r.key,!r.expanded));});
-                    }) {if move ||item.with(|r|r.as_ref().is_some_and(|r|r.expanded)) {Icon(icon=CHEVRON_DOWN,class="tiny")} else {Icon(icon=CHEVRON_RIGHT,class="tiny")}}
+                    }) {
+                        if move ||item.with(|r|r.as_ref().is_some_and(|r|r.expanded)) {spacer(class="branch-stem")}
+                        Icon(icon=Signal::derive_local(move ||item.with(|r|if r.as_ref().is_some_and(|r|r.expanded){CHEVRON_DOWN}else{CHEVRON_RIGHT})),class="tiny")
+                    }
+                } else {
+                    spacer(class="disclosure")
                 }
-                text(class="icon") {{move || item.with(|r|r.as_ref().map(|r|r.icon.to_string()).unwrap_or_default())}}
-                row(class="fleet-label") {row(class="fleet-label-spans") {
-                    {move || item.with(|r|r.as_ref().map(|r|syswatch_core::finder::marked(&r.label,&r.marks).into_iter().map(|span|crate::processes::label_span(span).into_view()).collect::<Vec<_>>()))}
-                }}
+                text(
+                    class="icon",
+                    class:muted=move ||item.with(|r|r.as_ref().is_some_and(|r|r.tone()==Tone::Idle)),
+                    class:critical=move ||item.with(|r|r.as_ref().is_some_and(|r|r.tone()==Tone::Critical))
+                ) {{move || item.with(|r|r.as_ref().map(|r|r.icon.to_string()).unwrap_or_default())}}
+                row(class="fleet-label") {
+                    {move || item.with(|r|r.as_ref().map(|r| {
+                        // Reserve room for the row inset, disclosure, icon and tree guides.
+                        let available = name_width.get() - 55.0 - 18.0 * r.depth as f32;
+                        let room = (available / crate::processes::NAME_ADVANCE).max(1.0) as usize;
+                        crate::processes::fitted_label(&r.label, &r.marks, room)
+                            .into_iter()
+                            .map(|span| crate::processes::label_span(span).into_view())
+                            .collect::<Vec<_>>()
+                    }))}
+                }
                 {crate::processes::termination_mark(ending)}
             }
-            text(class="count") {{move ||item.with(|r|r.as_ref().map(|r|r.count.to_string()).unwrap_or_default())}}
-            text(class="metric") {{move ||item.with(|r|r.as_ref().and_then(|r|r.age).map(format::short_age).unwrap_or_default())}}
+            text(class="count muted") {{move ||item.with(|r|r.as_ref().map(|r|r.count.to_string()).unwrap_or_default())}}
+            text(class="metric muted") {{move ||item.with(|r|r.as_ref().and_then(|r|r.age).map(format::short_age).unwrap_or_default())}}
             if move || compact.get() {text(class="metric busiest") {{move ||item.with(|r|r.as_ref().and_then(|r|r.busiest()).and_then(|(i,v)|table.with(|(_,hosts)|Some(if v.cpu.is_some_and(|v|v<0.5){v.text.clone()}else{format!("{} {}",hosts.get(i)?.1,v.text)}))).unwrap_or_default())}}
             } else {for index in move ||item.with(|r|0..r.as_ref().map_or(0,|r|r.cpu.len())),key=|i:&usize|*i {
-                row(class="metric fleet-reading",style:flex-basis=move ||widths.with(|w|w.get(index).cloned())) {
-                    text {{move ||item.with(|r|r.as_ref().and_then(|r|r.cpu.get(index)?.as_ref()).map(|v|v.text.clone()).unwrap_or_default())}}
-                    if move ||charted.get() {{fleet_chart(model,item,ordered_sources,Some(index))}}
-                }
+                {{
+                    let load = Memo::new(move |_| {
+                        item.with(|row| {
+                            let share = row.as_ref()?.cpu.get(index)?.as_ref()?;
+                            Some(match share.tone {
+                                Tone::Good => Tone::label(share.cpu),
+                                tone => tone,
+                            })
+                        })
+                    });
+                    view! {
+                        row(class="metric fleet-reading",style:flex-basis=move ||widths.with(|w|w.get(index).cloned())) {
+                            text(class:critical=move ||load.get()==Some(Tone::Critical),
+                                class:warning=move ||load.get()==Some(Tone::Warn),
+                                class:idle_label=move ||load.get()==Some(Tone::Idle),
+                                class:muted=move ||load.get()==Some(Tone::Muted)) {{move ||item.with(|r|r.as_ref().and_then(|r|r.cpu.get(index)?.as_ref()).map(|v|v.text.clone()).unwrap_or_default())}}
+                            if move ||charted.get() {{fleet_chart(model,item,ordered_sources,Some(index))}}
+                        }
+                    }
+                }}
             }
             }
             row(class="metric fleet-reading") {
-                text {{move ||item.with(|r|r.as_ref().map(|r|r.memory.text.to_string()).unwrap_or_default())}}
+                text(class:memory_value=move ||item.with(|r|r.as_ref().is_some_and(|r|r.memory.tone==Tone::Memory)),
+                    class:muted=move ||item.with(|r|r.as_ref().is_some_and(|r|r.memory.tone==Tone::Muted))) {{move ||item.with(|r|r.as_ref().map(|r|r.memory.text.to_string()).unwrap_or_default())}}
                 if move ||charted.get() {{fleet_chart(model,item,ordered_sources,None)}}
             }
         }
