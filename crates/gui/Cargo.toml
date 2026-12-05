@@ -37,6 +37,11 @@ gpui = { package = "gpui-pre", version = "=0.3.10" }
 [target.'cfg(not(target_os = "android"))'.dependencies]
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSImage"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSBundle", "NSData", "NSString"] }
+
 [dev-dependencies]
 tempfile = { workspace = true }
 gpui-screenshots = { workspace = true }

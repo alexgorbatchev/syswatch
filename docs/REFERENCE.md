@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-04 19:22
+last_modified: 2026-12-04 19:27
 status: current
 ---
 
@@ -10,6 +10,9 @@ For people using the SysWatch app or the `syswatch` command who need the exact
 rules behind what is shown. [Back to the README](../README.md).
 
 ## The window
+
+On macOS, the Dock shows the SysWatch icon for both the app bundle and direct
+launches such as `just run`.
 
 The toolbar switches between six views, and [all hosts](#all-hosts) once there are any. Pressing an overview card anywhere but on its
 chart also shows its view, and every view is in the View menu on macOS.

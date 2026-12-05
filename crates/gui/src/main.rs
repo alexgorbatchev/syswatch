@@ -17,6 +17,9 @@ fn main() -> ExitCode {
     gpui_platform::application()
         .with_assets(ely_core::Assets)
         .run(move |cx| {
+            #[cfg(target_os = "macos")]
+            set_standalone_dock_icon();
+
             if let Err(error) = syswatch_gui::launch(cx) {
                 *launch_failure.borrow_mut() = Some(error);
                 cx.quit();
@@ -30,6 +33,33 @@ fn main() -> ExitCode {
         }
         None => ExitCode::SUCCESS,
     }
+}
+
+#[cfg(target_os = "macos")]
+fn set_standalone_dock_icon() {
+    use objc2::{AnyThread as _, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{NSBundle, NSData, NSSize, NSString};
+
+    // A packaged app gets its icon from its bundle. Direct launches need one.
+    let icon_key = NSString::from_str("CFBundleIconFile");
+    if NSBundle::mainBundle()
+        .objectForInfoDictionaryKey(&icon_key)
+        .is_some()
+    {
+        return;
+    }
+
+    let bytes = NSData::with_bytes(include_bytes!("../packaging/dock-icon.png"));
+    let Some(icon) = NSImage::initWithData(NSImage::alloc(), &bytes) else {
+        return;
+    };
+    // The embedded bitmap is 2×. Keep AppKit from upscaling it for a Retina Dock.
+    icon.setSize(NSSize::new(128., 128.));
+    let main_thread = MainThreadMarker::new().expect("GPUI launches on the main thread");
+    let app = NSApplication::sharedApplication(main_thread);
+    // SAFETY: A decoded image is passed on the AppKit main thread.
+    unsafe { app.setApplicationIconImage(Some(&icon)) };
 }
 
 fn answer_ssh() -> Option<ExitCode> {
