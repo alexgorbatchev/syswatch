@@ -411,5 +411,9 @@
 @media (max-width: 1019px) {
     .side-details-icon { display: none; }
     .bottom-details-icon { display: flex; }
-    .single-details .process-chart { height: 82px; }
+    .single-details .process-chart { height: 110px; }
 }
+
+.detail-head, .detail-row { display: grid; grid-template-columns: minmax(0, 1fr) 41px 40px 68px; width: 100%; }
+.fleet-label { flex: 0 1 auto; min-width: 0; justify-content: flex-end; overflow: hidden; }
+.fleet-label-spans, .fleet-label-spans text { flex: none; white-space: nowrap; }

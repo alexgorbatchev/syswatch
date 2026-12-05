@@ -868,7 +868,7 @@ fn fit_detail_label(pieces: &mut [Piece], room: usize) {
     }
 }
 
-fn label_span((span, marked): (syswatch_core::procs::Span, bool)) -> impl IntoView {
+pub(super) fn label_span((span, marked): (syswatch_core::procs::Span, bool)) -> impl IntoView {
     view! { text(class = tone(span.tone), class:matched = marked) {{span.text.into_owned()}} }
 }
 

@@ -645,7 +645,10 @@ fn fleet_row(
                         item.with_untracked(|row| if let Some(r)=row {state.update(|s|s.set_expanded(&r.key,!r.expanded));});
                     }) {if move ||item.with(|r|r.as_ref().is_some_and(|r|r.expanded)) {Icon(icon=CHEVRON_DOWN,class="tiny")} else {Icon(icon=CHEVRON_RIGHT,class="tiny")}}
                 }
-                {move ||item.with(|r|r.as_ref().map(|r|view!{text(class=crate::processes::tone(r.tone())) {{format!("{} {}",r.icon,r.text())}}}))}
+                text(class="icon") {{move || item.with(|r|r.as_ref().map(|r|r.icon.to_string()).unwrap_or_default())}}
+                row(class="fleet-label") {row(class="fleet-label-spans") {
+                    {move || item.with(|r|r.as_ref().map(|r|syswatch_core::finder::marked(&r.label,&r.marks).into_iter().map(|span|crate::processes::label_span(span).into_view()).collect::<Vec<_>>()))}
+                }}
                 {crate::processes::termination_mark(ending)}
             }
             text(class="count") {{move ||item.with(|r|r.as_ref().map(|r|r.count.to_string()).unwrap_or_default())}}
