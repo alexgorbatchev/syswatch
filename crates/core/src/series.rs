@@ -42,6 +42,10 @@ const BAR_LENGTHS: [i64; 23] = [
     1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 36, 45, 60, 72, 90, 120, 150, 180, 240, 300,
 ];
 
+/// Interpolate at most two empty bars, and never across more than a minute.
+const MAX_EMPTY_BARS: u32 = 2;
+const MAX_BRIDGE_SECONDS: i64 = 60;
+
 /// One bar of a chart, which stands for the same time as every other.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bar {
@@ -146,6 +150,8 @@ impl Series {
         let bin = |slot: i64| (slot * step).div_euclid(length);
         let newest = timing.slots.last().map_or(0, |slot| bin(*slot));
         let time = |place: f32| timing.until - (1. - f64::from(place)) * timing.covers;
+        let bridge = length.saturating_mul(i64::from(MAX_EMPTY_BARS) + 1);
+        let bridge = bridge.min(MAX_BRIDGE_SECONDS) as f64;
         let mut bars: Vec<Bar> = Vec::with_capacity(self.values.len());
         for (index, (value, slot)) in self.values.iter().zip(&timing.slots).enumerate() {
             let bucket = bin(*slot);
@@ -155,19 +161,22 @@ impl Series {
                     last.peak = last.peak.max(*value);
                     continue;
                 }
-                Some(last) if last.age.checked_sub(age) == Some(2) => {
+                Some(last) if (2..=MAX_EMPTY_BARS + 1).contains(&last.age.saturating_sub(age)) => {
                     let before = time(self.places[index - 1]);
                     let after = time(self.places[index]);
-                    let middle = (bucket as f64 - 0.5) * length as f64;
-                    // A slightly late sample can straddle an entire bin even
-                    // though less than one and a half point intervals elapsed.
-                    if before < middle && middle < after && after - before < 1.5 * step as f64 {
-                        let way = (middle - before) / (after - before);
+                    let elapsed = after - before;
+                    if elapsed > 0. && elapsed <= bridge {
                         let previous = self.values[index - 1];
-                        bars.push(Bar {
-                            age: age + 1,
-                            peak: previous + way * (*value - previous),
-                        });
+                        for missing in (1..last.age - age).rev() {
+                            let middle = (bucket as f64 - f64::from(missing) + 0.5) * length as f64;
+                            // A point's bin is based on its clock slot. Its sample
+                            // may be later than the middle of an adjacent bin.
+                            let way = ((middle - before) / elapsed).clamp(0., 1.);
+                            bars.push(Bar {
+                                age: age + missing,
+                                peak: previous + way * (*value - previous),
+                            });
+                        }
                     }
                 }
                 _ => {}

@@ -56,6 +56,8 @@ enum Do {
     Width(f32),
     /// Draw the large charts like this.
     Charts(ChartStyle),
+    /// Show a brief sampling delay and a longer interruption.
+    ChartGaps,
     /// Point at a place of the window.
     Point(f32, f32),
     /// Press it there.
@@ -212,6 +214,7 @@ fn scene_from_state(state: State) -> Scene<Env, MainWindow> {
         .any(|step| matches!(step, Do::Width(_) | Do::Charts(_)));
     let is_past = steps.iter().any(|step| matches!(step, Do::Past));
     let is_churn = steps.iter().any(|step| matches!(step, Do::Churn(..)));
+    let chart_gaps = steps.iter().any(|step| matches!(step, Do::ChartGaps));
     // The made-up computer has the helper installed in one picture alone.
     let look: fn(u32) -> syswatch_reader::Status = if name == "settings-helper" {
         |_| syswatch_reader::Status {
@@ -261,6 +264,16 @@ fn scene_from_state(state: State) -> Scene<Env, MainWindow> {
             *env.active_preferences.borrow_mut() = Some(preferences.clone());
             let root = if is_past {
                 env.past.clone()
+            } else if chart_gaps {
+                cx.new(|cx| {
+                    let mut monitor = Monitor::default();
+                    for second in
+                        (0..1_140).filter(|t| !(600..630).contains(t) && !(810..900).contains(t))
+                    {
+                        monitor.push(demo::at(second), cx);
+                    }
+                    monitor
+                })
             } else if is_churn {
                 cx.new(|cx| {
                     let mut monitor = Monitor::default();
@@ -312,7 +325,7 @@ fn run_steps(steps: &[Do], driver: &mut Driver<'_, MainWindow>, env: &Env) -> an
                 driver.cx().run_until_parked();
                 driver.click(400., 270.)?;
             }
-            Do::Past => {}
+            Do::Past | Do::ChartGaps => {}
             Do::Width(width) => {
                 let width = *width;
                 if let Some(set) = env.active_preferences.borrow().clone() {
@@ -525,6 +538,12 @@ fn states() -> Vec<State> {
     };
     vec![
         ("overview", dark, LARGE, vec![]),
+        (
+            "overview-bar-gaps",
+            dark,
+            LARGE,
+            vec![Do::ChartGaps, Charts(ChartStyle::Bars3)],
+        ),
         (
             "overview-bars",
             dark,

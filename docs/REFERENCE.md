@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-04 19:02
+last_modified: 2026-12-04 19:19
 status: current
 ---
 
@@ -316,8 +316,9 @@ Bars begin with multiples of that time, so a bar that is over keeps its height a
 arrive and the chart advances one bar at a time. A bar of 5 px advances less often than
 one of 3 px, as it stands for more time. A bar stays visible at the left edge while
 its time falls within the window and its full width fits on the pixel grid.
-A slightly late sample can leave an empty bar between two readings. The chart interpolates that bar across short timing jitter
-and leaves longer interruptions visible. A finished bar is as high as the highest
+For bars at least as long as a history point, the chart interpolates up to two
+empty bars between readings at most three bar intervals and one minute apart.
+Longer interruptions remain visible. A finished bar is as high as the highest
 reading it stood for, drawn fainter. The newest bar, which is not over yet, is as high as the
 newest reading and moves up and down with it, in full colour, while a cap above it holds the
 highest reading of its time, which only rises until the bar is over. Bars have a corner

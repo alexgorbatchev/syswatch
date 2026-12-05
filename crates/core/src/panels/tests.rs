@@ -69,7 +69,7 @@ fn cpu_reports_the_machine_and_its_graph_on_a_fixed_axis() {
 #[test]
 fn bars_bridge_sampling_jitter_but_keep_real_gaps() {
     let mut history = History::default();
-    for (ms, usage_pct) in [(100_950, 40.), (102_050, 62.), (104_050, 72.)] {
+    for (ms, usage_pct) in [(100_950, 40.), (102_050, 62.), (106_050, 72.)] {
         let mut sample = snap(0);
         sample.t += Duration::from_millis(ms);
         sample.cpu.usage_pct = usage_pct;
@@ -78,11 +78,30 @@ fn bars_bridge_sampling_jitter_but_keep_real_gaps() {
     let graph = CpuPanel::new(&snap(0), &history, 600).graph;
     let bars = graph.bars(0.015).unwrap();
     let ages: Vec<_> = bars.bars.iter().map(|bar| bar.age).collect();
-    assert_eq!(ages, [4, 3, 2, 0]);
+    assert_eq!(ages, [6, 5, 4, 0]);
     assert_eq!(bars.bars[0].peak, 40.);
     assert!((bars.bars[1].peak - 51.).abs() < 0.001);
     assert_eq!(bars.bars[2].peak, 62.);
     assert_eq!(bars.latest, 72.);
+}
+
+#[test]
+fn machine_bars_bridge_two_empty_intervals_but_keep_an_interruption() {
+    let mut history = History::default();
+    for second in (0..1140).filter(|t| !(600..630).contains(t) && !(810..900).contains(t)) {
+        let mut sample = snap(second);
+        sample.cpu.usage_pct = if second < 600 { 40. } else { 60. };
+        history.push(&sample);
+    }
+    let graph = CpuPanel::new(&snap(1139), &history, 600).graph;
+    let bars = graph.bars(15. / 1140.).unwrap();
+    let age = |second: u32| 1139 / 15 - second / 15;
+    for second in [600, 615] {
+        let bar = bars.bars.iter().find(|bar| bar.age == age(second)).unwrap();
+        assert!((40. ..60.).contains(&bar.peak));
+    }
+    assert!(bars.bars.iter().all(|bar| bar.age != age(855)));
+    assert_eq!(bars.latest, 60.);
 }
 
 #[test]
