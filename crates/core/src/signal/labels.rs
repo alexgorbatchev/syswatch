@@ -1,4 +1,4 @@
-use super::Signal;
+use super::{Signal, Target};
 
 /// What a signal is called.
 pub struct Words {
@@ -119,3 +119,73 @@ pub const OFFERED: [&[Signal]; 4] = [
     &[Signal::Pause, Signal::Resume],
     &[Signal::User1, Signal::User2],
 ];
+
+/// Describe a pending signal using the selected processes and their own machines.
+pub fn question<'a>(
+    signal: Signal,
+    label: &str,
+    rows: usize,
+    machines: impl Iterator<Item = (&'a str, &'a [Target])> + Clone,
+) -> (String, String, &'static str) {
+    let Words { asking, effect, .. } = words(signal);
+    let targets = || machines.clone().flat_map(|(_, targets)| targets);
+    let count = targets().count();
+    let several = machines.clone().nth(1).is_some();
+    let on = machines
+        .clone()
+        .map(|(name, targets)| {
+            if several {
+                format!("{name} ({})", targets.len())
+            } else {
+                name.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let (title, who) = match (count, targets().next()) {
+        (1, Some(target)) => (
+            format!("{asking} {}?", target.name),
+            format!("Process {} on {on}", target.pid),
+        ),
+        _ => {
+            let who = match rows {
+                0 | 1 => format!("Every process in {label}"),
+                _ => named(targets()),
+            };
+            (
+                format!("{asking} {count} processes?"),
+                format!("{who} on {on}"),
+            )
+        }
+    };
+    (title, who, effect)
+}
+
+/// The first names, each once, and how many processes have others.
+fn named<'a>(targets: impl Iterator<Item = &'a Target>) -> String {
+    const NAMED: usize = 4;
+    let mut names: Vec<(&str, usize)> = Vec::new();
+    for target in targets {
+        match names.iter_mut().find(|(name, _)| *name == target.name) {
+            Some((_, count)) => *count += 1,
+            None => names.push((&target.name, 1)),
+        }
+    }
+    let more: usize = names.iter().skip(NAMED).map(|(_, count)| count).sum();
+    let mut told: Vec<_> = names
+        .iter()
+        .take(NAMED)
+        .map(|(name, count)| match count {
+            1 => (*name).to_owned(),
+            count => format!("{name} ×{count}"),
+        })
+        .collect();
+    if more > 0 {
+        told.push(format!("{more} more"));
+    }
+    match told.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, others)) => format!("{} and {last}", others.join(", ")),
+        None => String::new(),
+    }
+}

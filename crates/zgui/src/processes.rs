@@ -214,7 +214,7 @@ pub fn processes(model: Model) -> impl IntoView {
                         for key in move || keys.get(), key = |key: &RowKey| key.clone() {
                             {process_row(model, table, name_room, sections, key)}
                         }
-                        } ContextMenuContent {
+                        } ContextMenuContent(class="row-menu",placement=zgui_ui_primitives::Placement::new(zgui_ui_primitives::Side::Right,zgui_ui_primitives::Align::Start)) {
                             MenuSub {MenuSubTrigger {"Kill"} MenuSubContent {
                                 for group in move ||OFFERED,key=|g:&&[ProcessSignal]|g[0].name() {
                                     for signal in move ||group.iter().copied(),key=|s:&ProcessSignal|s.name() {
@@ -283,7 +283,7 @@ pub fn processes(model: Model) -> impl IntoView {
                                 column(class = "details-content") {
                                     if move || !model.signal_status.get().is_empty() {text(class = "muted") {{move || model.signal_status.get()}}}
                                     row(class="kind") {{details.icon.map(|c|view!{text {{c.to_string()}}})} label(class = "title ellipsis") {{title}} spacer() text(class="muted") {{kind.name()}} {info(kind.meaning())}}
-                                    {key.map(|key| crate::dashboard::process_history(model, key, used))}
+                                    {crate::dashboard::process_history(key.map(|key|(model,key)), used)}
                                     {details.command().map(|value|copy_line("Command",value.to_owned(),clipboard.get_value()).into_view())}
                                 }
                             }
@@ -446,12 +446,12 @@ fn process_row(
         if move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.section.is_some())) {
             row(class = "section section-grid",on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None)) { row(class="section-name",class:within=move ||row.with(|v|v.as_ref().and_then(|(r,_)|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move || row.with(|value| value.as_ref()
                 .and_then(|(row, _)| row.section.as_ref()).map(|section| section.title.clone()).unwrap_or_default())}} box(class="section-tail")}
-                spacer(class = "count")
-                spacer(class = "section-divider")
-                spacer(class = "section-divider")
-                spacer(class = "section-divider")
-                spacer(class = "section-divider wide")
-                spacer(class = "section-divider wide")
+                column(class = "section-divider count") {box(class="section-stroke")}
+                column(class = "section-divider") {box(class="section-stroke")}
+                column(class = "section-divider") {box(class="section-stroke")}
+                column(class = "section-divider") {box(class="section-stroke")}
+                column(class = "section-divider wide") {box(class="section-stroke")}
+                column(class = "section-divider wide") {box(class="section-stroke")}
                 if move || !model.query.get().trim().is_empty() { spacer(class = "disclosure") }
             }
         }
@@ -665,10 +665,10 @@ pub(super) fn copy_line(
 ) -> impl IntoView {
     let copy = value.clone();
     view! {column(class="details-content") {
-        row {text(class="muted") {{label}} spacer()
-            control(class="button",tabindex=Focus::Sequential,on:click=move |_|clipboard.set_text(ClipboardKind::Standard,copy.clone())) {"Copy"}
+        text(class="muted") {{label}}
+        row(class="command-field") {text(class="ellipsis") {{value}} spacer()
+            control(class="button",a11y:label="Copy",tabindex=Focus::Sequential,on:click=move |_|clipboard.set_text(ClipboardKind::Standard,copy.clone())) {""}
         }
-        text(class="ellipsis") {{value}}
     }}
 }
 
@@ -745,7 +745,7 @@ fn details_row(
     let label = NodeRef::new();
     let size = label.observe_content_size();
     let scale = use_window().scale();
-    let room = Memo::new(move |_| (size.get().width.0 / scale.get() / 7.8) as usize);
+    let room = Memo::new(move |_| (size.get().width.0 / scale.get() / 7.2) as usize);
     let folded = StoredValue::new_local(folded);
     let tip = RwSignal::new_local(String::new());
     let pieces = Memo::new(move |_| {

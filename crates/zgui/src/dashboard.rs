@@ -144,7 +144,12 @@ fn capacity_panel(model: Model, page: Page) -> impl IntoView {
                     .into_iter()
                     .map(|m| {
                         (
-                            m.label,
+                            match m.label.as_str() {
+                                "used" => "Used".into(),
+                                "free" => "Free".into(),
+                                "swap" => "Swap".into(),
+                                _ => m.label,
+                            },
                             format!("{} · {:.0}%", format::bytes(m.bytes), m.share * 100.),
                             m.share,
                         )
@@ -206,6 +211,14 @@ pub(super) fn meter(share: impl Fn() -> f32 + 'static, warning: f32) -> impl Int
         .into_view()
 }
 
+fn rgb(hex: u32) -> (f32, f32, f32) {
+    (
+        ((hex >> 16) & 255) as f32 / 255.,
+        ((hex >> 8) & 255) as f32 / 255.,
+        (hex & 255) as f32 / 255.,
+    )
+}
+
 fn cores(model: Model) -> impl IntoView {
     let panel = Memo::new(move |_| {
         model.monitor.with(|monitor| {
@@ -224,14 +237,6 @@ fn cores(model: Model) -> impl IntoView {
 }
 
 fn core_reading(model: Model, cores: Memo<Option<CoresPanel>>, index: usize) -> impl IntoView {
-    let usage = move || {
-        cores.with(|cores| {
-            cores
-                .as_ref()
-                .and_then(|p| p.cores.get(index))
-                .map_or(0.0, |core| core.usage)
-        })
-    };
     let chart = zgui::elements::canvas()
         .class("core-chart")
         .draw(move |cx| {
@@ -244,19 +249,25 @@ fn core_reading(model: Model, cores: Memo<Option<CoresPanel>>, index: usize) -> 
                         model.chart_style.get().bar().map(|_| 1),
                         None,
                         height,
-                        None,
+                        Some(rgb(match (core.usage, model.light()) {
+                            (v, true) if v >= 95. => 0xba3e38,
+                            (v, false) if v >= 95. => 0xe5756e,
+                            (v, true) if v >= 80. => 0xa25f12,
+                            (v, false) if v >= 80. => 0xe8b45e,
+                            (_, true) => 0x5182c1,
+                            (_, false) => 0x79a7e2,
+                        })),
                         false,
                     );
                 }
             });
         });
     view! {
-        column(class = "reading core", class:warning = move || (80.0..95.0).contains(&usage()),
-            class:critical = move || usage() >= 95.0) {
+        column(class = "reading core") {
             row(class = "card-head") {
                 text {{format!("Core {index}")}}
                 spacer()
-                text {{move || format!("{:.0}%", usage())}}
+                text(class="core-value") {{move || cores.with(|p|p.as_ref().and_then(|p|p.cores.get(index)).map(|core|format!("{:.0}%",core.usage)).unwrap_or_default())}}
             }
             {chart.into_view()}
         }
@@ -264,10 +275,26 @@ fn core_reading(model: Model, cores: Memo<Option<CoresPanel>>, index: usize) -> 
 }
 
 pub fn process_history(
-    model: Model,
-    key: RowKey,
+    source: Option<(Model, RowKey)>,
     used: Vec<syswatch_core::procs::Used>,
 ) -> impl View {
+    let Some((model, key)) = source else {
+        let readings = used
+            .into_iter()
+            .map(|metric| {
+                view! {
+                    column(class="history-metric") {
+                        row(class="fact") {
+                            text(class="muted") {{metric.label}}
+                            spacer()
+                            text {{metric.value}}
+                        }
+                    }
+                }
+            })
+            .collect::<Vec<_>>();
+        return view! {row(class="process-history") {{readings}}}.into_view();
+    };
     let usage = Memo::new(move |_| {
         model.monitor.with(|monitor| {
             let (snapshot, history) = monitor.shown()?;
@@ -357,7 +384,11 @@ fn process_chart(
                         model.chart_style.get().bar().map(|_| 1),
                         None,
                         height,
-                        None,
+                        Some(if label == "CPU" {
+                            (0.49, 0.64, 0.83)
+                        } else {
+                            (0.68, 0.60, 0.85)
+                        }),
                         false,
                     );
                 }
@@ -376,7 +407,7 @@ struct Reading {
     caption: String,
     note: String,
     axis_label: String,
-    facts: Vec<String>,
+    facts: Vec<(String, String)>,
     pressure: Option<f32>,
     shares: Vec<f32>,
     current: String,
@@ -424,10 +455,16 @@ fn card(model: Model, page: Page) -> impl IntoView {
             let Some((snap, history)) = monitor.shown() else {
                 return Reading::default();
             };
-            const DETAIL: usize = 180;
+            let detail = if model.chart_style.get().bar().is_some() {
+                600
+            } else if model.page.get() == Page::Overview {
+                100
+            } else {
+                300
+            };
             match page {
                 Page::Cpu => {
-                    let panel = CpuPanel::new(snap, history, DETAIL);
+                    let panel = CpuPanel::new(snap, history, detail);
                     Reading {
                         caption: panel.subtitle,
                         note: if model.page.get() == Page::Overview {
@@ -442,17 +479,29 @@ fn card(model: Model, page: Page) -> impl IntoView {
                         },
                         shares: vec![],
                         current: format!("{:.1}%", panel.usage),
-                        facts: vec![format!(
-                            "Power {}   Temp {}   Pressure",
-                            panel
-                                .vitals
-                                .power_w
-                                .map_or_else(|| "N/A".into(), |w| format!("{w:.1} W")),
-                            panel
-                                .vitals
-                                .temperature
-                                .map_or_else(|| "N/A".into(), |t| format!("{:.0}°C", t.celsius))
-                        )],
+                        facts: vec![
+                            (
+                                "Power".into(),
+                                panel
+                                    .vitals
+                                    .power_w
+                                    .map_or_else(|| "N/A".into(), |w| format!("{w:.0} W")),
+                            ),
+                            (
+                                "Temp".into(),
+                                panel.vitals.temperature.map_or_else(
+                                    || "N/A".into(),
+                                    |t| format!("{:.0}°C", t.celsius),
+                                ),
+                            ),
+                            (
+                                "Pressure".into(),
+                                panel
+                                    .vitals
+                                    .cpu_pressure
+                                    .map_or_else(|| "N/A".into(), |p| format!("{p:.1}%")),
+                            ),
+                        ],
                         pressure: panel.vitals.cpu_pressure,
                         span: format::span(panel.span),
                         primary: panel.graph,
@@ -460,7 +509,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     }
                 }
                 Page::Memory => {
-                    let panel = MemPanel::new(snap, history, DETAIL);
+                    let panel = MemPanel::new(snap, history, detail);
                     Reading {
                         caption: String::new(),
                         pressure: None,
@@ -481,11 +530,17 @@ fn card(model: Model, page: Page) -> impl IntoView {
                         current: format::bytes(panel.meters[0].bytes),
                         span: format::span(panel.span),
                         facts: vec![
-                            format!("Used {:.0}%", panel.meters[0].share * 100.0),
-                            format!(
-                                "Free {}   Swap {}",
-                                format::bytes(panel.meters[1].bytes),
-                                format::bytes(panel.meters[2].bytes)
+                            (
+                                "Used".into(),
+                                format!("{:.0}%", panel.meters[0].share * 100.0),
+                            ),
+                            (
+                                format!(
+                                    "Free {}   Swap {}",
+                                    format::bytes(panel.meters[1].bytes),
+                                    format::bytes(panel.meters[2].bytes)
+                                ),
+                                String::new(),
                             ),
                         ],
                         primary: panel.resident,
@@ -493,7 +548,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     }
                 }
                 Page::Network => {
-                    let panel = NetPanel::new(snap, history, DETAIL);
+                    let panel = NetPanel::new(snap, history, detail);
                     Reading {
                         caption: panel.interface,
                         pressure: None,
@@ -507,16 +562,16 @@ fn card(model: Model, page: Page) -> impl IntoView {
                         ),
                         span: format::span(panel.span),
                         facts: vec![
-                            format!("Peak download   {}", format::rate(panel.down.peak)),
-                            format!("Peak upload   {}", format::rate(panel.up.peak)),
-                            format!("Links up {}", panel.interfaces_up),
+                            ("Peak download".into(), format::rate(panel.down.peak)),
+                            ("Peak upload".into(), format::rate(panel.up.peak)),
+                            ("Links up".into(), panel.interfaces_up.to_string()),
                         ],
                         primary: panel.down,
                         secondary: Some(panel.up),
                     }
                 }
                 Page::Disk => {
-                    let panel = DiskPanel::new(snap, history, DETAIL);
+                    let panel = DiskPanel::new(snap, history, detail);
                     Reading {
                         caption: panel.device,
                         pressure: None,
@@ -547,11 +602,13 @@ fn card(model: Model, page: Page) -> impl IntoView {
                             .iter()
                             .take(2)
                             .map(|v| {
-                                format!(
-                                    "{}   {} of {}",
-                                    v.mount,
-                                    format::bytes(v.used),
-                                    format::bytes(v.total)
+                                (
+                                    v.mount.clone(),
+                                    format!(
+                                        "{} of {}",
+                                        format::bytes(v.used),
+                                        format::bytes(v.total)
+                                    ),
                                 )
                             })
                             .collect(),
@@ -597,13 +654,29 @@ fn card(model: Model, page: Page) -> impl IntoView {
                 } else {
                     height
                 };
-                let rgb = match page {
-                    Page::Cpu => (0.49, 0.64, 0.83),
-                    Page::Memory => (0.68, 0.60, 0.85),
-                    Page::Network => (0.29, 0.71, 0.66),
-                    _ => (0.49, 0.71, 0.49),
+                let light = model.light();
+                let (primary, secondary) = match page {
+                    Page::Cpu => (if light { 0x5182c1 } else { 0x79a7e2 }, 0),
+                    Page::Memory => (if light { 0x8572bb } else { 0xa998dd }, 0),
+                    Page::Network => {
+                        if light {
+                            (0x009589, 0xaa732b)
+                        } else {
+                            (0x4eb9ad, 0xcd995c)
+                        }
+                    }
+                    _ => {
+                        if light {
+                            (0x539156, 0xb66946)
+                        } else {
+                            (0x7cb57d, 0xd9906f)
+                        }
+                    }
                 };
                 let pointer = model.chart_pointer.get();
+                if reading.secondary.is_none() {
+                    centerline(cx, half * 0.5);
+                }
                 if let Some(place) = pointer {
                     let x = width * f64::from(place);
                     let guide = Rect::new(x - 0.5, 0., x + 0.5, height);
@@ -619,7 +692,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     bar_width,
                     pointer,
                     half,
-                    Some(rgb),
+                    Some(rgb(primary)),
                     false,
                 );
                 if let Some(series) = &reading.secondary {
@@ -630,11 +703,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                         bar_width,
                         pointer,
                         half,
-                        Some(if page == Page::Disk {
-                            (0.87, 0.57, 0.48)
-                        } else {
-                            (0.89, 0.63, 0.34)
-                        }),
+                        Some(rgb(secondary)),
                         true,
                     );
                 }
@@ -662,6 +731,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
             } else {
                 row(class="headline") {text(class="value") {{move ||reading.with(|r|r.current.clone())}} text(class="muted") {{move ||reading.with(|r|r.note.clone())}}}
             }
+            column(class="chart-frame") {
             row(class="chart-caption muted") {
                 text {{move ||reading.with(|r|r.axis_label.clone())}}
                 spacer()
@@ -677,13 +747,31 @@ fn card(model: Model, page: Page) -> impl IntoView {
                 spacer()
                 text {{move || model.chart_pointer.get().and_then(|p|model.monitor.with(|m|m.shown()?.1.moment(p))).map(format::clock).unwrap_or_else(||"now".into())}}
             }
-            if move || page == Page::Cpu && model.page.get()==Page::Overview { row(class="core-summary"){text(class="muted"){"Cores"} {core_bars(model)}} }
-            for index in move || reading.with(|item| 0..if model.page.get()==Page::Overview {item.facts.len()} else {0}), key = |i: &usize| *i {
-                row(class="chart-caption") {text {{move || reading.with(|item| item.facts.get(index).cloned().unwrap_or_default())}}
-                    if move ||page==Page::Cpu {text(class:critical=move ||reading.with(|r|r.pressure.map(Tone::pressure)==Some(Tone::Critical))) {{move ||reading.with(|r|r.pressure.map_or_else(||" N/A".into(),|v|format!(" {v:.1}%")))}}}
-                }
-                if move || reading.with(|r| index < r.shares.len()) {
-                    {meter(move || reading.with(|r|r.shares.get(index).copied().unwrap_or_default()),if page==Page::Disk {0.85} else {0.8})}
+            }
+            if move || model.page.get()==Page::Overview {
+                column(class="card-foot") {
+                    if move || page == Page::Cpu {
+                        row(class="core-summary"){text(class="muted"){"Cores"} {core_bars(model)}}
+                        row(class="cpu-vitals") {
+                            for index in move || 0..3usize, key=|i:&usize|*i {
+                                row(class="chart-caption") {
+                                    text(class="muted") {{move ||reading.with(|r|r.facts.get(index).map(|f|f.0.clone()).unwrap_or_default())}}
+                                    text(class:critical=move ||index==2 && reading.with(|r|r.pressure.map(Tone::pressure)==Some(Tone::Critical))) {{move ||reading.with(|r|r.facts.get(index).map(|f|f.1.clone()).unwrap_or_default())}}
+                                }
+                            }
+                        }
+                    } else {
+                        for index in move || reading.with(|item| 0..item.facts.len()), key = |i: &usize| *i {
+                            column(class="foot-entry") {
+                                row(class="chart-caption") {text(class="muted") {{move || reading.with(|item| item.facts.get(index).map(|f|f.0.clone()).unwrap_or_default())}}
+                                    spacer() text {{move ||reading.with(|item|item.facts.get(index).map(|f|f.1.clone()).unwrap_or_default())}}
+                                }
+                                if move || reading.with(|r| index < r.shares.len()) {
+                                    {meter(move || reading.with(|r|r.shares.get(index).copied().unwrap_or_default()),if page==Page::Disk {0.85} else {0.8})}
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -713,8 +801,21 @@ pub(super) fn trace(
     if width <= 0.0 || extent <= 0.0 {
         return;
     }
-    let height = extent;
-    let baseline = extent;
+    let split = if bar_width.is_some() && extent < f64::from(cx.size.height.0) {
+        if extent < 20. {
+            1.
+        } else {
+            2.
+        }
+    } else {
+        0.
+    };
+    let height = extent - split;
+    let baseline = if inverted {
+        extent + split
+    } else {
+        extent - split
+    };
     let y = |value: f64| {
         let offset = if series.ceiling > 0. {
             (value / series.ceiling).clamp(0.0, 1.0) * height
@@ -728,8 +829,7 @@ pub(super) fn trace(
         }
     };
     let brush = |alpha| {
-        if inverted {
-            let (r, g, b) = gradient.unwrap_or((0.89, 0.63, 0.34));
+        if let Some((r, g, b)) = gradient.or_else(|| inverted.then_some((0.89, 0.63, 0.34))) {
             Brush::Solid(zgui_color::Color::srgb(r, g, b, alpha))
         } else {
             Brush::Inherited { alpha }
@@ -849,15 +949,7 @@ pub(super) fn trace(
             || brush(0.20),
             |(r, g, b)| Brush::Linear {
                 start: (0.0, baseline).into(),
-                end: (
-                    0.0,
-                    if inverted {
-                        baseline + height
-                    } else {
-                        baseline - height
-                    },
-                )
-                    .into(),
+                end: (0.0, y(series.peak)).into(),
                 stops: vec![
                     (0.0, zgui_color::Color::srgb(r, g, b, 0.04)),
                     (1.0, zgui_color::Color::srgb(r, g, b, 0.32)),

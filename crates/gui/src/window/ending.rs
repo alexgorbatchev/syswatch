@@ -13,9 +13,6 @@ use super::MainWindow;
 use crate::components::marked_message;
 use crate::monitor::{Monitor, Termination};
 
-/// Processes named one by one.
-const NAMED: usize = 4;
-
 /// Processes of one machine.
 #[derive(Clone)]
 pub struct On {
@@ -161,62 +158,15 @@ pub(super) fn item<'a>(
 
 /// What is asked, which processes on which machines, and what would happen to them.
 pub fn question(ending: &Ending) -> (String, String, &'static str) {
-    let Words { asking, effect, .. } = words(ending.signal);
-    let targets = || ending.on.iter().flat_map(|on| &on.targets);
-    let count = targets().count();
-    let wheres: Vec<_> = match ending.on.as_slice() {
-        [on] => vec![on.name.clone()],
-        several => several
+    syswatch_core::signal::labels::question(
+        ending.signal,
+        &ending.label,
+        ending.rows,
+        ending
+            .on
             .iter()
-            .map(|on| format!("{} ({})", on.name, on.targets.len()))
-            .collect(),
-    };
-    let on = wheres.join(", ");
-    let (title, who) = match (count, targets().next()) {
-        (1, Some(target)) => (
-            format!("{asking} {}?", target.name),
-            format!("Process {} on {on}", target.pid),
-        ),
-        _ => {
-            let who = match ending.rows {
-                0 | 1 => format!("Every process in {}", ending.label),
-                _ => named(targets()),
-            };
-            (
-                format!("{asking} {count} processes?"),
-                format!("{who} on {on}"),
-            )
-        }
-    };
-    (title, who, effect)
-}
-
-/// The first names, each once, and how many processes have others.
-fn named<'a>(targets: impl Iterator<Item = &'a Target>) -> String {
-    let mut names: Vec<(&str, usize)> = Vec::new();
-    for target in targets {
-        match names.iter_mut().find(|(name, _)| *name == target.name) {
-            Some((_, count)) => *count += 1,
-            None => names.push((&target.name, 1)),
-        }
-    }
-    let more: usize = names.iter().skip(NAMED).map(|(_, count)| count).sum();
-    let mut told: Vec<_> = names
-        .iter()
-        .take(NAMED)
-        .map(|(name, count)| match count {
-            1 => (*name).to_owned(),
-            count => format!("{name} ×{count}"),
-        })
-        .collect();
-    if more > 0 {
-        told.push(format!("{more} more"));
-    }
-    match told.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, others)) => format!("{} and {last}", others.join(", ")),
-        None => String::new(),
-    }
+            .map(|on| (on.name.as_str(), on.targets.as_slice())),
+    )
 }
 
 /// Asks before a signal is sent. `confirm` is the confirming button's focus: it takes focus

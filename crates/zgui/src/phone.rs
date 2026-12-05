@@ -3,6 +3,7 @@ use syswatch_core::remote::{authorize, Host, Route, SignIn, Ssh};
 use syswatch_pairing::{own_address, told, Announcement, Event, Listener, Offer, Phone};
 use zgui::prelude::*;
 use zgui_ui::prelude::{DialogContentProps, DialogProps};
+use zgui_ui_icons::{prelude::*, set::status::INFO};
 
 pub fn dialog(
     model: Model,
@@ -20,6 +21,7 @@ fn content(model: Model, hosts: Vec<Host>, open: RwSignal<bool, LocalStorage>) -
     let code = RwSignal::new(String::new());
     let status = RwSignal::new("Finding out how hosts are reached…".to_string());
     let note = RwSignal::new(String::new());
+    let omitted = RwSignal::new(String::new());
     let paired = RwSignal::new_local(None::<Phone>);
     let asked = RwSignal::new(false);
     let eligible = RwSignal::new_local(Vec::<Host>::new());
@@ -32,7 +34,10 @@ fn content(model: Model, hosts: Vec<Host>, open: RwSignal<bool, LocalStorage>) -
         if model.synthetic {
             status.set("Open SysWatch on an Android phone in the same network, choose this computer and type the code.".into());
             code.set("123 456".into());
-            note.set("Demo pairing code".into());
+            note.set(format!(
+                "It is {computer} at 192.0.2.1. It listens only while this is open."
+            ));
+            omitted.set("pi is left out. It is reached through a proxy command.".into());
             return;
         }
         let (offer, kept) = blocking(move || {
@@ -57,15 +62,14 @@ fn content(model: Model, hosts: Vec<Host>, open: RwSignal<bool, LocalStorage>) -
             return;
         }
         eligible.set(kept);
-        let omitted = offer
-            .left_out
-            .iter()
-            .map(|(name, why)| format!("{name}: {why}"))
-            .collect::<Vec<_>>()
-            .join(
-                "
-",
-            );
+        omitted.set(
+            offer
+                .left_out
+                .iter()
+                .map(|(name, why)| format!("{name} is left out. {why}."))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
         let computer = offer.computer.clone();
         let listener = match Listener::open(offer) {
             Ok(listener) => listener,
@@ -78,8 +82,13 @@ fn content(model: Model, hosts: Vec<Host>, open: RwSignal<bool, LocalStorage>) -
         let address = own_address()
             .map(|ip| told((ip, listener.port()).into()))
             .unwrap_or_default();
+        let place = if address.is_empty() {
+            computer
+        } else {
+            format!("{computer} at {address}")
+        };
         note.set(format!(
-            "{computer} {address}. It listens only while this is open. {omitted}"
+            "It is {place}. It listens only while this is open."
         ));
         let events = listener.events();
         while let Ok(event) = events.recv().await {
@@ -102,6 +111,7 @@ fn content(model: Model, hosts: Vec<Host>, open: RwSignal<bool, LocalStorage>) -
                     ));
                     code.set(String::new());
                     note.set(String::new());
+                    omitted.set(String::new());
                     paired.set(Some(phone));
                     break;
                 }
@@ -157,14 +167,15 @@ fn content(model: Model, hosts: Vec<Host>, open: RwSignal<bool, LocalStorage>) -
         });
         zgui::reactive::on_cleanup_local(move || task.cancel());
     };
-    view! {column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
+    view! {column(class="settings-panel phone-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
         text(class="title") {"Connect a Phone"}
         text {{move ||status.get()}}
         text(class="pair-code") {{move ||code.get()}}
         text(class="muted") {{move ||note.get()}}
+        if move ||!omitted.get().is_empty() {row(class="phone-notice") {Icon(icon=INFO,class="tiny") text {{move ||omitted.get()}}}}
         row(class="toolbar") {spacer()
             if move ||paired.with(Option::is_some)&&!asked.get(){control(class="button",on:click=move |_|allow()) {"Let phone sign in"}}
-            control(class="button",on:click=move |_|open.set(false)) {"Close"}
+            control(class="button",on:click=move |_|open.set(false)) {{move ||if paired.with(Option::is_some) {"Close"}else{"Cancel"}}}
         }
     }}
 }

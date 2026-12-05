@@ -41,10 +41,7 @@ pub fn toolbar(model: Model) -> impl IntoView {
     let history = Memo::new(move |_| model.monitor.with(Monitor::is_historical));
     let usage = Memo::new(move |_| {
         if model.selected_host.with(Option::is_none) {
-            model.monitor.with(|m| {
-                m.self_usage(model.synthetic)
-                    .map(|usage| format!(" {}    {}", usage.cpu, usage.memory))
-            })
+            model.monitor.with(|m| m.self_usage(model.synthetic))
         } else {
             None
         }
@@ -55,7 +52,7 @@ pub fn toolbar(model: Model) -> impl IntoView {
                 control(class="view-choice",class:active=move ||model.page.get()==Page::Fleet,tabindex=Focus::Sequential,on:click=move |_|model.page.set(Page::Fleet)) {{icon(Page::Fleet)} text(class="view-label") {"All Hosts"}}
                 for page in move || Page::NAVIGATION.to_vec(), key=|page: &Page| *page as u8 {
                     Tooltip { TooltipTrigger {
-                    control(class="view-choice", class:active=move || model.page.get()==page, tabindex=Focus::Sequential,
+                    control(class="view-choice", class:active=move || model.page.get()==page || (page==Page::Disk && model.page.get()==Page::Analysis), tabindex=Focus::Sequential,
                         a11y:label=page.title(), on:click=move |_| model.page.set(page)) {
                         {icon(page)} text(class="view-label") {{page.title()}}
                     }
@@ -95,7 +92,10 @@ pub fn toolbar(model: Model) -> impl IntoView {
             }
             spacer()
             if move ||model.selected_host.with(Option::is_none) {text(class="muted") {{move || model.status.get()}}}
-            text(class="self-use muted") {{move || usage.get().unwrap_or_default()}}
+            {move ||usage.get().map(|usage|view!{row(class="self-use") {
+                 text(class="muted") {""} text(class=crate::processes::tone(usage.cpu_tone)) {{usage.cpu}}
+                 text(class="muted") {""} text(class=crate::processes::tone(usage.memory_tone)) {{usage.memory}}
+             }})}
             if move ||model.page.get()==Page::Fleet {text(class="muted") {{move ||format!("{} of {} connected",model.fleet_count.get(),1+hosts.with(Vec::len))}}} else {text(class="uptime muted") {{move || model.monitor.with(|m| m.host().map(|s| format!("Up {}",syswatch_core::format::uptime(s.host.uptime_secs))).unwrap_or_default())}}}
             if move || model.paused.get() {text(class="warning") {"Paused"}}
             control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Pause or resume",on:click=move |_| model.toggle_pause()) {{move || if model.paused.get() {glyph!("play")} else {glyph!("pause")}}}
@@ -127,10 +127,10 @@ pub fn toolbar(model: Model) -> impl IntoView {
                         text(class="muted") {{*action}} spacer {}
                         {keys.iter().enumerate().map(|(i,key)|view!{row(class="shortcut-combo"){
                             if move || i>0 {text(class="muted") {"or"}}
-                            {key.split('-').map(|part|view!{text(class="shortcut-key") {{match part {
+                            {key.split('-').enumerate().map(|(at,part)|view!{if move ||at>0 {text(class="muted"){ "+" }} text(class="shortcut-key") {{match part {
                                 "secondary" if cfg!(target_os="macos")=>"Cmd".into(),"secondary"|"ctrl"=>"Ctrl".into(),"shift"=>"Shift".into(),"alt"=>"Alt".into(),
-                                "escape"=>"Esc".into(),"left"=>"←".into(),"right"=>"→".into(),"up"=>"↑".into(),"down"=>"↓".into(),"pageup"=>"Page ↑".into(),"pagedown"=>"Page ↓".into(),
-                                _=>part.to_uppercase()
+                                "escape"=>"Esc".into(),"left"=>"←".into(),"right"=>"→".into(),"up"=>"↑".into(),"down"=>"↓".into(),"pageup"=>"PgUp".into(),"pagedown"=>"PgDn".into(),
+                                "home"=>"Home".into(),"end"=>"End".into(),"enter"=>"Enter".into(),_=>part.to_uppercase()
                             }}}}).collect::<Vec<_>>()}
                         }}).collect::<Vec<_>>()}
                     }}).collect::<Vec<_>>()}

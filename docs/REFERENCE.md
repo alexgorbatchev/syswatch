@@ -14,7 +14,7 @@ rules behind what is shown. [Back to the README](../README.md).
 Run `cargo run --locked -p syswatch-zgui` to open the experimental desktop.
 On Linux, building it requires the xkbcommon development package
 (`libxkbcommon-dev` on Debian and Ubuntu). Append `-- --demo` to start with
-synthetic samples instead of collecting data from this computer.
+synthetic samples instead of collecting data from this computer. Add `hosts` for a sample fleet, `light` for the light palette, or `bars3` or `bars5` for bar charts. These options can be combined.
 
 The overview keeps the CPU, memory, network and disk cards above the process
 tree and its details. The cards show CPU core activity and vitals, memory and

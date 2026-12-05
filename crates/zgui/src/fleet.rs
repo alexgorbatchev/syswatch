@@ -156,6 +156,22 @@ pub fn view(model: Model) -> impl IntoView {
         },
     );
     let pending = RwSignal::new_local(None::<(ProcessSignal, Vec<syswatch_core::fleet::On>)>);
+    let confirmation = Memo::new(move |_| {
+        pending.with(|p| {
+            subject.with(|s| {
+                let (signal, groups) = p.as_ref()?;
+                let s = s.as_ref()?;
+                Some(syswatch_core::signal::labels::question(
+                    *signal,
+                    &s.label,
+                    s.rows,
+                    groups
+                        .iter()
+                        .map(|g| (g.name.as_str(), g.targets.as_slice())),
+                ))
+            })
+        })
+    });
     let clipboard = StoredValue::new_local(use_clipboard());
     let send = move |signal, groups: Vec<syswatch_core::fleet::On>| {
         sources.with_value(|items| {
@@ -384,8 +400,8 @@ pub fn view(model: Model) -> impl IntoView {
                         {fleet_row(model,index,table,state,widths,compact,FleetDecorations {sections,charted,ordered_sources, path:Memo::new(move |_|paths.with(|p|p.get(index).cloned().unwrap_or_default())),ending:Memo::new(move |_|endings.with(|e|e.get(&index).cloned()))})}
                     }
                         }
-                        ContextMenuContent {
-                            MenuSub {MenuSubTrigger {"Kill"} MenuSubContent {
+                        ContextMenuContent(class="row-menu",placement=zgui_ui_primitives::Placement::new(zgui_ui_primitives::Side::Right,zgui_ui_primitives::Align::Start)) {
+                            MenuSub {MenuSubTrigger {{crate::toolbar::glyph!("zap")} {move ||subject.with(|s|s.as_ref().map(|s|{let mut targets=s.on.iter().flat_map(|o|&o.targets);match (targets.clone().count(),targets.next()) {(1,Some(t))=>format!("Kill {}",t.name),(n,_)=>format!("Kill {n} Processes")}}).unwrap_or_default())}} MenuSubContent {
                                 for group in move ||OFFERED,key=|g:&&[ProcessSignal]|g[0].name() {
                                     for signal in move ||group.iter().copied(),key=|s:&ProcessSignal|s.name() {
                                         MenuItem(on_select=UnsyncCallback::new(move |()|request(signal))) {{words(signal).label}}
@@ -397,22 +413,39 @@ pub fn view(model: Model) -> impl IntoView {
                                 let key=StoredValue::new_local(subject.row.key.clone());
                                 let open=subject.row.expanded;
                                 let expandable=subject.row.expandable && subject.rows==1;
-                                let path=StoredValue::new_local(subject.path.clone());
+                                let single=subject.rows==1;
+                                let host=StoredValue::new_local(match subject.on.as_slice(){[on]=>Some((on.id.clone(),on.name.clone())),_=>None});
+                                let copies=table.with_untracked(|(t,_)|with_machines(sources,|machines|{
+                                    let chosen=||t.chosen.iter().map(|&at|&t.rows[at]);
+                                    let mut offer=host.with_value(|host|host.as_ref().and_then(|(id,_)|machines.iter().enumerate().find(|(_,m)|m.id==id))).map(|(at,m)|{
+                                        let keys=chosen().filter_map(|r|r.own[at].clone()).collect::<Vec<_>>();
+                                        syswatch_core::procs::offer(m.snap,m.forest,&keys)
+                                    }).unwrap_or_default();
+                                    let name=match (single,&subject.path) {(true,Some(path))=>("Copy Path",path.clone()),(true,None)=>("Copy Name",subject.label.clone()),_=>("Copy Names",chosen().map(|r|r.text()).collect::<Vec<_>>().join("\n"))};
+                                    offer.copies.splice(..offer.copies.len().min(1),[name]);
+                                    offer.copies
+                                }));
                                 let name=StoredValue::new_local(subject.label.clone());
                                 view! {
                                     if move ||expandable {
                                         MenuSeparator()
-                                        MenuItem(on_select=UnsyncCallback::new(move |()|state.update(|s|s.set_expanded(&key.get_value(),!open)))) {{if open {"Collapse"}else{"Expand"}}}
+                                        MenuItem(shortcut=if open {"left"}else{"right"},on_select=UnsyncCallback::new(move |()|state.update(|s|s.set_expanded(&key.get_value(),!open)))) {{if open {"Collapse"}else{"Expand"}}}
                                         for unfold in move ||[true,false],key=|b:&bool|*b {
-                                            MenuItem(on_select=UnsyncCallback::new(move |()|with_machines(sources,|machines|state.update(|s|s.expand_branch(machines,&key.get_value(),unfold))))) {{if unfold {"Expand All"}else{"Collapse All"}}}
+                                            MenuItem(shortcut=if unfold {"alt-right"}else{"alt-left"},on_select=UnsyncCallback::new(move |()|with_machines(sources,|machines|state.update(|s|s.expand_branch(machines,&key.get_value(),unfold))))) {{if unfold {"Expand All"}else{"Collapse All"}}}
                                         }
                                     }
                                     MenuSeparator()
-                                    if move ||path.with_value(Option::is_some) {
-                                        MenuItem(on_select=UnsyncCallback::new(move |()|if let Some(text)=path.get_value(){clipboard.get_value().set_text(ClipboardKind::Standard,text)})) {"Copy Path"}
+                                    if move ||host.with_value(Option::is_some) {
+                                        MenuItem(on_select=UnsyncCallback::new(move |()|if let Some((id,_))=host.get_value(){sources.with_value(|items|if let Some((target,_))=items.iter().find(|(h,_)|h.as_ref().map_or("",|h|&h.name)==id){model.switch(target.clone());model.page.set(Page::Overview);});})) {{crate::toolbar::glyph!("server")} {host.with_value(|h|h.as_ref().map(|(_,name)|format!("Show {name}")).unwrap_or_default())}}
+                                        MenuSeparator()
                                     }
-                                    MenuItem(on_select=UnsyncCallback::new(move |()|clipboard.get_value().set_text(ClipboardKind::Standard,table.with_untracked(|(t,_)|t.details.text())))) {"Copy Details"}
-                                    MenuItem(on_select=UnsyncCallback::new(move |()|{model.finder.set(true);model.query.set(name.get_value());})) {"Find by This Name"}
+                                    for copy in move ||copies.clone(),key=|c:&(&str,String)|c.0 {
+                                        MenuItem(on_select=UnsyncCallback::new(move |()|clipboard.get_value().set_text(ClipboardKind::Standard,copy.1.clone()))) {{crate::toolbar::glyph!("copy")} text {{copy.0}}}
+                                    }
+                                    if move ||single {
+                                        MenuSeparator()
+                                        MenuItem(on_select=UnsyncCallback::new(move |()|{model.finder.set(true);model.query.set(name.get_value());})) {{crate::toolbar::glyph!("search")} text {"Find by This Name"}}
+                                    }
                                 }
                             }))}
                         }
@@ -420,10 +453,10 @@ pub fn view(model: Model) -> impl IntoView {
                     if move ||pending.with(Option::is_some) {
                         Dialog(default_open=true,on_open_change=UnsyncCallback::new(move |open:bool|if !open {pending.set(None)})) {
                             DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
-                                text(class="title") {{move ||pending.with(|p|p.as_ref().map(|(sig,_)|words(*sig).label).unwrap_or_default())}}
-                                text {{move ||pending.with(|p|p.as_ref().map(|(sig,groups)|format!("{} {}",groups.iter().map(|g|format!("{} processes on {}",g.targets.len(),g.name)).collect::<Vec<_>>().join(", "),words(*sig).effect)).unwrap_or_default())}}
+                                text(class="title") {{move ||confirmation.with(|q|q.as_ref().map(|q|q.0.clone()).unwrap_or_default())}}
+                                text {{move ||confirmation.with(|q|q.as_ref().map(|q|format!("{} {}",q.1,q.2)).unwrap_or_default())}}
                                 row {spacer() control(class="button",on:click=move |_|pending.set(None)) {"Cancel"}
-                                    control(class="button critical",on:click=move |_|if let Some((signal,groups))=pending.try_update(Option::take).flatten(){send(signal,groups)}) {{move ||pending.with(|p|p.as_ref().map(|(sig,_)|words(*sig).label).unwrap_or_default())}}
+                                    control(class="button destructive",on:click=move |_|if let Some((signal,groups))=pending.try_update(Option::take).flatten(){send(signal,groups)}) {{move ||pending.with(|p|p.as_ref().map(|(sig,_)|words(*sig).label).unwrap_or_default())}}
                                 }
                             }}
                         }
@@ -443,8 +476,8 @@ pub fn view(model: Model) -> impl IntoView {
                         let clipboard=use_clipboard();
                         let parts=d.machines.clone();
                         view! {column(class="details-content") {
-                            row(class="kind") {text(class="title") {{d.title.clone()}} spacer() text(class="muted") {{kind.name()}} {crate::processes::info(kind.meaning())}}
-                            {source.zip(d.key.clone()).map(|(source,key)|crate::dashboard::process_history(source,key,d.used.clone()))}
+                            row(class="kind") {{d.icon.map(|icon|view!{text {{icon.to_string()}}})} text(class="title") {{d.title.clone()}} spacer() text(class="muted") {{kind.name()}} {crate::processes::info(kind.meaning())}}
+                            {crate::dashboard::process_history(source.zip(d.key.clone()), d.used.clone())}
                             {d.command().map(|command|crate::processes::copy_line("Command",command.to_owned(),clipboard.clone()).into_view())}
                             for part in move ||parts.clone(),key=|p:&syswatch_core::procs::Part|p.id.clone() {
                                 row(class="machine-share") {text {{part.name}} spacer() text {{part.row.cpu.text.to_string()}} text {{part.row.memory.text.to_string()}}}
@@ -494,15 +527,36 @@ fn heading(
     }}
 }
 
+fn capacity(used: u64, total: u64) -> String {
+    let (used, total) = (format::bytes(used), format::bytes(total));
+    let used = used
+        .rsplit_once(' ')
+        .filter(|(_, unit)| {
+            total
+                .rsplit_once(' ')
+                .is_some_and(|(_, other)| unit == &other)
+        })
+        .map_or(used.as_str(), |(number, _)| number);
+    format!("{used} of {total}")
+}
+
 fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
     let reconnect = StoredValue::new_local(host.clone());
     let is_remote = host.is_some();
     let name = host.as_ref().map(|h| h.name.clone());
     let data = Memo::new(move |_| {
         source.monitor.with(|monitor| {
-            monitor
-                .shown()
-                .map(|(snap, history)| syswatch_core::panels::HostPanel::new(snap, history, 90))
+            monitor.shown().map(|(snap, history)| {
+                syswatch_core::panels::HostPanel::new(
+                    snap,
+                    history,
+                    if model.chart_style.get().bar().is_some() {
+                        600
+                    } else {
+                        100
+                    },
+                )
+            })
         })
     });
     let caption = move |label, value: fn(&syswatch_core::panels::HostPanel) -> String| {
@@ -513,7 +567,7 @@ fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
                     .map(|p| syswatch_core::tone::Tone::cpu_whole(p.usage))
             })
         });
-        view! {row(class="tile-caption") {text(class=match label { "CPU"=>"tile-cpu","Memory"=>"tile-memory","Download"=>"tile-network","Upload"=>"tile-upload",_=>"hidden" }) {"▪"} text { {label} } spacer() text(class:critical=move ||severity.get()==Some(syswatch_core::tone::Tone::Critical),class:warning=move ||severity.get()==Some(syswatch_core::tone::Tone::Warn)) {{move ||data.with(|p|p.as_ref().map(value).unwrap_or_default())}}}}
+        view! {row(class="tile-caption") {box(class="legend-square",class=match label { "CPU"=>"tile-cpu","Memory"=>"tile-memory","Download"=>"tile-network","Upload"=>"tile-upload",_=>"hidden" }) text { {label} } spacer() text(class:critical=move ||severity.get()==Some(syswatch_core::tone::Tone::Critical),class:warning=move ||severity.get()==Some(syswatch_core::tone::Tone::Warn)) {{move ||data.with(|p|p.as_ref().map(value).unwrap_or_default())}}}}
     };
     let chart = move |page| {
         zgui::elements::canvas()
@@ -555,17 +609,25 @@ fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
             .into_view()
     };
     view! {control(class="fleet-tile",on:click=move |_|{model.switch(host.clone());model.page.set(Page::Overview);}) {
-        row {text {{if is_remote {"▤"}else{"󰍹"}}} text(class="title") {{move ||name.clone().unwrap_or_else(||source.monitor.with(|m|m.host().map(|s|s.host.hostname.clone()).unwrap_or_else(||"This Computer".into())))}}}
+        row(class="tile-title") {{if is_remote {crate::toolbar::glyph!("server")}else{crate::toolbar::glyph!("monitor")}} text(class="section-title") {{move ||name.clone().unwrap_or_else(||source.monitor.with(|m|m.host().map(|s|s.host.hostname.clone()).unwrap_or_else(||"This Computer".into())))}}}
         if move ||data.with(Option::is_some) {
-            {caption("CPU",|p|format!("{:.0}%",p.usage))}
-            {chart(Page::Cpu)}
-            {caption("Memory",|p|format!("{} of {}",format::bytes(p.used),format::bytes(p.total)))}
-            {chart(Page::Memory)}
-            {caption("Download",|p|format::rate(p.down.current))}
+            column(class="tile-reading"){ {caption("CPU",|p|format!("{:.0}%",p.usage))}
+            {chart(Page::Cpu)} }
+            column(class="tile-reading"){ {caption("Memory",|p|capacity(p.used,p.total))}
+            {chart(Page::Memory)} }
+            column(class="tile-reading"){ {caption("Download",|p|format::rate(p.down.current))}
             {caption("Upload",|p|format::rate(p.up.current))}
-            {chart(Page::Network)}
-            {caption("Disk",|p|p.fullest.as_ref().map(|v|format!("{}   {} of {}",v.mount,format::bytes(v.used),format::bytes(v.total))).unwrap_or_default())}
-            {crate::dashboard::meter(move ||data.with(|p|p.as_ref().and_then(|p|p.fullest.as_ref()).map_or(0.,|v|v.usage/100.)),0.85)}
+            {chart(Page::Network)} }
+            if move ||data.with(|p|p.as_ref().is_some_and(|p|p.fullest.is_some())) {
+                column(class="tile-reading") {
+                    row(class="tile-caption") {
+                        text(class="muted") {{move ||data.with(|p|p.as_ref()?.fullest.as_ref().map(|v|format!("Disk {}",v.mount))).unwrap_or_default()}}
+                        spacer()
+                        text {{move ||data.with(|p|p.as_ref()?.fullest.as_ref().map(|v|capacity(v.used,v.total))).unwrap_or_default()}}
+                    }
+                    {crate::dashboard::meter(move ||data.with(|p|p.as_ref().and_then(|p|p.fullest.as_ref()).map_or(0.,|v|v.usage/100.)),0.85)}
+                }
+            }
         } else {
             if move ||source.status.with(|s|!s.is_empty()&&!s.ends_with('…')) {
                 text(class="warning") {"Not connected"} text(class="muted") {{move ||source.status.get()}}

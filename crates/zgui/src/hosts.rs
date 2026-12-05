@@ -172,13 +172,13 @@ fn content(model: Model, hosts: Hosts, open: RwSignal<bool, LocalStorage>) -> im
         }
     };
     view! {
-            column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
+            column(class="settings-panel host-dialog",class:custom=move ||editing.get() && !alias.get(),class:dark=move ||model.dark(),class:light=move ||model.light()) {
                 if move || editing.get() {
                     text(class="title") {{move || if previous.get().is_some() {"Edit host"} else {"Add host"}}}
-                    row(class="toolbar") {
+                    row {row(class="segments") {
                         control(class="button",class:active=move || alias.get(),on:click=move |_|alias.set(true)) {"SSH config"}
                         control(class="button",class:active=move || !alias.get(),on:click=move |_|alias.set(false)) {"Custom"}
-                    }
+                    }}
                     if move ||alias.get() && previous.with(Option::is_none) {
                         if move ||choices.with(|list|list.len()>8) {Input(value=filter,label="Filter SSH hosts",placeholder="Filter")}
                         column(class="alias-list") {
@@ -213,16 +213,16 @@ fn content(model: Model, hosts: Hosts, open: RwSignal<bool, LocalStorage>) -> im
                     if move || hosts.with(|h|h.is_empty()) {text(class="muted") {"No saved hosts"}}
                     for host in move || hosts.get(),key=|h:&Host|h.clone() {
                         {{let selected=StoredValue::new_local(host);view! {
-                            row(class="toolbar") {text {"󰒋"} control(class="host-field",on:click=move |_|{open.set(false);model.switch(Some(selected.get_value()));}) {column {text {{selected.with_value(|h|h.name.clone())}} text(class="muted") {{selected.with_value(|h|if matches!(h.destination,Destination::Alias(_)) {"From your SSH config".into()}else{h.destination.to_string()})}}}} spacer()
-                                if move || selected.with_value(|h| matches!(h.destination, Destination::Custom(_))) {control(class="button",on:click=move |_|start(Some(selected.get_value()))) {"Edit"}}
-                                control(class="button",on:click=move |_|{
+                            row(class="host-entry") {{crate::toolbar::glyph!("server")} control(class="host-field",on:click=move |_|{open.set(false);model.switch(Some(selected.get_value()));}) {column {text {{selected.with_value(|h|h.name.clone())}} text(class="muted") {{selected.with_value(|h|if matches!(h.destination,Destination::Alias(_)) {"From your SSH config"}else{"Custom"})}}}} spacer()
+                                if move || selected.with_value(|h| matches!(h.destination, Destination::Custom(_))) {control(class="button",a11y:label="Edit host",on:click=move |_|start(Some(selected.get_value()))) {""}}
+                                control(class="button",a11y:label="Remove host",on:click=move |_|{
                                     if let Err(why)=persist(model,hosts,Some(&selected.get_value()),None){problem.set(why);}
-                                }) {"Remove"}
+                                }) {""}
                             }
                         }}}
                     }
-                    row(class="toolbar") {control(class="button",on:click=move |_|{open.set(false);model.phone.set(true);}) {"Connect a Phone…"} control(class="button",on:click=move |_|start(None)) {"Add host"} spacer()
-                        control(class="button",on:click=move |_|open.set(false)) {"Done"}}
+                    row(class="toolbar") {spacer() control(class="button",on:click=move |_|{open.set(false);model.phone.set(true);}) {{crate::toolbar::glyph!("smartphone")} text {"Connect a Phone…"}} control(class="button",on:click=move |_|start(None)) {"Add Host…"}
+                        control(class="button settings-done",on:click=move |_|open.set(false)) {"Done"}}
                 }
                 if move || !problem.get().is_empty() {text(class="critical") {{move ||problem.get()}}}
             }
@@ -235,5 +235,14 @@ fn field(
     placeholder: &'static str,
     class: &'static str,
 ) -> impl IntoView {
-    view! {column(class=class){text {{name}} Input(value=value,label=name,placeholder=placeholder)}}
+    let input = NodeRef::new();
+    if name == "Host" {
+        let watch = zgui::reactive::RenderEffect::new(move |_| {
+            if input.get().is_some() {
+                input.focus()
+            }
+        });
+        StoredValue::new_local(watch);
+    }
+    view! {column(class=class){text {{name}} Input(node_ref=input,value=value,label=name,placeholder=placeholder)}}
 }

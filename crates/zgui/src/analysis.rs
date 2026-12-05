@@ -151,10 +151,14 @@ pub fn view(model: Model) -> impl IntoView {
                 .collect::<Vec<_>>()
         })
     });
+    let map = NodeRef::new();
+    let size = map.observe_content_size();
+    let scale = use_window().scale();
+    let width = Memo::new(move |_| size.get().width.0 / scale.get());
     let tiles = Memo::new(move |_| {
         scan.usage.with(|usage| {
             usage
-                .tiles(5.6)
+                .tiles((width.get() / 240.).max(0.01))
                 .into_iter()
                 .map(|tile| {
                     let entry = tile.entry.map(|index| &usage.entries[index]);
@@ -168,7 +172,7 @@ pub fn view(model: Model) -> impl IntoView {
                 .collect::<Vec<_>>()
         })
     });
-    view! {column(class="subsystem") {
+    view! {column(class="subsystem disk-analysis") {
         column(class="subsystem-readings") {
             row(class="toolbar") {text(class="title") {"Disk space"} spacer()
                 control(class="button",on:click=move |_|model.page.set(Page::Disk)) {"Disk activity"}}
@@ -179,14 +183,14 @@ pub fn view(model: Model) -> impl IntoView {
                 Input(value=scan.scope,label="Folder to scan")
                 control(class="button",on:click=move |_| {if scan.running.get_untracked(){cancel()}else{let scope=scan.scope.get_untracked();scan.start(model,if scope.is_empty(){"~".into()}else{scope.into()});}}) {{move || if scan.running.get() {"Cancel"} else {"Scan"}}}
             }
-            text(class="critical") {{move ||scan.error.get()}}
+            if move ||!scan.error.with(String::is_empty) {text(class="critical") {{move ||scan.error.get()}}}
         }
         if move || !names.with(Vec::is_empty) {
             column(class="subsystem-readings") {
                 row {text(class="title") {"Allocated space"} spacer() text {{move ||scan.usage.with(|u|format::bytes(u.bytes))}}}
-                box(class="disk-map") {
+                box(class="disk-map",node_ref=map) {
                     for tile in move ||tiles.get(),key=|t:&MapTile|t.clone() {
-                        {map_tile(scan, model, tile)}
+                        {map_tile(scan, model, tile, width)}
                     }
                 }
             }
@@ -208,7 +212,7 @@ pub fn view(model: Model) -> impl IntoView {
 
 type MapTile = ([u32; 4], String, u64, Option<std::ffi::OsString>);
 
-fn map_tile(scan: Scan, model: Model, tile: MapTile) -> impl IntoView {
+fn map_tile(scan: Scan, model: Model, tile: MapTile, map_width: Memo<f32>) -> impl IntoView {
     let (bounds, name, bytes, directory) = tile;
     let [x, y, width, height] = bounds.map(f32::from_bits);
     let percent = |share: f32| Some(format!("{}%", share * 100.));
@@ -216,7 +220,7 @@ fn map_tile(scan: Scan, model: Model, tile: MapTile) -> impl IntoView {
         control(class="map-tile",style:left=percent(x),style:top=percent(y),
             style:width=percent(width),style:height=percent(height),
             on:click=move |_| if let Some(folder)=&directory {scan.start(model,scan.current.get_untracked().join(folder));}) {
-            text {{name}} text(class="muted") {{format::bytes(bytes)}}
+            if move ||width * map_width.get() >= 68. && height * 240. >= 28. {text {{name.clone()}} if move ||height * 240. >= 49. {text(class="muted") {{format::bytes(bytes)}}}}
         }
     }
 }

@@ -443,7 +443,19 @@ impl Model {
 
 fn window(settings: Settings, synthetic: bool) -> impl IntoView {
     let model = Model::new(settings, synthetic);
-    let hosts = if synthetic {
+    let hosts = if synthetic && std::env::args_os().skip(2).any(|arg| arg == "hosts") {
+        use syswatch_core::remote::Field;
+        vec![
+            Host::alias("web"),
+            Host::typed(|field| match field {
+                Field::Host => "build.example.com".into(),
+                Field::User => "deploy".into(),
+                Field::Port => "2222".into(),
+                _ => String::new(),
+            })
+            .expect("valid sample host"),
+        ]
+    } else if synthetic {
         [
             "web",
             "db",
@@ -471,7 +483,14 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
     });
     let window = use_window();
     let first_g = RwSignal::new_local(None::<std::time::Instant>);
-    view! {ThemeProvider(scheme=scheme) {
+    let mut light = zgui_ui_tokens::Theme::light();
+    let mut dark = zgui_ui_tokens::Theme::dark();
+    for theme in [&mut light, &mut dark] {
+        theme.typography.family_sans = r#""Maple Mono Normal NF", monospace"#.into();
+    }
+    dark.color.popover = "#323232".into();
+    light.color.scrim = "#18161352".into();
+    view! {ThemeProvider(scheme=scheme, light=Signal::stored_local(light),dark=Signal::stored_local(dark)) {
         column(class = "window",
             tabindex = Focus::Sequential,
             on:key_down = move |event| {
@@ -481,7 +500,7 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
                         if let Some(bounds)=node.window_bounds() {
                             use zgui::geom::{CssPx,Point};
                             let scale=node.scale();
-                            menu.open_at(Point::new(CssPx(bounds.origin.x.0/scale+32.),CssPx((bounds.origin.y.0+bounds.size.height.0)/scale)));
+                            menu.open_at(Point::new(CssPx(bounds.origin.x.0/scale+22.),CssPx((bounds.origin.y.0+bounds.size.height.0)/scale)));
                             event.prevent_default();event.stop_propagation();return;
                         }
                     }
@@ -646,7 +665,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .is_some_and(|arg| arg == "--demo");
     let settings = if synthetic {
-        Settings::default()
+        let mut settings = Settings::default();
+        for option in std::env::args().skip(2) {
+            match option.as_str() {
+                "light" => settings.theme = ThemePreference::Light,
+                "bars3" => settings.charts = ChartStyle::Bars3,
+                "bars5" => settings.charts = ChartStyle::Bars5,
+                _ => {}
+            }
+        }
+        settings
     } else {
         SettingsFile::of_user()
             .and_then(|file| file.load().ok())
