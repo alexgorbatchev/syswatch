@@ -3,7 +3,6 @@ use zgui::prelude::*;
 use zgui_ui::prelude::{DialogContentProps, DialogProps, InputProps};
 
 use crate::Model;
-use syswatch_core::config::ThemePreference;
 
 type Hosts = RwSignal<Vec<Host>, LocalStorage>;
 
@@ -173,7 +172,7 @@ fn content(model: Model, hosts: Hosts, open: RwSignal<bool, LocalStorage>) -> im
         }
     };
     view! {
-            column(class="settings-panel",class:dark=move || model.settings.with(|s|s.theme==ThemePreference::Dark),class:light=move || model.settings.with(|s|s.theme==ThemePreference::Light)) {
+            column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
                 if move || editing.get() {
                     text(class="title") {{move || if previous.get().is_some() {"Edit host"} else {"Add host"}}}
                     row(class="toolbar") {

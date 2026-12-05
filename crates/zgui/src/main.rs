@@ -103,6 +103,7 @@ struct Model {
     collector: RwSignal<Option<CollectorHandle>, LocalStorage>,
     connection: RwSignal<Option<Connection>, LocalStorage>,
     tasks: RwSignal<Vec<Task>, LocalStorage>,
+    remote_status: RwSignal<Option<Status>>,
     status: RwSignal<String>,
     signal_status: RwSignal<String>,
     settings: RwSignal<Settings, LocalStorage>,
@@ -139,6 +140,7 @@ impl Model {
             collector: RwSignal::new_local(None),
             connection: RwSignal::new_local(None),
             tasks: RwSignal::new_local(Vec::new()),
+            remote_status: RwSignal::new(None),
             status: RwSignal::new(String::new()),
             signal_status: RwSignal::new(String::new()),
             settings: RwSignal::new_local(settings),
@@ -162,6 +164,17 @@ impl Model {
         self.manage_hosts.set(true);
     }
 
+    fn dark(self) -> bool {
+        self.settings.with(|s| {
+            s.theme == ThemePreference::Dark
+                || (self.synthetic && s.theme == ThemePreference::System)
+        })
+    }
+
+    fn light(self) -> bool {
+        self.settings.with(|s| s.theme == ThemePreference::Light)
+    }
+
     fn switch(self, host: Option<Host>) {
         if self.page.get_untracked() == Page::Fleet {
             self.page.set(Page::Overview);
@@ -169,10 +182,30 @@ impl Model {
         self.connect(host, true);
     }
 
-    fn connect(self, host: Option<Host>, interactive: bool) {
+    fn disconnect(self) {
+        if self.selected_host.with_untracked(Option::is_none) {
+            return;
+        }
+        for task in self.tasks.get_untracked() {
+            task.cancel();
+        }
+        self.tasks.set(Vec::new());
         self.prompt.set(None);
         self.confirm_install.set(false);
         self.installable.set(false);
+        self.connection.set(None);
+        self.remote_status
+            .set(Some(Status::Ended("Disconnected".into())));
+        self.status.set("Disconnected".into());
+    }
+
+    fn connect(self, host: Option<Host>, interactive: bool) {
+        self.remote_status
+            .set(host.as_ref().map(|_| Status::Connecting));
+        self.prompt.set(None);
+        self.confirm_install.set(false);
+        self.installable.set(false);
+        let reconnecting = host.is_some() && self.selected_host.get_untracked() == host;
         self.selected_host.set(host.clone());
         if self.page.get_untracked() == Page::Analysis {
             self.page.set(Page::Disk);
@@ -182,8 +215,10 @@ impl Model {
         }
         self.collector.set(None);
         self.connection.set(None);
-        self.monitor
-            .set(Monitor::new(&self.settings.get_untracked()));
+        if !reconnecting {
+            self.monitor
+                .set(Monitor::new(&self.settings.get_untracked()));
+        }
         self.query.set(String::new());
         self.hide_system.set(true);
         self.paused.set(false);
@@ -198,11 +233,26 @@ impl Model {
                     return;
                 }
                 Some("ci-runner-long-name") => {
+                    self.remote_status.set(Some(Status::Ended(
+                        "deploy@10.0.0.4: Permission denied (publickey,password).".into(),
+                    )));
                     self.status
                         .set("deploy@10.0.0.4: Permission denied (publickey,password).".into());
                     return;
                 }
                 _ => {}
+            }
+            if remote.is_some() {
+                let measure = if remote == Some("web") {
+                    syswatch_core::remote::Measure::Shell { installable: true }
+                } else {
+                    syswatch_core::remote::Measure::Helper
+                };
+                self.installable.set(matches!(
+                    measure,
+                    syswatch_core::remote::Measure::Shell { installable: true }
+                ));
+                self.remote_status.set(Some(Status::Live(measure)));
             }
             let number = match remote {
                 Some("db") => 2,
@@ -240,6 +290,7 @@ impl Model {
                     while let Ok(event) = events.recv().await {
                         match event {
                             Event::Status(status) => {
+                                self.remote_status.set(Some(status.clone()));
                                 self.installable.set(matches!(
                                     status,
                                     Status::Live(syswatch_core::remote::Measure::Shell {
@@ -444,6 +495,8 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
             class:light = move || model.settings.with(|settings| settings.theme == ThemePreference::Light),
             class:dark = move || model.settings.with(|settings| settings.theme == ThemePreference::Dark || (model.synthetic && settings.theme == ThemePreference::System))) {
             {toolbar::toolbar(model)}
+            {access::connection_panel(model)}
+            if move || model.page.get()==Page::Fleet || model.selected_host.with(Option::is_none) || model.monitor.with(|m| m.host().is_some()) {
             {dashboard::dashboard(model)}
             if move || matches!(model.page.get(), Page::Overview | Page::Processes) {
                 {processes::processes(model)}
@@ -455,6 +508,7 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
                 }
             }
             }
+            }
             {settings_view(model)}
             {access::prompt(model)}
         }}
@@ -463,7 +517,7 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
 
 fn settings_view(model: Model) -> impl IntoView {
     view! {
-        Dialog(open=model.settings_open) { DialogContent(class="syswatch-dialog",dismiss_control=false) { column(class="settings-panel", class:light=move || model.settings.with(|s| s.theme == ThemePreference::Light), class:dark=move || model.settings.with(|s| s.theme == ThemePreference::Dark || (model.synthetic && s.theme == ThemePreference::System))) {
+        Dialog(open=model.settings_open) { DialogContent(class="syswatch-dialog",dismiss_control=false) { column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
             text(class = "title") {"Settings"}
             text(class="muted") {{if model.synthetic {"~/.config/syswatch/settings.json".into()}else{SettingsFile::of_user().map(|f|f.path().display().to_string()).unwrap_or_default()}}}
             row(class = "toolbar") {

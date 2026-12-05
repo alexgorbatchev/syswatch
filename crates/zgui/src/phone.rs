@@ -1,5 +1,4 @@
 use crate::Model;
-use syswatch_core::config::ThemePreference;
 use syswatch_core::remote::{authorize, Host, Route, SignIn, Ssh};
 use syswatch_pairing::{own_address, told, Announcement, Event, Listener, Offer, Phone};
 use zgui::prelude::*;
@@ -158,7 +157,7 @@ fn content(model: Model, hosts: Vec<Host>, open: RwSignal<bool, LocalStorage>) -
         });
         zgui::reactive::on_cleanup_local(move || task.cancel());
     };
-    view! {column(class="settings-panel",class:dark=move ||model.settings.with(|s|s.theme==ThemePreference::Dark),class:light=move ||model.settings.with(|s|s.theme==ThemePreference::Light)) {
+    view! {column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
         text(class="title") {"Connect a Phone"}
         text {{move ||status.get()}}
         text(class="pair-code") {{move ||code.get()}}

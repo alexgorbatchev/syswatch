@@ -674,13 +674,17 @@ pub(super) fn trace(
     inverted: bool,
 ) {
     let width = f64::from(cx.size.width.0);
-    if series.ceiling <= 0.0 || width <= 0.0 {
+    if width <= 0.0 || extent <= 0.0 {
         return;
     }
     let height = extent;
     let baseline = extent;
     let y = |value: f64| {
-        let offset = (value / series.ceiling).clamp(0.0, 1.0) * height;
+        let offset = if series.ceiling > 0. {
+            (value / series.ceiling).clamp(0.0, 1.0) * height
+        } else {
+            0.
+        };
         if inverted {
             baseline + offset
         } else {
@@ -689,7 +693,8 @@ pub(super) fn trace(
     };
     let brush = |alpha| {
         if inverted {
-            Brush::Solid(zgui_color::Color::srgb(0.89, 0.63, 0.34, alpha))
+            let (r, g, b) = gradient.unwrap_or((0.89, 0.63, 0.34));
+            Brush::Solid(zgui_color::Color::srgb(r, g, b, alpha))
         } else {
             Brush::Inherited { alpha }
         }
@@ -704,13 +709,28 @@ pub(super) fn trace(
             let scale = f64::from(cx.scale);
             let snap = |value: f64| (value * scale).round() / scale;
             let bar_width = snap(f64::from(bar_width)).max(1.0 / scale);
-            let pitch = snap(f64::from(bars.spacing) * width).max(bar_width);
+            let pitch = snap(f64::from(bars.spacing) * width).max(bar_width + 1.0 / scale);
             let edge = (width * scale).floor() / scale;
             let pointer_x = pointer.map(|place| f64::from(place) * width);
             for bar in bars.bars {
                 let right = edge - f64::from(bar.age) * pitch;
+                if right < bar_width
+                    || (bar.age as f32) > (1.0_f32.next_up() / bars.spacing).floor()
+                {
+                    continue;
+                }
+                let tip_at = |value| {
+                    let tall = snap((y(value) - baseline).abs())
+                        .max(1.0 / scale)
+                        .min(height);
+                    if inverted {
+                        baseline + tall
+                    } else {
+                        baseline - tall
+                    }
+                };
                 let value = if bar.age == 0 { bars.latest } else { bar.peak };
-                let tip = y(value);
+                let tip = tip_at(value);
                 let rect = Rect::new(
                     right - bar_width,
                     tip.min(baseline),
@@ -725,17 +745,28 @@ pub(super) fn trace(
                 };
                 cx.scene.push(
                     ShapeBuilder::new(RoundedRect::from_rect(rect, radii).to_path(0.1))
-                        .fill(brush(0.95))
+                        .fill(brush(if bar.age == 0 { 0.9 } else { 0.6 }))
                         .build(),
                 );
                 if let Some(x) = pointer_x.filter(|&x| rect.x0 <= x && x < right) {
                     chart_dot(cx, x, tip, 1.5, brush(1.));
                 }
                 if bar.age == 0 && bars.latest < bar.peak {
-                    let cap = y(bar.peak);
-                    let cap = Rect::new(rect.x0, cap - 0.5, right, cap + 0.5);
+                    let peak = tip_at(bar.peak);
+                    let held = Rect::new(rect.x0, peak.min(tip), right, peak.max(tip));
+                    cx.scene.push(
+                        ShapeBuilder::new(held.to_path(0.1))
+                            .fill(brush(0.22))
+                            .build(),
+                    );
+                    let end = if inverted {
+                        (peak - 2.).max(baseline)
+                    } else {
+                        (peak + 2.).min(baseline)
+                    };
+                    let cap = Rect::new(rect.x0, peak.min(end), right, peak.max(end));
                     cx.scene
-                        .push(ShapeBuilder::new(cap.to_path(0.1)).fill(brush(0.5)).build());
+                        .push(ShapeBuilder::new(cap.to_path(0.1)).fill(brush(1.)).build());
                 }
             }
         }
@@ -792,8 +823,8 @@ pub(super) fn trace(
                 )
                     .into(),
                 stops: vec![
-                    (0.0, zgui_color::Color::srgb(r, g, b, 0.02)),
-                    (1.0, zgui_color::Color::srgb(r, g, b, 0.48)),
+                    (0.0, zgui_color::Color::srgb(r, g, b, 0.04)),
+                    (1.0, zgui_color::Color::srgb(r, g, b, 0.32)),
                 ],
                 repeating: false,
             },

@@ -342,7 +342,7 @@ pub fn view(model: Model) -> impl IntoView {
                     }
                     if move ||pending.with(Option::is_some) {
                         Dialog(default_open=true,on_open_change=UnsyncCallback::new(move |open:bool|if !open {pending.set(None)})) {
-                            DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel") {
+                            DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
                                 text(class="title") {{move ||pending.with(|p|p.as_ref().map(|(sig,_)|words(*sig).label).unwrap_or_default())}}
                                 text {{move ||pending.with(|p|p.as_ref().map(|(sig,groups)|format!("{} {}",groups.iter().map(|g|format!("{} processes on {}",g.targets.len(),g.name)).collect::<Vec<_>>().join(", "),words(*sig).effect)).unwrap_or_default())}}
                                 row {spacer() control(class="button",on:click=move |_|pending.set(None)) {"Cancel"}
@@ -507,14 +507,9 @@ fn fleet_row(
     let item = Memo::new(move |_| table.with(|(t, _)| t.rows.get(index).cloned()));
     let node = NodeRef::new();
     let menu = zgui_ui::context_menu::ContextMenuPlace::current();
-    let selected = move || {
-        table.with(|(t, _)| {
-            if t.selected == Some(index) {
-                model.row_menu.set_value(menu.map(|menu| (menu, node)));
-            }
-            t.chosen.contains(&index)
-        })
-    };
+    let primary = Memo::new(move |_| table.with(|(t, _)| t.selected == Some(index)));
+    crate::processes::track_selection(model, node, menu, primary);
+    let selected = move || table.with(|(t, _)| t.chosen.contains(&index));
     let choose = move |modifiers: Modifiers| {
         table.with_untracked(|(t, _)| {
             if let Some(row) = t.rows.get(index) {
@@ -535,7 +530,7 @@ fn fleet_row(
     view! {
         if move ||item.with(|r|r.as_ref().is_some_and(|r|r.section.is_some())) {
             row(class="fleet-row fleet-section section") {
-                text(class="name") {{move ||item.with(|r|r.as_ref().and_then(|r|r.section.as_ref()).map(|s|s.title.clone()).unwrap_or_default())}}
+                row(class="name section-name",class:within=move ||item.with(|v|v.as_ref().and_then(|r|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move ||item.with(|r|r.as_ref().and_then(|r|r.section.as_ref()).map(|s|s.title.clone()).unwrap_or_default())}}}
                 spacer(class="count") spacer(class="metric")
                 if move ||compact.get() {spacer(class="metric busiest")} else {
                     for index in move ||widths.with(|w|0..w.len()),key=|i:&usize|*i {spacer(class="metric",style:flex-basis=move ||widths.with(|w|w.get(index).cloned()))}

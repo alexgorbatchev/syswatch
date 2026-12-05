@@ -35,6 +35,9 @@ pub fn processes(model: Model) -> impl IntoView {
     let name_heading = NodeRef::new();
     let name_size = name_heading.observe_content_size();
     let scale = use_window().scale();
+    let panel = NodeRef::new();
+    let panel_size = panel.observe_content_size();
+    let list_width = Memo::new(move |_| panel_size.get().width.0 / scale.get());
     let name_room = Memo::new(move |_| {
         // Maple Mono advances just under eight CSS pixels at the list's font size.
         ((name_size.get().width.0 / scale.get() - 44.0) / 8.0).max(8.0) as usize
@@ -130,8 +133,22 @@ pub fn processes(model: Model) -> impl IntoView {
     view! {
         column(class = "processes") {
             row(class = "work-area") {
-                column(class = "process-panel") {
+                column(class="process-panel",node_ref=panel,class:compact=move ||list_width.get()<720.,class:readouts_only=move ||list_width.get()<828.,class:short_io=move ||list_width.get()<960.) {
                     row(class = "toolbar", on:key_down = move |event| {
+                        if model.finder.get_untracked() && !model.query.get_untracked().trim().is_empty() && matches!(event.key, Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)) {
+                            let down = event.key == Key::Named(NamedKey::ArrowDown);
+                            let key = table.with_untracked(|rows| {
+                                let t = &rows.as_ref()?.table;
+                                let index = t.selected.unwrap_or(0);
+                                let index = if down {index.saturating_add(1).min(t.rows.len().saturating_sub(1))} else {index.saturating_sub(1)};
+                                Some(t.rows.get(index)?.key.clone())
+                            });
+                            if let Some(key) = key {
+                                model.monitor.update(|m|m.choose(key,true,false,false));
+                                event.prevent_default();
+                                event.stop_propagation();
+                            }
+                        }
                         if event.key == Key::Named(NamedKey::Enter) && !model.query.get_untracked().trim().is_empty() {
                             let key = table.with_untracked(|rows| {
                                 let table = &rows.as_ref()?.table;
@@ -219,7 +236,7 @@ pub fn processes(model: Model) -> impl IntoView {
                         }}
                         if move ||pending.with(Option::is_some) {
                             Dialog(default_open=true,on_open_change=UnsyncCallback::new(move |open:bool|if !open {pending.set(None)})) {
-                                DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.settings.with(|s|s.theme==syswatch_core::config::ThemePreference::Dark)) {
+                                DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
                                     text(class="title") {{move ||pending.with(|p|p.as_ref().map(|(sig,_,_)|words(*sig).label).unwrap_or_default())}}
                                     text {{move ||pending.with(|p|p.as_ref().map(|(sig,targets,host)|format!("{} processes on {} {}",targets.len(),host.as_ref().map(|h|h.name.as_str()).unwrap_or("this computer"),words(*sig).effect)).unwrap_or_default())}}
                                     row {spacer() control(class="button",on:click=move |_|pending.set(None)) {"Cancel"}
@@ -236,7 +253,8 @@ pub fn processes(model: Model) -> impl IntoView {
                 }
                 if move || model.details.get() {
                     {splitter(model,pane)}
-                    column(class = "details-panel",node_ref=pane,style:width=move ||Some(format!("{}px",model.details_width.get()))) {
+                    column(class = "details-panel single-details",node_ref=pane,style:width=move ||Some(format!("{}px",model.details_width.get()))) {
+                        column(class="details-summary") {
                         {move || table.with(|rows| rows.as_ref().map(|rows| {
                             let details = &rows.table.details;
                             let title = details.title.clone();
@@ -253,6 +271,7 @@ pub fn processes(model: Model) -> impl IntoView {
                             }
                         }))}
                         {crate::sessions::view(session_query,model.synthetic)}
+                        }
                         {move || table.with(|rows| rows.as_ref().map(|rows| {
                             let details = &rows.table.details;
                             let tree = StoredValue::new_local(details.tree.clone());
@@ -360,10 +379,26 @@ fn process_row(
             ))
         })
     });
+    let primary = Memo::new(move |_| {
+        row.with(|r| {
+            r.as_ref().is_some_and(|(entry, chosen)| {
+                *chosen
+                    && table.with(|rows| {
+                        rows.as_ref().is_some_and(|r| {
+                            r.table
+                                .selected
+                                .and_then(|i| r.table.rows.get(i))
+                                .is_some_and(|r| r.key == entry.key)
+                        })
+                    })
+            })
+        })
+    });
+    track_selection(model, node, menu, primary);
     view! {
         if move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.section.is_some())) {
-            row(class = "section section-grid") { text {{move || row.with(|value| value.as_ref()
-                .and_then(|(row, _)| row.section.as_ref()).map(|section| section.title.clone()).unwrap_or_default())}}
+            row(class = "section section-grid") { row(class="section-name",class:within=move ||row.with(|v|v.as_ref().and_then(|(r,_)|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move || row.with(|value| value.as_ref()
+                .and_then(|(row, _)| row.section.as_ref()).map(|section| section.title.clone()).unwrap_or_default())}}}
                 spacer(class = "count")
                 spacer(class = "section-divider")
                 spacer(class = "section-divider")
@@ -379,12 +414,7 @@ fn process_row(
                     model.monitor.update(|m|m.choose(context_key.clone(),!model.query.get_untracked().is_empty(),false,false));
                 }
             },
-            class:selected = move || row.with(|value| value.as_ref().is_some_and(|(entry, chosen)| {
-                if *chosen && table.with_untracked(|r|r.as_ref().is_some_and(|r|r.table.selected.and_then(|idx|r.table.rows.get(idx)).is_some_and(|r|r.key==entry.key))) {
-                    model.row_menu.set_value(menu.map(|menu|(menu,node)));
-                }
-                *chosen
-            })),
+            class:selected = move ||row.with(|value|value.as_ref().is_some_and(|(_,chosen)|*chosen)),
             on:click = move |event| {
                 let searching = !model.query.get_untracked().trim().is_empty();
                 let shift = event.modifiers.contains(Modifiers::SHIFT);
@@ -454,6 +484,24 @@ fn process_row(
             }
         }
     }
+}
+
+pub(super) fn track_selection(
+    model: Model,
+    node: NodeRef,
+    menu: Option<zgui_ui::context_menu::ContextMenuPlace>,
+    primary: Memo<bool>,
+) {
+    let watch = zgui::reactive::RenderEffect::new(move |_| {
+        if primary.get() && node.get().is_some() {
+            model.row_menu.set_value(menu.map(|place| (place, node)));
+            node.scroll_to(
+                zgui::view::ScrollTarget::IntoView,
+                zgui::view::ScrollBehavior::Instant,
+            );
+        }
+    });
+    StoredValue::new_local(watch);
 }
 
 pub(super) fn finder_field(model: Model) -> impl IntoView {

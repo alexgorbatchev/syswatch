@@ -75,7 +75,14 @@ pub fn toolbar(model: Model) -> impl IntoView {
                         for host in move || hosts.get(), key=|h: &Host| h.name.clone() {
                             {host_item(model, host)}
                         }
-                        if move || model.installable.get() {
+                        if move || model.selected_host.with(Option::is_some) && model.page.get()!=Page::Fleet {
+                            if move || model.remote_status.with(|s|matches!(s,Some(syswatch_core::remote::Status::Ended(_)))) {
+                                MenuItem(on_select=UnsyncCallback::new(move |()|model.switch(model.selected_host.get_untracked()))) {text(class="machine-option") {"Connect"}}
+                            } else {
+                                MenuItem(on_select=UnsyncCallback::new(move |()|model.disconnect())) {text(class="machine-option") {"Disconnect"}}
+                            }
+                        }
+                        if move || model.installable.get() && model.page.get()!=Page::Fleet {
                             MenuItem(on_select=UnsyncCallback::new(move |()|model.confirm_install.set(true))) {text(class="machine-option") {"Install helper"}}
                         }
                         MenuSeparator()
@@ -87,7 +94,7 @@ pub fn toolbar(model: Model) -> impl IntoView {
                 }
             }
             spacer()
-            text(class="muted") {{move || model.status.get()}}
+            if move ||model.selected_host.with(Option::is_none) {text(class="muted") {{move || model.status.get()}}}
             text(class="self-use muted") {{move || usage.get().unwrap_or_default()}}
             if move ||model.page.get()==Page::Fleet {text(class="muted") {{move ||format!("{} of {} connected",model.fleet_count.get(),1+hosts.with(Vec::len))}}} else {text(class="uptime muted") {{move || model.monitor.with(|m| m.host().map(|s| format!("Up {}",syswatch_core::format::uptime(s.host.uptime_secs))).unwrap_or_default())}}}
             if move || model.paused.get() {text(class="warning") {"Paused"}}
@@ -95,7 +102,7 @@ pub fn toolbar(model: Model) -> impl IntoView {
             control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Keyboard shortcuts",on:click=move |_| help.update(|open| *open = !*open)) {{glyph!("keyboard")}}
         }
         Dialog(open=model.confirm_install) {
-            DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel") {
+            DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
                 text(class="title") {{move ||model.selected_host.with(|h|format!("Install SysWatch on {}?",h.as_ref().map_or("",|h|h.name.as_str())))}}
                 text {"This puts one file on the host, ~/.cache/syswatch/syswatch, and keeps it the same as this app. It runs only while you are connected."}
                 text {"It adds temperatures, fans and power, and on a Mac the use of each core and where every process works."}
@@ -112,7 +119,7 @@ pub fn toolbar(model: Model) -> impl IntoView {
         }
         {crate::phone::dialog(model,hosts,phone)}
         {crate::hosts::dialog(model, hosts, manage)}
-        Dialog(open=help) {DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel shortcuts-panel",class:dark=move ||model.settings.with(|s|s.theme==syswatch_core::config::ThemePreference::Dark)) {
+        Dialog(open=help) {DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel shortcuts-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
             text(class="title") {"Keyboard shortcuts"}
             for entry in move || [
                 ("Show host view","1 – 6"),("Show all hosts","0"),("Back to now, hide details, or go to Overview","Esc"),
