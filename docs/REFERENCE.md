@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-04 19:19
+last_modified: 2026-12-04 19:22
 status: current
 ---
 
@@ -303,6 +303,8 @@ Under **Charts** in Settings, the overview's cards, subsystem pages, All Hosts
 tiles and the CPU and memory cards in process details are drawn as **Lines**
 (the default), **3 px bars** or **5 px bars**. In either bar mode, process rows
 and the small CPU core charts use **1 px** bars.
+The CPU and memory cards in process details use faint horizontal guides behind
+their histories.
 Bars have the same width and spacing on each chart, rounded to device pixels.
 Bars are only a way of drawing: the history, the axis, the readouts under the pointer
 and the press that picks a moment are the same. The pointer guide moves freely and

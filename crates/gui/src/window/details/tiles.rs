@@ -9,6 +9,7 @@ use syswatch_core::tone::Tone;
 use super::{column, cut_at_start, Source};
 use crate::components::{chart, quiet, Trace};
 use crate::theme::{tone, Hue};
+use crate::window::readings::GRID;
 
 /// The graphs beside the list, and under it.
 pub(super) const LOW: Pixels = px(28.);
@@ -108,6 +109,7 @@ pub(super) fn well(cx: &App) -> Div {
 pub(super) fn tiles(meters: Vec<Meter>, height: Pixels, cx: &App) -> Div {
     let theme = cx.theme();
     let colors = &theme.colors;
+    let grid = colors.border.opacity(GRID);
     let tiles = meters.into_iter().map(|meter| {
         let label = meter.used.label;
         let of = meter.of.map(|of| {
@@ -147,7 +149,7 @@ pub(super) fn tiles(meters: Vec<Meter>, height: Pixels, cx: &App) -> Div {
                 div()
                     .w_full()
                     .h(height)
-                    .child(chart(meter.traces, Some(colors.border)))
+                    .child(chart(meter.traces, Some(grid)))
             }))
     });
     div().flex().gap_2().children(tiles)
