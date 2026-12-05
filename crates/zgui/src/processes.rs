@@ -603,6 +603,16 @@ pub(super) fn track_selection(
     let watch = zgui::reactive::RenderEffect::new(move |_| {
         if primary.get() && node.get().is_some() {
             model.row_menu.set_value(menu.map(|place| (place, node)));
+            if let Some((row, list)) = node.bounds().zip(model.tree_scroll.bounds()) {
+                let top = row.origin.y.0;
+                let bottom = top + row.size.height.0;
+                if row.size.height.0 > 0.
+                    && top >= list.origin.y.0 + 26. * node.scale()
+                    && bottom <= list.origin.y.0 + list.size.height.0
+                {
+                    return;
+                }
+            }
             node.scroll_to(
                 zgui::view::ScrollTarget::IntoView,
                 zgui::view::ScrollBehavior::Instant,

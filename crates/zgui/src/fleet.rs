@@ -179,7 +179,7 @@ pub fn view(model: Model) -> impl IntoView {
     };
     let pane = NodeRef::new();
     let list = NodeRef::new();
-    let list_rows = NodeRef::new();
+    let list_rows = model.tree_scroll;
     let first_g = RwSignal::new_local(None::<std::time::Instant>);
     model
         .fleet_keys
@@ -334,7 +334,7 @@ pub fn view(model: Model) -> impl IntoView {
         table.with(|(_, hosts)| {
             let columns: usize = hosts.iter().map(|(_, name)| host_width(name)).sum();
             let spare = list_size.get().width.0 / scale.get()
-                - (columns + 510 + 7 * (hosts.len() + 2)) as f32;
+                - (columns + 472 + 7 * (hosts.len() + 2)) as f32;
             (spare < 0., spare >= (88 * (hosts.len() + 1)) as f32)
         })
     });
@@ -360,13 +360,12 @@ pub fn view(model: Model) -> impl IntoView {
             }
         }
         row(class="work-area") {
-            column(class="process-panel",class:fleet_charts=move ||charted.get(),node_ref=list) {
+            column(class="process-panel fleet-panel",style:--busiest-width=move ||table.with(|(_,names)|Some(format!("{}px",names.iter().map(|(_,n)|host_width(n)+53).max().unwrap_or(115).max(115)))),class:fleet_charts=move ||charted.get(),node_ref=list) {
                 row(class="toolbar") {{crate::toolbar::icon(Page::Processes)} text(class="title") {"Processes"} spacer() text(class="muted") {{move ||table.with(|(t,_)|t.of.map(|n|format!("{} matches of {n}",t.rows.len())).unwrap_or_else(||format!("{} groups · {} processes · CPU per computer",t.work,t.pids)))}}
                     control(class="bar-action",a11y:label="Find processes",on:click=move |_|{model.finder.update(|v|*v = !*v);model.query.set(String::new());}) {{crate::toolbar::glyph!("search")}}
                     if move || model.finder.get() {{crate::processes::finder_field(model)}}
                     control(class="bar-action",a11y:label="Toggle details",on:click=move |_|model.details.update(|v|*v = !*v)) {{crate::toolbar::glyph!("panel-right")}}
                 }
-                column(class="tree-scroll",node_ref=list_rows,on:pointer_enter=move |_|over.set(true),on:pointer_leave=move |_|over.set(false)) {
                     row(class="fleet-row headings-fleet") {
                         {heading(model,state,"Name".into(),"name",Sort::Tiers,None,"Restore the grouped process order.")}
                         row(class="count header-cell") { text {"# procs"} {crate::processes::info("Number of processes across these machines.")} }
@@ -378,6 +377,7 @@ pub fn view(model: Model) -> impl IntoView {
                         }
                         {heading(model,state,"Memory".into(),"metric",Sort::Memory,None,"Combined resident memory across these machines.")}
                     }
+                column(class="tree-scroll",node_ref=list_rows,on:pointer_enter=move |_|over.set(true),on:pointer_leave=move |_|over.set(false)) {
                     ContextMenu(on_open_change=UnsyncCallback::new(move |open:bool| {menu_open.set(open); if open {subject.set(table.with_untracked(|(t,_)|t.subject.clone()));}})) {
                         ContextMenuTrigger(class="process-menu-trigger") {
                     for index in move ||table.with(|(t,_)|0..t.rows.len()),key=|index:&usize| *index {
@@ -463,7 +463,7 @@ pub fn view(model: Model) -> impl IntoView {
 }
 
 fn host_width(label: &str) -> usize {
-    (label.chars().count() * 8 + 32).max(64)
+    (label.chars().count() * 7 + 32).max(64)
 }
 
 fn heading(

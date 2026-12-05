@@ -398,3 +398,7 @@
 .fold-names { flex: 0 1 auto; min-width: 0; justify-content: flex-end; overflow: hidden; }
 .fold-names text { flex: none; white-space: nowrap; }
 .fold-button { flex: none; padding: 1px 3px; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); }
+
+.fleet-panel .headings-fleet { padding-right: 12px; background: var(--panel); }
+.fleet-panel .section { top: 0; }
+.fleet-row .busiest { flex-basis: var(--busiest-width, 115px); }
