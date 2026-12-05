@@ -40,7 +40,7 @@ fn trace(history: &RowUse, hue: Hue, strong: bool, colors: &Palette) -> Trace {
         true => hue.color(colors),
         false => colors.border_strong,
     };
-    Trace::up(series, color)
+    Trace::up(series, color).regular()
 }
 
 /// What is used on one machine.
@@ -151,4 +151,27 @@ pub(super) fn tiles(meters: Vec<Meter>, height: Pixels, cx: &App) -> Div {
             }))
     });
     div().flex().gap_2().children(tiles)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use syswatch_core::{config::ChartStyle, series::Series};
+
+    #[test]
+    fn details_cards_use_the_selected_bar_width() {
+        let series = Series::fixed([(0.5, 0.25), (1., 0.5)], 0.375, 1.);
+        let history = RowUse {
+            cpu: series.clone(),
+            memory: series,
+        };
+        let colors = Palette::dark(false);
+        for hue in [Hue::Cpu, Hue::Memory] {
+            let card = trace(&history, hue, true, &colors);
+            assert_eq!(card.bar(ChartStyle::Bars3), Some(3));
+            assert_eq!(card.bar(ChartStyle::Bars5), Some(5));
+            assert_eq!(card.bar(ChartStyle::Lines), None);
+            assert_eq!(card.value(1.), Some(0.5));
+        }
+    }
 }

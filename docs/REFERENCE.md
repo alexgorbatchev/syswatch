@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-03 14:02
+last_modified: 2026-12-04 19:02
 status: current
 ---
 
@@ -299,16 +299,16 @@ from end to end. A point is the highest sample of those it stands for, recent or
 visible, and averages are of every sample visible. The labels below a chart show the
 time covered by its axis.
 
-Under **Charts** in Settings the large charts, on the overview's cards, the pages of
-each subsystem and the tiles of All Hosts, are drawn as **Lines** (the default) or as
-tiny bars of **3 px** or **5 px** in the same colours as lines. In either bar mode,
-process rows, their details and the small CPU core charts use **1 px** bars.
+Under **Charts** in Settings, the overview's cards, subsystem pages, All Hosts
+tiles and the CPU and memory cards in process details are drawn as **Lines**
+(the default), **3 px bars** or **5 px bars**. In either bar mode, process rows
+and the small CPU core charts use **1 px** bars.
 Bars have the same width and spacing on each chart, rounded to device pixels.
 Bars are only a way of drawing: the history, the axis, the readouts under the pointer
 and the press that picks a moment are the same. The pointer guide moves freely and
 shows a 3 px dot at the tip of each solid bar it crosses.
 
-In large charts every bar stands for the same length of time, one of a few round
+In machine history charts every bar stands for the same length of time, one of a few round
 lengths such as 5 s or 45 s that a bar of its width needs to fill the chart. The
 bar covers at least the steps an older reading is kept in unless there is room
 to draw between two of them.

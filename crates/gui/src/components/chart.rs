@@ -72,11 +72,12 @@ pub struct Trace {
 
 impl Trace {
     pub fn up(series: Series, color: Hsla) -> Self {
+        let compact = series.timing.is_none();
         Self {
             series,
             color,
             growth: Growth::Up,
-            compact: false,
+            compact,
         }
     }
 
@@ -95,15 +96,19 @@ impl Trace {
         }
     }
 
-    /// Bar width in logical pixels. Series without a clock are compact histories.
+    /// Use the selected bar width for a full chart of a row's history.
+    pub fn regular(self) -> Self {
+        Self {
+            compact: false,
+            ..self
+        }
+    }
+
+    /// Bar width in logical pixels.
     pub fn bar(&self, style: ChartStyle) -> Option<u32> {
-        style.bar().map(|width| {
-            if self.compact || self.series.timing.is_none() {
-                COMPACT_BAR
-            } else {
-                width
-            }
-        })
+        style
+            .bar()
+            .map(|width| if self.compact { COMPACT_BAR } else { width })
     }
 
     pub fn color(&self) -> Hsla {
@@ -397,10 +402,11 @@ pub(super) fn rounding(growth: Growth, part: Bounds<Pixels>) -> Corners<Pixels> 
     }
 }
 
-/// Fit compact bars to the chart's pixel grid. Keep the highest point in each
-/// bin and sample the existing curve where a bin falls between points.
-fn compact_bars(series: &Series, across: f32, scale: f32) -> Option<Bars> {
-    let spacing = (scale.round() * 2.).max(2.) / (scale * across);
+/// Fit bars to the chart's pixel grid. Keep the highest point in each bin
+/// and sample the existing curve where a bin falls between points.
+fn pixel_bars(series: &Series, across: f32, scale: f32, width: u32) -> Option<Bars> {
+    let pitch = (width as f32 * scale).round() + (BAR_GAP * scale).round().max(1.);
+    let spacing = pitch.max(2.) / (scale * across);
     let age = |place: f32| ((1. - place) / spacing).round() as u32;
     let oldest = age(*series.places.first()?);
     let newest = age(*series.places.last()?);
@@ -446,8 +452,8 @@ impl Trace {
             return None;
         }
         let scale = window.scale_factor();
-        let bars = if width == COMPACT_BAR {
-            compact_bars(&self.series, across, scale)?
+        let bars = if self.compact || self.series.timing.is_none() {
+            pixel_bars(&self.series, across, scale, width)?
         } else {
             self.series.bars((width as f32 + BAR_GAP) / across)?
         };
@@ -854,7 +860,7 @@ mod tests {
     fn compact_bars_preserve_peaks_and_show_the_latest_reading() {
         let points = [(0.4, 2.), (0.77, 5.), (0.83, 3.), (0.96, 8.), (1., 4.)];
         let series = Series::fixed(points, 0., 8.);
-        let bars = compact_bars(&series, 10., 2.).unwrap();
+        let bars = pixel_bars(&series, 10., 2., COMPACT_BAR).unwrap();
         assert_eq!(bars.spacing, 0.2);
         assert_eq!(bars.latest, 4.);
         let peaks: Vec<_> = bars.bars.iter().map(|bar| (bar.age, bar.peak)).collect();
@@ -863,10 +869,43 @@ mod tests {
             [(3, 2.), (2, series.at(0.6).unwrap()), (1, 5.), (0, 8.)]
         );
 
-        let bars = compact_bars(&timed(series), 10., 2.).unwrap();
+        let bars = pixel_bars(&timed(series), 10., 2., COMPACT_BAR).unwrap();
         assert_eq!(bars.latest, 1.);
         assert_eq!(bars.bars.last().unwrap().peak, 8.);
-        assert!(compact_bars(&Series::default(), 10., 2.).is_none());
+        assert!(pixel_bars(&Series::default(), 10., 2., COMPACT_BAR).is_none());
+    }
+
+    #[test]
+    fn untimed_bars_fit_the_selected_width_and_gap_to_the_pixel_grid() {
+        let series = Series::fixed([(0., 2.), (0.92, 5.), (1., 4.)], 0., 8.);
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(60.), px(20.)));
+        for width in [3, 5] {
+            let scale = 1.5;
+            let bars = pixel_bars(&series, 60., scale, width).unwrap();
+            let parts = blocks(
+                &bars,
+                series.ceiling,
+                Growth::Up,
+                bounds,
+                width as f32,
+                scale,
+            );
+            let solid: Vec<_> = parts
+                .iter()
+                .filter(|(_, shade)| matches!(shade, Shade::Live | Shade::Past))
+                .map(|(bounds, _)| bounds)
+                .collect();
+            let expected = (width as f32 * scale).round();
+            assert!(solid.len() > 2);
+            for part in &solid {
+                assert!((f32::from(part.size.width) * scale - expected).abs() < 0.001);
+            }
+            for neighbors in solid.windows(2) {
+                let gap = f32::from(neighbors[1].left() - neighbors[0].right()) * scale;
+                assert!((gap - 2.).abs() < 0.001);
+            }
+            assert_eq!(solid.last().unwrap().right(), bounds.right());
+        }
     }
 
     #[gpui::test]

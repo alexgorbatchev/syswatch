@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-03 16:06
+last_modified: 2026-12-04 19:02
 status: current
 ---
 
@@ -79,8 +79,10 @@ over SSH, with their own commands or with a copy of the CLI.
   pointer guide freely along the time axis and put its dot at the tip of each solid bar
   it crosses. Round the end of a bar that it grows to with a 1 px corner: its top on a
   chart that grows up, and the top of the upper half and the bottom of the lower half on
-  a mirrored one. Rows, process details and small core charts use evenly spaced
-  1 px bars in either bar mode and smooth lines in line mode.
+  a mirrored one. The CPU and memory cards in process details use the selected
+  3 or 5 px width on the row history's existing axis. Process rows and small core
+  charts use evenly spaced 1 px bars in either bar mode. All use smooth lines in
+  line mode.
 - Show every subsystem and the shared project/application tree on the overview,
   with the process list as its main work area, and each subsystem on a page.
 - Print the same process tree, fully expanded, from `syswatch procs tree` for
