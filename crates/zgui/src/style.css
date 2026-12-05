@@ -31,7 +31,7 @@
     }
 }
 
-.window.light, .settings-panel.light {
+.window.light, .settings-panel.light, .detail-tip.light {
     --canvas: #fcfaf7;
     --toolbar-bg: #f6f4f1;
     --panel: #ffffff;
@@ -44,7 +44,7 @@
     --warning: #79520e;
 }
 
-.window.dark, .settings-panel.dark {
+.window.dark, .settings-panel.dark, .detail-tip.dark {
     --canvas: #252525;
     --toolbar-bg: #202020;
     --panel: #2c2c2c;
@@ -383,12 +383,14 @@
 .cards .card { gap: 4px; }
 .cards .headline, .cards .duplex { height: 39px; flex: none; }
 .readouts { column-gap: 24px; row-gap: 12px; }
-.readouts .reading { flex: 0 0 120px; min-width: 120px; }
+.readouts .reading { flex: 0 0 auto; min-width: 124px; }
 .subsystem-readings.memory .free .capacity-meter { color: var(--muted); }
 .branch-name > .icon { width: 18px; margin-right: 5px; }
 .detail-name > .icon { width: 16px; margin-right: 3px; }
-.detail-age { flex-basis: 49px; }
-.detail-cpu { flex-basis: 44px; }
+.detail-age { flex-basis: 41px; }
+.detail-cpu { flex-basis: 40px; }
+.detail-memory { flex-basis: 64px; }
+.detail-head .header-cell { gap: 1px; }
 .process-row .row-spark { opacity: 0.55; }
 .process-row.selected .row-spark, .process-row:hover .row-spark { opacity: 1; }
 .settings-panel .history-options .button { min-width: 39px; }
@@ -402,3 +404,12 @@
 .fleet-panel .headings-fleet { padding-right: 12px; background: var(--panel); }
 .fleet-panel .section { top: 0; }
 .fleet-row .busiest { flex-basis: var(--busiest-width, 115px); }
+
+.detail-tip-trigger { display: flex; flex: 1 1 0; min-width: 0; }
+.detail-tip { font-family: "Maple Mono Normal NF", monospace; background: var(--panel); color: var(--text); max-width: 360px; padding: 8px; gap: 3px; }
+.bottom-details-icon { display: none; }
+@media (max-width: 1019px) {
+    .side-details-icon { display: none; }
+    .bottom-details-icon { display: flex; }
+    .single-details .process-chart { height: 82px; }
+}

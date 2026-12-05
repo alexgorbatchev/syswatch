@@ -195,7 +195,7 @@ pub fn processes(model: Model) -> impl IntoView {
                                 model.monitor.update(|monitor| monitor.hide_system(model.hide_system.get_untracked()));
                             }) {{crate::toolbar::glyph!("filter")}}
                         control(class = "bar-action", a11y:label="Toggle details", tabindex = Focus::Sequential,
-                            on:click = move |_| model.details.update(|shown| *shown = !*shown)) {{crate::toolbar::glyph!("panel-right")}}
+                            on:click = move |_| model.details.update(|shown| *shown = !*shown)) {row(class="side-details-icon") {{crate::toolbar::glyph!("panel-right")}} row(class="bottom-details-icon") {{crate::toolbar::glyph!("panel-bottom")}}}
                     }
                     column(class = "tree-scroll",node_ref=model.tree_scroll,on:pointer_enter=move |_|over.set(true),on:pointer_leave=move |_|over.set(false)) {
                         row(class = "headings") {
@@ -296,7 +296,7 @@ pub fn processes(model: Model) -> impl IntoView {
                             if tree.with_value(|rows|rows.is_empty()) {
                                 AnyView::new(detail_facts(details, clipboard.get_value()))
                             } else {
-                                AnyView::new(detail_tree(tree,collapsed,move |key| {
+                                AnyView::new(detail_tree(tree,collapsed,Some(model),move |key| {
                                     model.monitor.update(|monitor|monitor.reveal(key));
                                     model.query.set(String::new());
                                     if model.page.get_untracked()!=Page::Overview {model.page.set(Page::Processes);}
@@ -435,7 +435,13 @@ fn process_row(
             })
         })
     });
-    track_selection(model, node, menu, primary);
+    track_selection(model, node, menu, primary, move || {
+        table.with_untracked(|rows| {
+            rows.as_ref()
+                .and_then(|r| r.table.selected)
+                .is_some_and(|i| i < 2)
+        })
+    });
     view! {
         if move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.section.is_some())) {
             row(class = "section section-grid",on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None)) { row(class="section-name",class:within=move ||row.with(|v|v.as_ref().and_then(|(r,_)|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move || row.with(|value| value.as_ref()
@@ -599,11 +605,19 @@ pub(super) fn track_selection(
     node: NodeRef,
     menu: Option<zgui_ui::context_menu::ContextMenuPlace>,
     primary: Memo<bool>,
+    at_top: impl Fn() -> bool + 'static,
 ) {
     let watch = zgui::reactive::RenderEffect::new(move |_| {
         if primary.get() && node.get().is_some() {
             model.row_menu.set_value(menu.map(|place| (place, node)));
-            if let Some((row, list)) = node.bounds().zip(model.tree_scroll.bounds()) {
+            if at_top() {
+                model.tree_scroll.scroll_to(
+                    zgui::view::ScrollTarget::Offset(Default::default()),
+                    zgui::view::ScrollBehavior::Instant,
+                );
+                return;
+            }
+            if let Some((row, list)) = node.window_bounds().zip(model.tree_scroll.window_bounds()) {
                 let top = row.origin.y.0;
                 let bottom = top + row.size.height.0;
                 if row.size.height.0 > 0.
@@ -688,6 +702,7 @@ pub(super) fn detail_facts(
 pub(super) fn detail_tree(
     tree: StoredValue<Vec<syswatch_core::procs::ProcessRow>, LocalStorage>,
     collapsed: RwSignal<Folds, LocalStorage>,
+    source: Option<Model>,
     reveal: impl Fn(RowKey) + Copy + 'static,
 ) -> impl IntoView {
     view! {                                        column(class = "detail-tree") {
@@ -703,13 +718,14 @@ pub(super) fn detail_tree(
             let guides = guide_paths(visible.iter().map(|row| row.depth+1));
             let entries = visible.into_iter().zip(guides).collect::<Vec<_>>();
             view! {for entry in move || entries.clone(), key = |e: &(Folded,Vec<bool>)| e.0.row.key.clone() {
-                {details_row(reveal,entry.0,entry.1,collapsed)}
+                {details_row(source,reveal,entry.0,entry.1,collapsed)}
             }}
         }}
     }}
 }
 
 fn details_row(
+    source: Option<Model>,
     reveal: impl Fn(RowKey) + Copy + 'static,
     folded: Folded,
     path: Vec<bool>,
@@ -730,9 +746,11 @@ fn details_row(
     let size = label.observe_content_size();
     let scale = use_window().scale();
     let room = Memo::new(move |_| (size.get().width.0 / scale.get() / 7.8) as usize);
+    let folded = StoredValue::new_local(folded);
+    let tip = RwSignal::new_local(String::new());
     let pieces = Memo::new(move |_| {
         let room = room.get();
-        let mut pieces = folded.label(room);
+        let mut pieces = folded.with_value(|f| f.label(room));
         let with_button = can_unfold && !syswatch_core::folds::left_out(&pieces);
         fit_detail_label(
             &mut pieces,
@@ -762,12 +780,16 @@ fn details_row(
                     }) {Icon(icon=if closed {CHEVRON_RIGHT} else {CHEVRON_DOWN},class="tiny")}
                 }
                 text(class="icon") {{row.icon.to_string()}}
-                row(class="fold-label",node_ref=label) {
+                Tooltip(on_open_change=UnsyncCallback::new(move |open:bool| if open {tip.set(folded.with_value(|f|detail_tip(f,source)));})) {
+                TooltipTrigger(class="detail-tip-trigger") {row(class="fold-label",node_ref=label) {
                     {move ||pieces.get().into_iter().map(|piece|match piece {
                         syswatch_core::folds::Piece::LeftOut(n) => AnyView::new(view! {control(class="fold-button",tabindex=Focus::Sequential,a11y:label="Show folded programs",on:click=move |e|{e.stop_propagation();collapsed.update(|f|f.unfold(fold_key.get_value()));}) {{format!("+{n}")}}}),
                         syswatch_core::folds::Piece::Names(spans) => AnyView::new(view! {row(class="fold-names"){ {spans.into_iter().map(|span|label_span((span,false)).into_view()).collect::<Vec<_>>()} }}),
                     }).collect::<Vec<_>>()}
                     Show(when=show_fold) {control(class="fold-button",tabindex=Focus::Sequential,a11y:label="Fold or unfold programs",on:click=move |e|{e.stop_propagation();collapsed.update(|f|f.unfold(fold_key.get_value()));}) {{if unfolded {"↙"}else{"↗"}}}}
+                }
+                }
+                TooltipContent(class="column-help") {column(class="detail-tip",class:dark=move ||source.is_some_and(|m|m.dark()),class:light=move ||source.is_some_and(|m|m.light())){ {move || tip.with(|s| s.lines().map(|line|view!{text {{line.to_owned()}}}).collect::<Vec<_>>())} }}
                 }
             }
             text(class = "detail-age muted") {{age}}
@@ -775,6 +797,46 @@ fn details_row(
             text(class = "detail-memory", class = tone(memory.tone)) {{memory.text.into_owned()}}
         }
     }
+}
+
+fn detail_tip(folded: &Folded, source: Option<Model>) -> String {
+    if folded.through.is_empty() {
+        return source
+            .and_then(|model| {
+                model.monitor.with_untracked(|m| {
+                    let (snap, forest, _) = m.machine()?;
+                    syswatch_core::procs::about(snap, &forest, &folded.row.key)
+                })
+            })
+            .map_or_else(
+                || "It has ended.".into(),
+                |details| details.without_command().text(),
+            );
+    }
+    let mut lines = vec![
+        folded.text(),
+        "Each started the next. What each uses itself:".into(),
+    ];
+    for link in &folded.through {
+        let own = &link.own;
+        let pid = own.pid.map(|pid| pid.to_string()).unwrap_or_default();
+        lines.push(format!(
+            "{}   {}   {}   {}",
+            link.group.text(),
+            pid,
+            own.cpu.text,
+            own.memory.text
+        ));
+    }
+    let last = &folded.row;
+    lines.push(format!(
+        "{}   ×{}   {}   {}",
+        last.text(),
+        last.count,
+        last.cpu.text,
+        last.memory.text
+    ));
+    lines.join("\n")
 }
 
 /// Keep folded controls and suffixes visible when a path exceeds its cell.
@@ -838,6 +900,31 @@ pub(super) fn splitter(model: Model, pane: NodeRef) -> impl IntoView {
 mod tests {
     use super::*;
     use syswatch_core::procs::Span;
+
+    #[test]
+    fn folded_tooltip_lists_each_program_and_its_own_usage() {
+        let mut monitor = crate::Monitor::new(&Default::default());
+        monitor.push(crate::demo::at(477));
+        let table = monitor.table("").unwrap();
+        let repository = table
+            .table
+            .rows
+            .iter()
+            .find(|r| r.text().contains("acme/storefront"))
+            .unwrap();
+        monitor.choose(repository.key.clone(), false, false, false);
+        let table = monitor.table("").unwrap();
+        let shown = Folds::default().rows(&table.table.details.tree);
+        let chain = shown.iter().find(|row| row.through.len() > 1).unwrap();
+        let tip = detail_tip(chain, None);
+        for link in &chain.through {
+            let pid = link.own.pid.unwrap().to_string();
+            assert!(tip.lines().any(|line| line.contains(&pid)
+                && line.contains(&link.group.text())
+                && line.contains(link.own.memory.text.as_ref())));
+        }
+        assert!(tip.contains(&format!("×{}", chain.row.count)));
+    }
 
     #[test]
     fn narrow_folded_label_preserves_count_and_end_of_path() {

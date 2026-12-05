@@ -334,7 +334,7 @@ pub fn view(model: Model) -> impl IntoView {
         table.with(|(_, hosts)| {
             let columns: usize = hosts.iter().map(|(_, name)| host_width(name)).sum();
             let spare = list_size.get().width.0 / scale.get()
-                - (columns + 472 + 7 * (hosts.len() + 2)) as f32;
+                - (columns + 420 + 7 * (hosts.len() + 2)) as f32;
             (spare < 0., spare >= (88 * (hosts.len() + 1)) as f32)
         })
     });
@@ -364,7 +364,7 @@ pub fn view(model: Model) -> impl IntoView {
                 row(class="toolbar") {{crate::toolbar::icon(Page::Processes)} text(class="title") {"Processes"} spacer() text(class="muted") {{move ||table.with(|(t,_)|t.of.map(|n|format!("{} matches of {n}",t.rows.len())).unwrap_or_else(||format!("{} groups · {} processes · CPU per computer",t.work,t.pids)))}}
                     control(class="bar-action",a11y:label="Find processes",on:click=move |_|{model.finder.update(|v|*v = !*v);model.query.set(String::new());}) {{crate::toolbar::glyph!("search")}}
                     if move || model.finder.get() {{crate::processes::finder_field(model)}}
-                    control(class="bar-action",a11y:label="Toggle details",on:click=move |_|model.details.update(|v|*v = !*v)) {{crate::toolbar::glyph!("panel-right")}}
+                    control(class="bar-action",a11y:label="Toggle details",on:click=move |_|model.details.update(|v|*v = !*v)) {row(class="side-details-icon") {{crate::toolbar::glyph!("panel-right")}} row(class="bottom-details-icon") {{crate::toolbar::glyph!("panel-bottom")}}}
                 }
                     row(class="fleet-row headings-fleet") {
                         {heading(model,state,"Name".into(),"name",Sort::Tiers,None,"Restore the grouped process order.")}
@@ -450,7 +450,7 @@ pub fn view(model: Model) -> impl IntoView {
                                 row(class="machine-share") {text {{part.name}} spacer() text {{part.row.cpu.text.to_string()}} text {{part.row.memory.text.to_string()}}}
                             }
                             if move || tree.with_value(|rows|!rows.is_empty()) {
-                                {crate::processes::detail_tree(tree,folds,move |key|{model.query.set(String::new());model.finder.set(false);reveal(sources,state,syswatch_core::fleet::Key::Row(machine.get_value().unwrap_or_default(),key));})}
+                                {crate::processes::detail_tree(tree,folds,source,move |key|{model.query.set(String::new());model.finder.set(false);reveal(sources,state,syswatch_core::fleet::Key::Row(machine.get_value().unwrap_or_default(),key));})}
                             }
                             {(d.tree.is_empty() && d.machines.is_empty()).then(||crate::processes::detail_facts(d,clipboard).into_view())}
                         }}
@@ -463,7 +463,7 @@ pub fn view(model: Model) -> impl IntoView {
 }
 
 fn host_width(label: &str) -> usize {
-    (label.chars().count() * 7 + 32).max(64)
+    (label.chars().count() * 7 + 38).max(64)
 }
 
 fn heading(
@@ -606,7 +606,7 @@ fn fleet_row(
     let node = NodeRef::new();
     let menu = zgui_ui::context_menu::ContextMenuPlace::current();
     let primary = Memo::new(move |_| table.with(|(t, _)| t.selected == Some(index)));
-    crate::processes::track_selection(model, node, menu, primary);
+    crate::processes::track_selection(model, node, menu, primary, move || index < 2);
     let selected = move || table.with(|(t, _)| t.chosen.contains(&index));
     let choose = move |modifiers: Modifiers| {
         table.with_untracked(|(t, _)| {
