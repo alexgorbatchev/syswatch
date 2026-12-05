@@ -6,6 +6,7 @@ use syswatch_core::folds::{Folded, Folds, Piece};
 use syswatch_core::format;
 use syswatch_core::order::Sort;
 use syswatch_core::process_tree::RowKey;
+use syswatch_core::procs::Span;
 use syswatch_core::signal::{
     labels::{words, OFFERED},
     Signal as ProcessSignal, Target,
@@ -31,17 +32,79 @@ use crate::{Model, Page};
 
 type TableSignal = Memo<Option<Arc<Rows>>>;
 
+const NAME_ADVANCE: f32 = 7.8;
+const TREE_INDENT: f32 = 16.0;
+
+fn shrunk_charts(width: f32, depth: usize, searching: bool) -> [f32; 4] {
+    let full = width >= 960.0;
+    let natural = if full { 82.0 } else { 116.0 };
+    let minimum = [58.0, 72.0, 74.0, 52.0];
+    let count = if full { 4 } else { 2 };
+    let columns = 78.0
+        + 59.0
+        + 45.0
+        + 81.0
+        + 10.0
+        + if full { 178.0 } else { 206.0 }
+        + natural * count as f32;
+    let room = (width - 52.0 - columns - 77.0).max(0.0);
+    let wanted = depth as f32 * TREE_INDENT + if searching { 36.0 } else { 12.0 } * NAME_ADVANCE;
+    let reserve = minimum[..count]
+        .iter()
+        .map(|min| natural - min)
+        .sum::<f32>();
+    let share = ((wanted - room) / reserve).clamp(0.0, 1.0);
+    minimum.map(|min| (natural - min) * share)
+}
+
+fn fitted_label(label: &[Span], marks: &[usize], room: usize) -> Vec<(Span, bool)> {
+    let (mut label, marks) = finder::fitted(label, marks, room);
+    let length: usize = label.iter().map(|span| span.text.chars().count()).sum();
+    if length <= room || label.is_empty() {
+        return finder::marked(&label, &marks);
+    }
+
+    let cut = length - room.max(1) + 1;
+    let mut left = cut;
+    label.retain_mut(|span| {
+        let count = span.text.chars().count();
+        if left >= count {
+            left -= count;
+            return false;
+        }
+        if left > 0 {
+            span.text = span.text.chars().skip(left).collect::<String>().into();
+            left = 0;
+        }
+        true
+    });
+    let toned = label.first().map_or(Tone::Idle, |span| span.tone);
+    let marks: Vec<_> = marks
+        .into_iter()
+        .filter_map(|at| at.checked_sub(cut))
+        .collect();
+    let mut result = finder::marked(&label, &marks);
+    result.insert(
+        0,
+        (
+            Span {
+                text: "…".into(),
+                tone: toned,
+            },
+            false,
+        ),
+    );
+    result
+}
+
 pub fn processes(model: Model) -> impl IntoView {
     let name_heading = NodeRef::new();
     let name_size = name_heading.observe_content_size();
     let scale = use_window().scale();
     let panel = NodeRef::new();
     let panel_size = panel.observe_content_size();
-    let list_width = Memo::new(move |_| panel_size.get().width.0 / scale.get());
-    let name_room = Memo::new(move |_| {
-        // Maple Mono advances just under eight CSS pixels at the list's font size.
-        ((name_size.get().width.0 / scale.get() - 44.0) / 8.0).max(8.0) as usize
-    });
+    let list_width = Memo::new(move |_| panel_size.get().width.0 / scale.get() + 58.0);
+    let name_width = Memo::new(move |_| name_size.get().width.0 / scale.get());
     let table = Memo::new(move |_| {
         model.monitor.track();
         let query = model.query.get();
@@ -50,6 +113,18 @@ pub fn processes(model: Model) -> impl IntoView {
             .try_update_untracked(|monitor| monitor.table(&query).map(Arc::new))
             .flatten()
     });
+    let chart_shrink = Memo::new(move |_| {
+        let (depth, searching) = table.with(|rows| {
+            rows.as_ref().map_or((0, false), |rows| {
+                (
+                    rows.guides.iter().map(Vec::len).max().unwrap_or(0),
+                    rows.table.of.is_some(),
+                )
+            })
+        });
+        shrunk_charts(list_width.get(), depth, searching)
+    });
+    let shrink = move |column: usize| move || Some(format!("{}px", chart_shrink.get()[column]));
     let keys = Memo::new(move |_| {
         table.with(|rows| {
             rows.as_ref()
@@ -151,7 +226,8 @@ pub fn processes(model: Model) -> impl IntoView {
     view! {
         column(class = "processes") {
             row(class = "work-area") {
-                column(class="process-panel",node_ref=panel,class:compact=move ||list_width.get()<720.,class:readouts_only=move ||list_width.get()<828.,class:short_io=move ||list_width.get()<960.) {
+                column(class="process-panel",node_ref=panel,class:compact=move ||list_width.get()<720.,class:readouts_only=move ||list_width.get()<828.,class:short_io=move ||list_width.get()<960.,
+                    style:--cpu-shrink=shrink(0),style:--memory-shrink=shrink(1),style:--network-shrink=shrink(2),style:--disk-shrink=shrink(3)) {
                     row(class = "toolbar", on:key_down = move |event| {
                         if model.finder.get_untracked() && !model.query.get_untracked().trim().is_empty() && matches!(event.key, Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)) {
                             let down = event.key == Key::Named(NamedKey::ArrowDown);
@@ -212,7 +288,7 @@ pub fn processes(model: Model) -> impl IntoView {
                         }
                         ContextMenu(on_open_change=UnsyncCallback::new(menu_changed)) {ContextMenuTrigger(class="process-menu-trigger") {
                         for key in move || keys.get(), key = |key: &RowKey| key.clone() {
-                            {process_row(model, table, name_room, sections, key)}
+                            {process_row(model, table, name_width, sections, key)}
                         }
                         } ContextMenuContent(class="row-menu",placement=zgui_ui_primitives::Placement::new(zgui_ui_primitives::Side::Right,zgui_ui_primitives::Align::Start)) {
                             MenuSub {MenuSubTrigger {"Kill"} MenuSubContent {
@@ -319,10 +395,6 @@ pub(super) fn info(tip: &'static str) -> impl IntoView {
     }
 }
 
-fn detail_heading(title: &'static str, class: &'static str, tip: &'static str) -> impl IntoView {
-    view! {row(class=class, class="header-cell") {text {{title}} {info(tip)}}}
-}
-
 fn heading(
     model: Model,
     title: &'static str,
@@ -354,7 +426,7 @@ pub(super) fn guides(path: Vec<bool>) -> impl IntoView {
                 if move || guide.1 || Some(guide.0)==last {
                     spacer(class="stem",class:ends=!guide.1)
                 }
-                if move || Some(guide.0)==last {spacer(class="arm")}
+                if move || Some(guide.0)==last {spacer(class="arm",class:ends=!guide.1)}
             }
         }
     }
@@ -363,13 +435,11 @@ pub(super) fn guides(path: Vec<bool>) -> impl IntoView {
 fn process_row(
     model: Model,
     table: TableSignal,
-    name_room: Memo<usize>,
+    name_width: Memo<f32>,
     sections: HoverSections,
     key: RowKey,
 ) -> impl IntoView {
-    let charts = [Metric::Cpu, Metric::Memory, Metric::Network, Metric::Disk]
-        .map(|metric| row_chart(model, key.clone(), metric));
-    let [cpu_chart, memory_chart, network_chart, disk_chart] = charts;
+    let chart_key = key.clone();
     let hover_key = key.clone();
     let group = Memo::new(move |_| {
         table.with(|rows| {
@@ -405,6 +475,26 @@ fn process_row(
             ))
         })
     });
+    let within = move || {
+        row.with(|value| {
+            value
+                .as_ref()
+                .and_then(|(row, _)| row.section.as_ref())
+                .is_some_and(|section| section.within)
+        })
+    };
+    let tones = Memo::new(move |_| {
+        row.with(|entry| {
+            entry
+                .as_ref()
+                .map_or((Tone::Idle, Tone::Muted, false), |(row, chosen)| {
+                    (row.tone(), row.memory.tone, *chosen)
+                })
+        })
+    });
+    let [cpu_chart, memory_chart, network_chart, disk_chart] =
+        [Metric::Cpu, Metric::Memory, Metric::Network, Metric::Disk]
+            .map(|metric| row_chart(model, chart_key.clone(), metric, tones));
     let ending = Memo::new(move |_| {
         row.with(|entry| {
             let (entry, _) = entry.as_ref()?;
@@ -444,7 +534,7 @@ fn process_row(
     });
     view! {
         if move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.section.is_some())) {
-            row(class = "section section-grid",on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None)) { row(class="section-name",class:within=move ||row.with(|v|v.as_ref().and_then(|(r,_)|r.section.as_ref()).is_some_and(|s|s.within))) {box(class="section-rule") text {{move || row.with(|value| value.as_ref()
+            row(class = "section section-grid",class:within=within,on:pointer_enter=move |_|sections.over.set(group.get_untracked()),on:pointer_leave=move |_|sections.over.set(None)) { row(class="section-name",class:within=within) {box(class="section-rule") text {{move || row.with(|value| value.as_ref()
                 .and_then(|(row, _)| row.section.as_ref()).map(|section| section.title.clone()).unwrap_or_default())}} box(class="section-tail")}
                 column(class = "section-divider count") {box(class="section-stroke")}
                 column(class = "section-divider") {box(class="section-stroke")}
@@ -480,16 +570,19 @@ fn process_row(
                                 model.monitor.update(|monitor| monitor.expand(expand.clone()));
                             }
                         }) {
+                        if move || row.with(|v|v.as_ref().is_some_and(|(row,_)|row.expanded)) {spacer(class="branch-stem")}
                         Icon(icon=Signal::derive_local(move || row.with(|v| if v.as_ref().is_some_and(|(row,_)| row.expanded) {CHEVRON_DOWN} else {CHEVRON_RIGHT})),class="tiny")
                     }
                 } else {
                     spacer(class = "disclosure")
                 }
-                text(class = "icon") {{move || row.with(|value| value.as_ref().map(|(row, _)| row.icon).unwrap_or(' ').to_string())}}
+                text(class = "icon",
+                    class:muted=move ||row.with(|v|v.as_ref().is_some_and(|(r,_)|r.tone()==Tone::Idle)),
+                    class:critical=move ||row.with(|v|v.as_ref().is_some_and(|(r,_)|r.tone()==Tone::Critical))) {{move || row.with(|value| value.as_ref().map(|(row, _)| row.icon).unwrap_or(' ').to_string())}}
                 row(class = "row-label") {
                     {move || row.with(|value| value.as_ref().map(|(row, _)| {
-                        let (label, marks) = finder::fitted(&row.label, &row.marks, name_room.get());
-                        let spans = finder::marked(&label, &marks);
+                        let room = ((name_width.get() - 49.0 - TREE_INDENT * row.depth as f32) / NAME_ADVANCE).max(1.0) as usize;
+                        let spans = fitted_label(&row.label, &row.marks, room);
                         AnyView::new(view! {
                             for item in move || spans.iter().cloned().enumerate().collect::<Vec<_>>(),
                                 key = |item: &(usize, (syswatch_core::procs::Span, bool))| item.0 {
@@ -500,11 +593,12 @@ fn process_row(
                 }
                 {termination_mark(ending)}
             }
-            text(class = "metric count") {{move || row.with(|value| value.as_ref().map(|(row, _)| row.count.to_string()).unwrap_or_default())}}
-            text(class = "metric") {{move || row.with(|value| value.as_ref().and_then(|(row, _)| row.age)
+            text(class = "metric count muted") {{move || row.with(|value| value.as_ref().map(|(row, _)| row.count.to_string()).unwrap_or_default())}}
+            text(class = "metric muted") {{move || row.with(|value| value.as_ref().and_then(|(row, _)| row.age)
                 .map(format::short_age).unwrap_or_default())}}
             row(class = "metric charted") {
             text(
+                class:muted = move || row.with(|value| value.as_ref().is_some_and(|(row, _)| cpu_readout_tone(row) == Tone::Muted)),
                 class:critical = move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.cpu.tone == Tone::Critical)),
                 class:warning = move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.cpu.tone == Tone::Warn))) {
                 {move || row.with(|value| value.as_ref().map(|(row, _)| row.cpu.text.to_string()).unwrap_or_default())}
@@ -658,6 +752,14 @@ pub(super) fn tone(tone: Tone) -> &'static str {
     }
 }
 
+fn cpu_readout_tone(row: &syswatch_core::procs::ProcessRow) -> Tone {
+    match row.cpu.tone {
+        Tone::Good if row.tone() == Tone::Idle => Tone::Muted,
+        Tone::Good => row.tone(),
+        on => on,
+    }
+}
+
 pub(super) fn copy_line(
     label: &'static str,
     value: String,
@@ -707,15 +809,15 @@ pub(super) fn detail_tree(
 ) -> impl IntoView {
     view! {                                        column(class = "detail-tree") {
         row(class = "detail-head muted") {
-            row(class="detail-name header-cell") {text {"Inside"} {info("Processes and groups inside the selection.")}}
-            {detail_heading("Age","detail-age","Time since the oldest process in this row started.")}
-            {detail_heading("CPU","detail-cpu","Share of this machine’s total CPU capacity.")}
-            {detail_heading("Memory","detail-memory","Combined resident memory of the processes in this row.")}
+            text(class="detail-name") {"Inside"}
+            text(class="detail-age") {"Age"}
+            text(class="detail-cpu") {"CPU"}
+            text(class="detail-memory") {"Memory"}
         }
         {move || {
             let tree = tree.get_value();
             let visible = collapsed.with(|folds| folds.rows(&tree));
-            let guides = guide_paths(visible.iter().map(|row| row.depth+1));
+            let guides = guide_paths(visible.iter().map(|row| row.depth));
             let entries = visible.into_iter().zip(guides).collect::<Vec<_>>();
             view! {for entry in move || entries.clone(), key = |e: &(Folded,Vec<bool>)| e.0.row.key.clone() {
                 {details_row(source,reveal,entry.0,entry.1,collapsed)}
@@ -734,6 +836,7 @@ fn details_row(
     let whole = folded.whole();
     let age = whole.age.map(format::short_age).unwrap_or_default();
     let cpu = whole.cpu.clone();
+    let cpu_tone = cpu_readout_tone(whole);
     let memory = whole.memory.clone();
     let fold_key = StoredValue::new_local(folded.whole().key.clone());
     let can_unfold = folded.unfolded || !folded.through.is_empty();
@@ -765,21 +868,27 @@ fn details_row(
                     .any(|v| matches!(v, syswatch_core::folds::Piece::LeftOut(_)))
             })
     };
+    let icon_tone = row.tone();
     let key = row.key;
     view! {
         control(class = "detail-row", tabindex = Focus::Sequential,
             on:double_click = move |_| {
                 reveal(key.clone());
             }) {
-            row(class="detail-name branch-name") {
+            row(class="detail-name branch-name",class:has_branch=branch) {
                 {guides(path)}
                 if move || branch {
                     control(class="disclosure",tabindex=Focus::Sequential,a11y:label="Expand or collapse",on:click=move |event| {
                         event.stop_propagation();
                         collapsed.update(|folds| folds.toggle(toggle.get_value()));
-                    }) {Icon(icon=if closed {CHEVRON_RIGHT} else {CHEVRON_DOWN},class="tiny")}
+                    }) {
+                        if move || !closed {spacer(class="branch-stem")}
+                        Icon(icon=if closed {CHEVRON_RIGHT} else {CHEVRON_DOWN},class="tiny")
+                    }
+                } else {
+                    spacer(class="disclosure")
                 }
-                text(class="icon") {{row.icon.to_string()}}
+                text(class="icon",class=if icon_tone==Tone::Idle {"muted"}else{tone(icon_tone)}) {{row.icon.to_string()}}
                 Tooltip(on_open_change=UnsyncCallback::new(move |open:bool| if open {tip.set(folded.with_value(|f|detail_tip(f,source)));})) {
                 TooltipTrigger(class="detail-tip-trigger") {row(class="fold-label",node_ref=label) {
                     {move ||pieces.get().into_iter().map(|piece|match piece {
@@ -793,7 +902,7 @@ fn details_row(
                 }
             }
             text(class = "detail-age muted") {{age}}
-            text(class = "detail-cpu", class = tone(cpu.tone)) {{cpu.text.into_owned()}}
+            text(class = "detail-cpu", class = tone(cpu_tone)) {{cpu.text.into_owned()}}
             text(class = "detail-memory", class = tone(memory.tone)) {{memory.text.into_owned()}}
         }
     }
@@ -900,6 +1009,34 @@ pub(super) fn splitter(model: Model, pane: NodeRef) -> impl IntoView {
 mod tests {
     use super::*;
     use syswatch_core::procs::Span;
+
+    #[test]
+    fn short_process_label_keeps_the_basename_and_its_match() {
+        let path = [
+            Span {
+                text: "places/".into(),
+                tone: Tone::Muted,
+            },
+            Span {
+                text: "démo".into(),
+                tone: Tone::Primary,
+            },
+        ];
+        let shown = fitted_label(&path, &[0, 8], 5);
+        let words: Vec<_> = shown
+            .iter()
+            .map(|(span, marked)| (span.text.as_ref(), span.tone, *marked))
+            .collect();
+        assert_eq!(
+            words,
+            [
+                ("…", Tone::Primary, false),
+                ("d", Tone::Primary, false),
+                ("é", Tone::Primary, true),
+                ("mo", Tone::Primary, false)
+            ]
+        );
+    }
 
     #[test]
     fn folded_tooltip_lists_each_program_and_its_own_usage() {

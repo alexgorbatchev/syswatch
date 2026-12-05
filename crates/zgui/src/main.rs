@@ -587,9 +587,9 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
 
 fn settings_view(model: Model) -> impl IntoView {
     view! {
-        Dialog(open=model.settings_open) { DialogContent(class="syswatch-dialog",dismiss_control=false) { column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
+        Dialog(open=model.settings_open) { DialogContent(class="syswatch-dialog",dismiss_control=false) { column(class="settings-panel preferences-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
             text(class = "title") {"Settings"}
-            text(class="muted") {{if model.synthetic {"~/.config/syswatch/settings.json".into()}else{SettingsFile::of_user().map(|f|f.path().display().to_string()).unwrap_or_default()}}}
+            text(class="muted settings-path") {{if model.synthetic {"~/.config/syswatch/settings.json".into()}else{SettingsFile::of_user().map(|f|f.path().display().to_string()).unwrap_or_default()}}}
             row(class = "toolbar") {
                 text {"Theme"} spacer() {}
                 row(class="segments") {{theme_button(model, "System", ThemePreference::System)}
@@ -602,7 +602,8 @@ fn settings_view(model: Model) -> impl IntoView {
                 {chart_button(model, "3 px bars", ChartStyle::Bars3)}
                 {chart_button(model, "5 px bars", ChartStyle::Bars5)}}
             }
-            text(class="title") {"History for looking back"}
+            column(class="history-settings") {
+            text(class="section-title") {"History for looking back"}
             row(class="toolbar") {text {"Keep"} spacer()
                 row(class="segments history-options") {for value in move || HistorySettings::KEEP, key=|value: &u64| *value {
                     {history_button(model,value,true)}}
@@ -616,6 +617,7 @@ fn settings_view(model: Model) -> impl IntoView {
                 }
             }
             text(class="muted") {{move || model.monitor.with(Monitor::history_estimate)}}
+            }
 
             row {spacer() control(class="button settings-done",tabindex=Focus::Sequential,on:click=move |_|model.settings_open.set(false)) {"Done"}}
         }}}
@@ -683,6 +685,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fonts = Fonts::system();
     fonts.register(
         Arc::new(include_bytes!("../../gui/assets/fonts/MapleMonoNormal-NF-Regular.ttf").to_vec()),
+        Some("Maple Mono Normal NF"),
+    )?;
+    fonts.register(
+        Arc::new(include_bytes!("../../gui/assets/fonts/MapleMonoNormal-NF-Bold.ttf").to_vec()),
         Some("Maple Mono Normal NF"),
     )?;
     app()

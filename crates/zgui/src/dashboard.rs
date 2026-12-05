@@ -1,8 +1,8 @@
-use syswatch_core::format;
 use syswatch_core::panels::{CoresPanel, CpuPanel, DiskPanel, MemPanel, NetPanel, RowUse};
 use syswatch_core::process_tree::RowKey;
 use syswatch_core::series::{curve_slope, Series};
 use syswatch_core::tone::Tone;
+use syswatch_core::{collect::MemPressureLevel, format};
 use zgui::canvas::{Brush, ShapeBuilder};
 use zgui::elements::kurbo::{BezPath, Circle, Rect, RoundedRect, Shape};
 use zgui::prelude::*;
@@ -37,7 +37,7 @@ pub fn subsystem(model: Model, page: Page) -> impl IntoView {
             if move || matches!(page, Page::Memory | Page::Disk) { {capacity_panel(model,page)} }
             if move || page != Page::Disk && !readings.with(Vec::is_empty) {
                 column(class="subsystem-readings") {
-                    row {text(class="section-title") {{match page {Page::Cpu=>"Vitals",Page::Memory=>"Pressure",_=>"Traffic"}}} spacer() if move ||page==Page::Memory {text(class="muted") {"time some tasks waited, over 10 s"}}}
+                row(class="reading-head") {text(class="section-title") {{match page {Page::Cpu=>"Vitals",Page::Memory=>"Pressure",_=>"Traffic"}}} spacer() if move ||page==Page::Memory {text(class="muted") {"time some tasks waited, over 10 s"}}}
                     row(class="readouts") {
                         for item in move || readings.get(), key = |item: &(String, String, Tone)| item.clone() {
                             column(class="reading") { text(class="muted") {{item.0}} text(class=crate::processes::tone(item.2)) {{item.1}} }
@@ -171,11 +171,11 @@ fn capacity_panel(model: Model, page: Page) -> impl IntoView {
         })
     });
     view! {column(class="subsystem-readings",class:memory=page==Page::Memory) {
-        row {text(class="section-title") {{if page==Page::Memory {"Composition"} else {"Volumes"}}} spacer() if move ||page==Page::Disk {text(class="muted") {{move ||meters.with(Vec::len).to_string()}}}}
-        column(class:volume-grid=page==Page::Disk) {
+        row(class="reading-head") {text(class="section-title") {{if page==Page::Memory {"Composition"} else {"Volumes"}}} spacer() if move ||page==Page::Disk {text(class="muted") {{move ||meters.with(Vec::len).to_string()}}}}
+        column(class:volume-grid=page==Page::Disk,class:composition=page==Page::Memory) {
         for index in move || meters.with(|m| 0..m.len()), key=|i: &usize| *i {
             column(class="capacity-entry",class:free=page==Page::Memory && index==1) {row(class="chart-caption") {text {{move || meters.with(|m|m.get(index).map(|v|v.0.clone()).unwrap_or_default())}} spacer()
-                text {{move || meters.with(|m|m.get(index).map(|v|v.1.clone()).unwrap_or_default())}}}
+                text(class="muted") {{move || meters.with(|m|m.get(index).map(|v|v.1.clone()).unwrap_or_default())}}}
             {meter(move || meters.with(|m|m.get(index).map(|v|v.2).unwrap_or_default()), if page==Page::Disk {0.85} else if index==1 {f32::INFINITY} else {0.8})}}
         }
         }
@@ -187,12 +187,9 @@ pub(super) fn meter(share: impl Fn() -> f32 + 'static, warning: f32) -> impl Int
         .class("capacity-meter")
         .draw(move |cx| {
             let fraction = share().clamp(0., 1.);
-            let bar = Rect::new(
-                0.0,
-                0.0,
-                f64::from(cx.size.width.0 * fraction),
-                f64::from(cx.size.height.0),
-            );
+            let height = f64::from(cx.size.height.0);
+            let width = f64::from(cx.size.width.0 * fraction);
+            let bar = RoundedRect::new(0.0, 0.0, width, height, width.min(height) / 2.);
             cx.scene.push(
                 ShapeBuilder::new(bar.to_path(0.1))
                     .fill(if fraction >= warning {
@@ -211,7 +208,7 @@ pub(super) fn meter(share: impl Fn() -> f32 + 'static, warning: f32) -> impl Int
         .into_view()
 }
 
-fn rgb(hex: u32) -> (f32, f32, f32) {
+pub(super) fn rgb(hex: u32) -> (f32, f32, f32) {
     (
         ((hex >> 16) & 255) as f32 / 255.,
         ((hex >> 8) & 255) as f32 / 255.,
@@ -219,7 +216,28 @@ fn rgb(hex: u32) -> (f32, f32, f32) {
     )
 }
 
+pub(super) fn chart_hues(page: Page, light: bool) -> (u32, u32) {
+    match (page, light) {
+        (Page::Cpu, true) => (0x5182c1, 0),
+        (Page::Cpu, false) => (0x79a7e2, 0),
+        (Page::Memory, true) => (0x8572bb, 0),
+        (Page::Memory, false) => (0xa998dd, 0),
+        (Page::Network, true) => (0x009589, 0xaa732b),
+        (Page::Network, false) => (0x4eb9ad, 0xcd995c),
+        (_, true) => (0x539156, 0xb66946),
+        (_, false) => (0x7cb57d, 0xd9906f),
+    }
+}
+
 fn cores(model: Model) -> impl IntoView {
+    let grid = NodeRef::new();
+    let width = grid.observe_content_size();
+    let scale = use_window().scale();
+    let tracks = Memo::new(move |_| {
+        let scale = scale.get();
+        let width = width.get().width.0 / scale;
+        core_tracks(width)
+    });
     let panel = Memo::new(move |_| {
         model.monitor.with(|monitor| {
             let (snap, history) = monitor.shown()?;
@@ -227,28 +245,53 @@ fn cores(model: Model) -> impl IntoView {
         })
     });
     view! {column(class="subsystem-readings") {
-        row {text(class="section-title") {"Cores"} spacer() text(class="muted") {{move ||panel.with(|p|format!("last {}",format::span(p.as_ref().and_then(|p|p.span)) ))}}}
-        column(class = "readings cores-grid") {
+        row(class="reading-head") {text(class="section-title") {"Cores"} spacer() text(class="muted") {{move ||panel.with(|p|format!("last {}",format::span(p.as_ref().and_then(|p|p.span)) ))}}}
+        column(class = "readings cores-grid",node_ref=grid,
+            style:grid-template-columns=move ||Some(format!("repeat({}, minmax(0, 1fr))",tracks.get().0))) {
             for index in move || 0..panel.with(|p|p.as_ref().map_or(0,|p|p.cores.len())), key = |index: &usize| *index {
-                {core_reading(model, panel, index)}
+                {core_reading(model, panel, grid, tracks, index)}
             }
         }
     }}
 }
 
-fn core_reading(model: Model, cores: Memo<Option<CoresPanel>>, index: usize) -> impl IntoView {
+fn core_tracks(width: f32) -> (usize, f32) {
+    let columns = (((width + 12.) / 162.).floor() as usize).clamp(1, 8);
+    (
+        columns,
+        (width - 12. * (columns - 1) as f32) / columns as f32,
+    )
+}
+
+fn core_reading(
+    model: Model,
+    cores: Memo<Option<CoresPanel>>,
+    grid: NodeRef,
+    tracks: Memo<(usize, f32)>,
+    index: usize,
+) -> impl IntoView {
+    let node = NodeRef::new();
     let chart = zgui::elements::canvas()
         .class("core-chart")
+        .node_ref(node)
         .draw(move |cx| {
             let height = f64::from(cx.size.height.0);
+            let style = model.chart_style.get().bar().map(|_| 1);
+            let bar_end = style.and_then(|_| {
+                let (columns, width) = tracks.get();
+                let col = index % columns;
+                let edge = (width * (col + 1) as f32 + 12. * col as f32) * cx.scale;
+                let origin = node.window_bounds()?.origin.x.0 - grid.window_bounds()?.origin.x.0;
+                Some(f64::from(((edge - 0.5).ceil() - origin) / cx.scale))
+            });
             cores.with(|cores| {
                 if let Some(core) = cores.as_ref().and_then(|p| p.cores.get(index)) {
                     trace(
                         cx,
                         &core.graph,
-                        model.chart_style.get().bar().map(|_| 1),
+                        style,
                         None,
-                        height,
+                        ChartRange { height, bar_end },
                         Some(rgb(match (core.usage, model.light()) {
                             (v, true) if v >= 95. => 0xba3e38,
                             (v, false) if v >= 95. => 0xe5756e,
@@ -324,12 +367,17 @@ pub enum Metric {
     Disk,
 }
 
-pub fn row_chart(model: Model, key: RowKey, metric: Metric) -> impl IntoView {
-    let class = match metric {
-        Metric::Cpu => "cpu-spark",
-        Metric::Memory => "memory-spark",
-        Metric::Network => "network-spark",
-        Metric::Disk => "disk-spark",
+pub fn row_chart(
+    model: Model,
+    key: RowKey,
+    metric: Metric,
+    tones: Memo<(Tone, Tone, bool)>,
+) -> impl IntoView {
+    let (class, page) = match metric {
+        Metric::Cpu => ("cpu-spark", Page::Cpu),
+        Metric::Memory => ("memory-spark", Page::Memory),
+        Metric::Network => ("network-spark", Page::Network),
+        Metric::Disk => ("disk-spark", Page::Disk),
     };
     zgui::elements::canvas()
         .class("row-spark")
@@ -354,10 +402,45 @@ pub fn row_chart(model: Model, key: RowKey, metric: Metric) -> impl IntoView {
 
                 let height = f64::from(cx.size.height.0) / if second.is_some() { 2.0 } else { 1.0 };
                 let bars = model.chart_style.get().bar().map(|_| 1);
-                trace(cx, &first, bars, None, height, None, false);
+                let light = model.light();
+                let (cpu, memory, selected) = tones.get();
+                let quiet = match (light, selected) {
+                    (true, true) => 0x696764,
+                    (true, false) => 0xcccac8,
+                    (false, true) => 0xacaaa8,
+                    (false, false) => 0x555555,
+                };
+                let (primary, secondary) = chart_hues(page, light);
                 if let Some(second) = second {
-                    centerline(cx, height);
-                    trace(cx, &second, bars, None, height, None, true);
+                    if first.values.is_empty() && second.values.is_empty() {
+                        centerline(cx, height, quiet);
+                        return;
+                    }
+                    let ink = |series: &Series, active| {
+                        Some(rgb(if series.peak > 0.0 { active } else { quiet }))
+                    };
+                    trace(cx, &first, bars, None, height, ink(&first, primary), false);
+                    trace(
+                        cx,
+                        &second,
+                        bars,
+                        None,
+                        height,
+                        ink(&second, secondary),
+                        true,
+                    );
+                } else {
+                    let muted = matches!(metric, Metric::Cpu) && cpu == Tone::Idle
+                        || matches!(metric, Metric::Memory) && memory == Tone::Muted;
+                    trace(
+                        cx,
+                        &first,
+                        bars,
+                        None,
+                        height,
+                        Some(rgb(if muted { quiet } else { primary })),
+                        false,
+                    );
                 }
             });
         })
@@ -376,6 +459,7 @@ fn process_chart(
         .class("process-chart")
         .draw(move |cx| {
             let height = f64::from(cx.size.height.0);
+            chart_grid(cx, model.light(), 1.);
             usage.with(|usage| {
                 if let Some(usage) = usage {
                     trace(
@@ -405,6 +489,7 @@ fn process_chart(
 #[derive(Default, PartialEq)]
 struct Reading {
     caption: String,
+    caption_tone: Option<Tone>,
     note: String,
     axis_label: String,
     facts: Vec<(String, String)>,
@@ -425,28 +510,50 @@ fn core_bars(model: Model) -> impl IntoView {
                     return;
                 };
                 let cores = &snap.cpu.per_core;
-                let pitch = f64::from(cx.size.width.0) / cores.len().max(1) as f64;
+                let width = f64::from(cx.size.width.0);
+                let count = cores.len().max(1) as f64;
+                let gap = (width / count / 4.).min(3.);
+                let pitch = (width + gap) / count;
+                let bar_width = pitch - gap;
+                let radius = (bar_width / 2.).min(2.);
                 let height = f64::from(cx.size.height.0);
+                let track = rgb(if model.light() { 0xf6f4f1 } else { 0x202020 });
                 for (index, usage) in cores.iter().enumerate() {
                     let left = index as f64 * pitch;
-                    let top = height * (1.0 - f64::from(usage.clamp(0.0, 100.0)) / 100.0);
-                    let (r, g, b) = if *usage >= 95.0 {
-                        (0.91, 0.43, 0.43)
-                    } else if *usage >= 80.0 {
-                        (0.91, 0.70, 0.36)
-                    } else {
-                        (0.49, 0.64, 0.83)
-                    };
-                    let rect = Rect::new(left, top, left + pitch * 0.85, height);
-                    cx.scene.push(
-                        ShapeBuilder::new(rect.to_path(0.1))
-                            .fill(Brush::Solid(zgui_color::Color::srgb(r, g, b, 1.0)))
-                            .build(),
-                    );
+                    let fill = (height * f64::from(usage.clamp(0., 100.)) / 100.).max(1.);
+                    let color = rgb(match (*usage, model.light()) {
+                        (v, true) if v >= 95. => 0xba3e38,
+                        (v, false) if v >= 95. => 0xe5756e,
+                        (v, true) if v >= 80. => 0xa25f12,
+                        (v, false) if v >= 80. => 0xe8b45e,
+                        (_, true) => 0x5182c1,
+                        (_, false) => 0x79a7e2,
+                    });
+                    for (tall, (r, g, b)) in [(height, track), (fill, color)] {
+                        let bar =
+                            RoundedRect::new(left, height - tall, left + bar_width, height, radius);
+                        cx.scene.push(
+                            ShapeBuilder::new(bar.to_path(0.1))
+                                .fill(Brush::Solid(zgui_color::Color::srgb(r, g, b, 1.)))
+                                .build(),
+                        );
+                    }
                 }
             });
         })
         .into_view()
+}
+
+fn memory_pressure_caption(
+    level: Option<MemPressureLevel>,
+    expanded: bool,
+) -> (&'static str, Option<Tone>) {
+    match level.filter(|_| expanded) {
+        Some(MemPressureLevel::Normal) => ("Normal pressure", Some(Tone::Good)),
+        Some(MemPressureLevel::Warning) => ("High pressure", Some(Tone::Warn)),
+        Some(MemPressureLevel::Critical) => ("Critical pressure", Some(Tone::Critical)),
+        None => ("", None),
+    }
 }
 
 fn card(model: Model, page: Page) -> impl IntoView {
@@ -467,6 +574,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     let panel = CpuPanel::new(snap, history, detail);
                     Reading {
                         caption: panel.subtitle,
+                        caption_tone: None,
                         note: if model.page.get() == Page::Overview {
                             format!("load {:.2}", panel.load[0])
                         } else {
@@ -510,8 +618,11 @@ fn card(model: Model, page: Page) -> impl IntoView {
                 }
                 Page::Memory => {
                     let panel = MemPanel::new(snap, history, detail);
+                    let (caption, caption_tone) =
+                        memory_pressure_caption(panel.level, model.page.get() == Page::Memory);
                     Reading {
-                        caption: String::new(),
+                        caption: caption.into(),
+                        caption_tone,
                         pressure: None,
                         note: format!(
                             "of {}{}",
@@ -551,6 +662,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     let panel = NetPanel::new(snap, history, detail);
                     Reading {
                         caption: panel.interface,
+                        caption_tone: None,
                         pressure: None,
                         note: String::new(),
                         axis_label: String::new(),
@@ -574,6 +686,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     let panel = DiskPanel::new(snap, history, detail);
                     Reading {
                         caption: panel.device,
+                        caption_tone: None,
                         pressure: None,
                         note: String::new(),
                         axis_label: if model.page.get() == Page::Disk {
@@ -622,7 +735,7 @@ fn card(model: Model, page: Page) -> impl IntoView {
     });
     let chart_node = NodeRef::new();
     let fraction = move |x: f32| {
-        let bounds = chart_node.bounds()?;
+        let bounds = chart_node.window_bounds()?;
         (bounds.size.width.0 > 0.).then(|| {
             ((x * chart_node.scale() - bounds.origin.x.0) / bounds.size.width.0).clamp(0., 1.)
         })
@@ -655,28 +768,9 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     height
                 };
                 let light = model.light();
-                let (primary, secondary) = match page {
-                    Page::Cpu => (if light { 0x5182c1 } else { 0x79a7e2 }, 0),
-                    Page::Memory => (if light { 0x8572bb } else { 0xa998dd }, 0),
-                    Page::Network => {
-                        if light {
-                            (0x009589, 0xaa732b)
-                        } else {
-                            (0x4eb9ad, 0xcd995c)
-                        }
-                    }
-                    _ => {
-                        if light {
-                            (0x539156, 0xb66946)
-                        } else {
-                            (0x7cb57d, 0xd9906f)
-                        }
-                    }
-                };
+                let (primary, secondary) = chart_hues(page, light);
                 let pointer = model.chart_pointer.get();
-                if reading.secondary.is_none() {
-                    centerline(cx, half * 0.5);
-                }
+                chart_grid(cx, light, 0.6);
                 if let Some(place) = pointer {
                     let x = width * f64::from(place);
                     let guide = Rect::new(x - 0.5, 0., x + 0.5, height);
@@ -696,7 +790,6 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     false,
                 );
                 if let Some(series) = &reading.secondary {
-                    centerline(cx, half);
                     trace(
                         cx,
                         series,
@@ -715,7 +808,11 @@ fn card(model: Model, page: Page) -> impl IntoView {
                 row(class="card-glyph") {{crate::toolbar::icon(page)}}
                 control(class = "card-title", tabindex = Focus::Sequential, on:click = move |_| model.page.set(page)) {{page.title()}}
                 spacer()
-                text(class = "muted ellipsis") {{move || reading.with(|item| item.caption.clone())}}
+                text(class = "card-caption ellipsis",
+                    class:muted=move ||reading.with(|r|r.caption_tone.is_none()),
+                    class:good=move ||reading.with(|r|r.caption_tone==Some(Tone::Good)),
+                    class:warning=move ||reading.with(|r|r.caption_tone==Some(Tone::Warn)),
+                    class:critical=move ||reading.with(|r|r.caption_tone==Some(Tone::Critical))) {{move || reading.with(|item| item.caption.clone())}}
                 if move || page == Page::Disk && model.page.get()==Page::Disk {
                     control(class="button",tabindex=Focus::Sequential,on:click=move |_|model.page.set(Page::Analysis)) {"Analyze space"}
                 }
@@ -723,7 +820,11 @@ fn card(model: Model, page: Page) -> impl IntoView {
             if move || matches!(page,Page::Disk|Page::Network) {
                 row(class="duplex") {
                     for second in move || [false,true], key=|s:&bool|*s {
-                        column {text(class=if second {"legend-second"}else{"legend-first"}) {{match (page,second){(Page::Disk,false)=>"▪ Read",(Page::Disk,true)=>"▪ Write",(_,true)=>"▪ Upload",_=>"▪ Download"}}}
+                        column {
+                            row(class="duplex-label",class=if second {"legend-second"}else{"legend-first"}) {
+                                box(class="legend-square")
+                                text {{match (page,second){(Page::Disk,false)=>"Read",(Page::Disk,true)=>"Write",(_,true)=>"Upload",_=>"Download"}}}
+                            }
                             text(class="value") {{move || reading.with(|r|format::rate(if second {r.secondary.as_ref().map_or(0.,|s|s.current)}else{r.primary.current}))}}
                         }
                     }
@@ -779,13 +880,43 @@ fn card(model: Model, page: Page) -> impl IntoView {
     }
 }
 
-fn centerline(cx: &mut DrawCx, y: f64) {
+fn centerline(cx: &mut DrawCx, y: f64, color: u32) {
+    let (r, g, b) = rgb(color);
     let rect = Rect::new(0., y - 0.5, f64::from(cx.size.width.0), y + 0.5);
     cx.scene.push(
         ShapeBuilder::new(rect.to_path(0.1))
-            .fill(Brush::Inherited { alpha: 0.28 })
+            .fill(Brush::Solid(zgui_color::Color::srgb(r, g, b, 1.)))
             .build(),
     );
+}
+
+pub(super) fn chart_grid(cx: &mut DrawCx, light: bool, opacity: f32) {
+    let (r, g, b) = rgb(if light { 0xe7e5e4 } else { 0x3f3f3f });
+    let scale = f64::from(cx.scale);
+    let width = f64::from(cx.size.width.0);
+    let height = f64::from(cx.size.height.0);
+    for share in [0., 0.5, 1.] {
+        let y = ((height - 1.) * share * scale).floor() / scale;
+        cx.scene.push(
+            ShapeBuilder::new(Rect::new(0., y, width, y + 1.).to_path(0.1))
+                .fill(Brush::Solid(zgui_color::Color::srgb(r, g, b, opacity)))
+                .build(),
+        );
+    }
+}
+
+pub(super) struct ChartRange {
+    height: f64,
+    bar_end: Option<f64>,
+}
+
+impl From<f64> for ChartRange {
+    fn from(height: f64) -> Self {
+        Self {
+            height,
+            bar_end: None,
+        }
+    }
 }
 
 pub(super) fn trace(
@@ -793,10 +924,14 @@ pub(super) fn trace(
     series: &Series,
     bar_width: Option<u32>,
     pointer: Option<f32>,
-    extent: f64,
+    range: impl Into<ChartRange>,
     gradient: Option<(f32, f32, f32)>,
     inverted: bool,
 ) {
+    let ChartRange {
+        height: extent,
+        bar_end,
+    } = range.into();
     let width = f64::from(cx.size.width.0);
     if width <= 0.0 || extent <= 0.0 {
         return;
@@ -816,16 +951,17 @@ pub(super) fn trace(
     } else {
         extent - split
     };
+    let inset = if bar_width.is_none() { 0.75 } else { 0. };
     let y = |value: f64| {
         let offset = if series.ceiling > 0. {
-            (value / series.ceiling).clamp(0.0, 1.0) * height
+            (value / series.ceiling).clamp(0.0, 1.0) * (height - 2. * inset).max(0.)
         } else {
             0.
         };
         if inverted {
-            baseline + offset
+            baseline + inset + offset
         } else {
-            baseline - offset
+            baseline - inset - offset
         }
     };
     let brush = |alpha| {
@@ -846,7 +982,7 @@ pub(super) fn trace(
             let snap = |value: f64| (value * scale).round() / scale;
             let bar_width = snap(f64::from(bar_width)).max(1.0 / scale);
             let pitch = snap(f64::from(bars.spacing) * width).max(bar_width + 1.0 / scale);
-            let edge = (width * scale).floor() / scale;
+            let edge = bar_end.unwrap_or_else(|| (width * scale).floor() / scale);
             let pointer_x = pointer.map(|place| f64::from(place) * width);
             for bar in bars.bars {
                 let right = edge - f64::from(bar.age) * pitch;
@@ -908,13 +1044,15 @@ pub(super) fn trace(
         }
         return;
     }
-    let points: Vec<_> = series
+    let coordinates = series
         .places
         .iter()
         .zip(&series.values)
-        .map(|(&place, &value)| (f64::from(place) * width, y(value)))
-        .collect();
-    let Some(&first) = points.first() else { return };
+        .map(|(&place, &value)| (f64::from(place) * width, y(value)));
+    let points = trace_points(coordinates);
+    let [first, .., last] = points.as_slice() else {
+        return;
+    };
     let slope = |index: usize| {
         let between = |a: usize, b: usize| {
             let (x, y) = points[a];
@@ -931,7 +1069,7 @@ pub(super) fn trace(
         )
     };
     let mut line = BezPath::new();
-    line.move_to(first);
+    line.move_to(*first);
     for (index, pair) in points.windows(2).enumerate() {
         let [(x, y), (next_x, next_y)] = pair else {
             continue;
@@ -943,8 +1081,8 @@ pub(super) fn trace(
             (*next_x, *next_y),
         );
     }
-    if let Some(&(last_x, _)) = points.last().filter(|_| points.len() > 1) {
-        let body = area_under(&line, first.0, last_x, baseline);
+    {
+        let body = area_under(&line, first.0, last.0, baseline);
         let fill = gradient.map_or_else(
             || brush(0.20),
             |(r, g, b)| Brush::Linear {
@@ -960,10 +1098,22 @@ pub(super) fn trace(
         cx.scene.push(ShapeBuilder::new(body).fill(fill).build());
     }
     cx.scene
-        .push(ShapeBuilder::new(line).stroke(brush(0.95), 1.5).build());
+        .push(ShapeBuilder::new(line).stroke(brush(1.), 1.5).build());
     if let Some((place, value)) = pointer.and_then(|place| Some((place, series.at(place)?))) {
         chart_dot(cx, f64::from(place) * width, y(value), 2.5, brush(1.));
     }
+}
+
+fn trace_points(points: impl Iterator<Item = (f64, f64)>) -> Vec<(f64, f64)> {
+    let mut kept: Vec<(f64, f64)> = Vec::with_capacity(points.size_hint().0);
+    let mut points = points.peekable();
+    while let Some(point) = points.next() {
+        let level = |other: &(f64, f64)| (other.1 - point.1).abs() < 0.2;
+        if !kept.last().is_some_and(level) || !points.peek().is_some_and(level) {
+            kept.push(point);
+        }
+    }
+    kept
 }
 
 fn chart_dot(cx: &mut DrawCx, x: f64, y: f64, radius: f64, brush: Brush) {
@@ -1011,5 +1161,22 @@ mod tests {
             assert_eq!(body.bounding_box().width(), 4.0);
             assert_eq!(line.elements().len(), 2);
         }
+    }
+
+    #[test]
+    fn flat_sections_keep_their_boundaries_and_turns() {
+        let points = [
+            (0., 11.),
+            (1., 11.05),
+            (2., 11.1),
+            (3., 15.),
+            (4., 15.1),
+            (5., 15.15),
+            (6., 10.),
+        ];
+        assert_eq!(
+            trace_points(points.into_iter()),
+            [points[0], points[2], points[3], points[5], points[6]]
+        );
     }
 }

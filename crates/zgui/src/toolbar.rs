@@ -49,7 +49,9 @@ pub fn toolbar(model: Model) -> impl IntoView {
     view! {
         row(class="navigation") {
             row(class="view-group") {
-                control(class="view-choice",class:active=move ||model.page.get()==Page::Fleet,tabindex=Focus::Sequential,on:click=move |_|model.page.set(Page::Fleet)) {{icon(Page::Fleet)} text(class="view-label") {"All Hosts"}}
+                if move || !hosts.with(Vec::is_empty) || model.page.get()==Page::Fleet {
+                    control(class="view-choice",class:active=move ||model.page.get()==Page::Fleet,tabindex=Focus::Sequential,on:click=move |_|model.page.set(Page::Fleet)) {{icon(Page::Fleet)} text(class="view-label") {"All Hosts"}}
+                }
                 for page in move || Page::NAVIGATION.to_vec(), key=|page: &Page| *page as u8 {
                     Tooltip { TooltipTrigger {
                     control(class="view-choice", class:active=move || model.page.get()==page || (page==Page::Disk && model.page.get()==Page::Analysis), tabindex=Focus::Sequential,
@@ -91,15 +93,19 @@ pub fn toolbar(model: Model) -> impl IntoView {
                 }
             }
             spacer()
-            if move ||model.selected_host.with(Option::is_none) {text(class="muted") {{move || model.status.get()}}}
-            {move ||usage.get().map(|usage|view!{row(class="self-use") {
-                 text(class="muted") {""} text(class=crate::processes::tone(usage.cpu_tone)) {{usage.cpu}}
-                 text(class="muted") {""} text(class=crate::processes::tone(usage.memory_tone)) {{usage.memory}}
-             }})}
-            if move ||model.page.get()==Page::Fleet {text(class="muted") {{move ||format!("{} of {} connected",model.fleet_count.get(),1+hosts.with(Vec::len))}}} else {text(class="uptime muted") {{move || model.monitor.with(|m| m.host().map(|s| format!("Up {}",syswatch_core::format::uptime(s.host.uptime_secs))).unwrap_or_default())}}}
-            if move || model.paused.get() {text(class="warning") {"Paused"}}
-            control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Pause or resume",on:click=move |_| model.toggle_pause()) {{move || if model.paused.get() {glyph!("play")} else {glyph!("pause")}}}
-            control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Keyboard shortcuts",on:click=move |_| help.update(|open| *open = !*open)) {{glyph!("keyboard")}}
+            row(class="navigation-status") {
+                if move ||model.selected_host.with(Option::is_none) && !model.status.with(String::is_empty) {text(class="muted") {{move || model.status.get()}}}
+                {move ||usage.get().map(|usage|view!{row(class="self-use") {
+                     row(class="self-reading") {{glyph!("cpu")} text(class=crate::processes::tone(usage.cpu_tone)) {{usage.cpu}}}
+                     row(class="self-reading") {{glyph!("memory-stick")} text(class=crate::processes::tone(usage.memory_tone)) {{usage.memory}}}
+                 }})}
+                if move ||model.page.get()==Page::Fleet {text(class="uptime muted") {{move ||format!("{} of {} connected",model.fleet_count.get(),1+hosts.with(Vec::len))}}} else {text(class="uptime muted") {{move || model.monitor.with(|m| m.host().map(|s| format!("Up {}",syswatch_core::format::uptime(s.host.uptime_secs))).unwrap_or_default())}}}
+                if move || model.paused.get() {text(class="warning") {"Paused"}}
+                row(class="navigation-actions") {
+                    control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Pause or resume",on:click=move |_| model.toggle_pause()) {{move || if model.paused.get() {glyph!("play")} else {glyph!("pause")}}}
+                    control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Keyboard shortcuts",on:click=move |_| help.update(|open| *open = !*open)) {{glyph!("keyboard")}}
+                }
+            }
         }
         Dialog(open=model.confirm_install) {
             DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
@@ -127,11 +133,7 @@ pub fn toolbar(model: Model) -> impl IntoView {
                         text(class="muted") {{*action}} spacer {}
                         {keys.iter().enumerate().map(|(i,key)|view!{row(class="shortcut-combo"){
                             if move || i>0 {text(class="muted") {"or"}}
-                            {key.split('-').enumerate().map(|(at,part)|view!{if move ||at>0 {text(class="muted"){ "+" }} text(class="shortcut-key") {{match part {
-                                "secondary" if cfg!(target_os="macos")=>"Cmd".into(),"secondary"|"ctrl"=>"Ctrl".into(),"shift"=>"Shift".into(),"alt"=>"Alt".into(),
-                                "escape"=>"Esc".into(),"left"=>"←".into(),"right"=>"→".into(),"up"=>"↑".into(),"down"=>"↓".into(),"pageup"=>"PgUp".into(),"pagedown"=>"PgDn".into(),
-                                "home"=>"Home".into(),"end"=>"End".into(),"enter"=>"Enter".into(),_=>part.to_uppercase()
-                            }}}}).collect::<Vec<_>>()}
+                            {shortcut(key)}
                         }}).collect::<Vec<_>>()}
                     }}).collect::<Vec<_>>()}
                 }
@@ -152,6 +154,46 @@ pub fn toolbar(model: Model) -> impl IntoView {
         }
     }
 }
+
+fn shortcut(keys: &str) -> impl IntoView + use<> {
+    let steps: Vec<_> = keys
+        .split_whitespace()
+        .map(|step| step.split('-').map(keycap).collect::<Vec<_>>())
+        .collect();
+    view! {row(class="shortcut-sequence") {
+        {steps.into_iter().map(|caps|view!{row(class="shortcut-chord") {
+            {caps.into_iter().enumerate().map(|(at,cap)|view!{
+                if move || at > 0 && !cfg!(target_os="macos") {text(class="muted") {"+"}}
+                text(class="shortcut-key") {{cap}}
+            }).collect::<Vec<_>>()}
+        }}).collect::<Vec<_>>()}
+    }}
+}
+
+fn keycap(part: &str) -> String {
+    match part {
+        "secondary" if cfg!(target_os = "macos") => "⌘",
+        "ctrl" if cfg!(target_os = "macos") => "⌃",
+        "shift" if cfg!(target_os = "macos") => "⇧",
+        "alt" if cfg!(target_os = "macos") => "⌥",
+        "secondary" | "ctrl" => "Ctrl",
+        "shift" => "Shift",
+        "alt" => "Alt",
+        "escape" => "Esc",
+        "left" => "←",
+        "right" => "→",
+        "up" => "↑",
+        "down" => "↓",
+        "pageup" => "PgUp",
+        "pagedown" => "PgDn",
+        "home" => "Home",
+        "end" => "End",
+        "enter" => "Enter",
+        _ => return part.to_uppercase(),
+    }
+    .into()
+}
+
 fn host_item(model: Model, host: Host) -> impl IntoView {
     let name = host.name.clone();
     view! {MenuItem(on_select=UnsyncCallback::new(move |()| model.switch(Some(host.clone())))) {text(class="machine-option") {{name}}}}

@@ -564,10 +564,10 @@ fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
             data.with(|p| {
                 p.as_ref()
                     .filter(|_| label == "CPU")
-                    .map(|p| syswatch_core::tone::Tone::cpu_whole(p.usage))
+                    .map(|p| syswatch_core::tone::Tone::cpu(p.usage))
             })
         });
-        view! {row(class="tile-caption") {box(class="legend-square",class=match label { "CPU"=>"tile-cpu","Memory"=>"tile-memory","Download"=>"tile-network","Upload"=>"tile-upload",_=>"hidden" }) text { {label} } spacer() text(class:critical=move ||severity.get()==Some(syswatch_core::tone::Tone::Critical),class:warning=move ||severity.get()==Some(syswatch_core::tone::Tone::Warn)) {{move ||data.with(|p|p.as_ref().map(value).unwrap_or_default())}}}}
+        view! {row(class="tile-caption") {box(class="legend-square",class=match label { "CPU"=>"tile-cpu","Memory"=>"tile-memory","Download"=>"tile-network","Upload"=>"tile-upload",_=>"hidden" }) text(class="muted") { {label} } spacer() text(class:critical=move ||severity.get()==Some(syswatch_core::tone::Tone::Critical),class:warning=move ||severity.get()==Some(syswatch_core::tone::Tone::Warn)) {{move ||data.with(|p|p.as_ref().map(value).unwrap_or_default())}}}}
     };
     let chart = move |page| {
         zgui::elements::canvas()
@@ -582,17 +582,28 @@ fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
                 let bar = model.chart_style.get().bar();
                 data.with(|panel| {
                     let Some(p) = panel else { return };
-                    let (series, rgb) = match page {
-                        Page::Cpu => (&p.cpu, (0.49, 0.64, 0.83)),
-                        Page::Memory => (&p.memory, (0.68, 0.60, 0.85)),
-                        _ => (&p.down, (0.29, 0.71, 0.66)),
+                    let series = match page {
+                        Page::Cpu => &p.cpu,
+                        Page::Memory => &p.memory,
+                        _ => &p.down,
                     };
                     let extent = if page == Page::Network {
                         height / 2.
                     } else {
                         height
                     };
-                    crate::dashboard::trace(cx, series, bar, None, extent, Some(rgb), false);
+                    let light = model.light();
+                    let (primary, secondary) = crate::dashboard::chart_hues(page, light);
+                    crate::dashboard::chart_grid(cx, light, 0.6);
+                    crate::dashboard::trace(
+                        cx,
+                        series,
+                        bar,
+                        None,
+                        extent,
+                        Some(crate::dashboard::rgb(primary)),
+                        false,
+                    );
                     if page == Page::Network {
                         crate::dashboard::trace(
                             cx,
@@ -600,7 +611,7 @@ fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
                             bar,
                             None,
                             extent,
-                            Some((0.89, 0.63, 0.34)),
+                            Some(crate::dashboard::rgb(secondary)),
                             true,
                         );
                     }
@@ -619,11 +630,11 @@ fn tile(model: Model, (host, source): (Option<Host>, Model)) -> impl IntoView {
             {caption("Upload",|p|format::rate(p.up.current))}
             {chart(Page::Network)} }
             if move ||data.with(|p|p.as_ref().is_some_and(|p|p.fullest.is_some())) {
-                column(class="tile-reading") {
+                column(class="tile-reading tile-capacity") {
                     row(class="tile-caption") {
-                        text(class="muted") {{move ||data.with(|p|p.as_ref()?.fullest.as_ref().map(|v|format!("Disk {}",v.mount))).unwrap_or_default()}}
+                        text {{move ||data.with(|p|p.as_ref()?.fullest.as_ref().map(|v|format!("Disk {}",v.mount))).unwrap_or_default()}}
                         spacer()
-                        text {{move ||data.with(|p|p.as_ref()?.fullest.as_ref().map(|v|capacity(v.used,v.total))).unwrap_or_default()}}
+                        text(class="muted") {{move ||data.with(|p|p.as_ref()?.fullest.as_ref().map(|v|capacity(v.used,v.total))).unwrap_or_default()}}
                     }
                     {crate::dashboard::meter(move ||data.with(|p|p.as_ref().and_then(|p|p.fullest.as_ref()).map_or(0.,|v|v.usage/100.)),0.85)}
                 }

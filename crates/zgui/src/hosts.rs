@@ -1,6 +1,9 @@
 use syswatch_core::remote::{Alias, Destination, Field, Host, HostFile};
 use zgui::prelude::*;
-use zgui_ui::prelude::{DialogContentProps, DialogProps, InputProps};
+use zgui_ui::checkbox::Checked;
+use zgui_ui::prelude::{
+    Binding, CheckboxProps, DialogContentProps, DialogProps, InputProps, LabelProps,
+};
 
 use crate::Model;
 
@@ -87,8 +90,14 @@ fn content(model: Model, hosts: Hosts, open: RwSignal<bool, LocalStorage>) -> im
         picked.update(|p| p.clear());
         if host.is_none() {
             match ssh_aliases(model.synthetic) {
-                Ok(list) => choices.set(list),
-                Err(why) => problem.set(why.to_string()),
+                Ok(list) => {
+                    alias.set(!list.is_empty());
+                    choices.set(list);
+                }
+                Err(why) => {
+                    choices.set(Vec::new());
+                    problem.set(why.to_string());
+                }
             }
         }
         if let Some(h) = &host {
@@ -175,21 +184,14 @@ fn content(model: Model, hosts: Hosts, open: RwSignal<bool, LocalStorage>) -> im
             column(class="settings-panel host-dialog",class:custom=move ||editing.get() && !alias.get(),class:dark=move ||model.dark(),class:light=move ||model.light()) {
                 if move || editing.get() {
                     text(class="title") {{move || if previous.get().is_some() {"Edit host"} else {"Add host"}}}
-                    row {row(class="segments") {
-                        control(class="button",class:active=move || alias.get(),on:click=move |_|alias.set(true)) {"SSH config"}
-                        control(class="button",class:active=move || !alias.get(),on:click=move |_|alias.set(false)) {"Custom"}
-                    }}
+                    if move || previous.with(Option::is_none) {
+                        row {row(class="segments") {
+                            control(class="button",class:active=move || alias.get(),on:click=move |_|alias.set(true)) {"SSH config"}
+                            control(class="button",class:active=move || !alias.get(),on:click=move |_|alias.set(false)) {"Custom"}
+                        }}
+                    }
                     if move ||alias.get() && previous.with(Option::is_none) {
-                        if move ||choices.with(|list|list.len()>8) {Input(value=filter,label="Filter SSH hosts",placeholder="Filter")}
-                        column(class="alias-list") {
-                            for choice in move ||choices.with(|c|c.iter().filter(|a|a.name.to_lowercase().contains(&filter.get().to_lowercase())).cloned().collect::<Vec<_>>()),key=|a:&Alias|a.name.clone() {
-                                {{let name=StoredValue::new_local(choice.name);let added=Memo::new(move |_|hosts.with(|hosts|hosts.iter().any(|h|name.with_value(|n|h.name==*n))));
-                                view!{control(class="alias-choice",tabindex=Focus::Sequential,on:click=move |_|if !added.get_untracked(){picked.update(|p|{let n=name.get_value();if !p.remove(&n){p.insert(n);}})}) {
-                                    text {{move ||if added.get() || picked.with(|p|name.with_value(|n|p.contains(n))) {"☑"}else{"☐"}}}
-                                    text {{name.get_value()}} spacer() text(class="muted") {{move ||if added.get() {"Added".into()}else{choice.leads_to.clone().unwrap_or_default()}}}
-                                }}}}
-                            }
-                        }
+                        {alias_picker(choices, picked, filter, hosts, problem)}
                     }else{
                         column(class="host-fields") {
                             row(class="host-fields-row") {
@@ -206,26 +208,156 @@ fn content(model: Model, hosts: Hosts, open: RwSignal<bool, LocalStorage>) -> im
                             }
                         }
                     }
-                    row(class="toolbar") {spacer() control(class="button",on:click=move |_|finish()) {"Cancel"}
-                        control(class="button",class:unavailable=move ||!available.get(),a11y:disabled=move ||!available.get(),on:click=move |_|save()) {{move ||if previous.with(Option::is_some) {"Save".to_owned()}else if alias.get() && picked.with(|p|p.len()>1){format!("Add {} Hosts",picked.with(|p|p.len()))}else{"Add Host".to_owned()}}}}
+                    row(class="toolbar") {spacer() control(class="button cancel-host",on:click=move |_|finish()) {"Cancel"}
+                        control(class="button host-save",class:unavailable=move ||!available.get(),a11y:disabled=move ||!available.get(),on:click=move |_|save()) {{move ||if previous.with(Option::is_some) {"Save".to_owned()}else if alias.get() && picked.with(|p|p.len()>1){format!("Add {} Hosts",picked.with(|p|p.len()))}else{"Add Host".to_owned()}}}}
                 } else {
                     text(class="title") {"Hosts"}
-                    if move || hosts.with(|h|h.is_empty()) {text(class="muted") {"No saved hosts"}}
-                    for host in move || hosts.get(),key=|h:&Host|h.clone() {
-                        {{let selected=StoredValue::new_local(host);view! {
-                            row(class="host-entry") {{crate::toolbar::glyph!("server")} control(class="host-field",on:click=move |_|{open.set(false);model.switch(Some(selected.get_value()));}) {column {text {{selected.with_value(|h|h.name.clone())}} text(class="muted") {{selected.with_value(|h|if matches!(h.destination,Destination::Alias(_)) {"From your SSH config"}else{"Custom"})}}}} spacer()
-                                if move || selected.with_value(|h| matches!(h.destination, Destination::Custom(_))) {control(class="button",a11y:label="Edit host",on:click=move |_|start(Some(selected.get_value()))) {""}}
-                                control(class="button",a11y:label="Remove host",on:click=move |_|{
-                                    if let Err(why)=persist(model,hosts,Some(&selected.get_value()),None){problem.set(why);}
-                                }) {""}
+                    if move || hosts.with(Vec::is_empty) {
+                        column(class="empty-hosts") {
+                            {crate::toolbar::glyph!("server")}
+                            text {"No hosts yet"}
+                            text(class="muted") {"Add a computer you reach over SSH to watch it here."}
+                        }
+                    } else {
+                        column(class="host-list") {
+                            for host in move || hosts.get(),key=|h:&Host|h.clone() {
+                                {{
+                                    let description = match &host.destination {
+                                        Destination::Alias(_) => "From your SSH config".to_owned(),
+                                        Destination::Custom(custom) if custom.to_string() == host.name => "Custom".to_owned(),
+                                        Destination::Custom(custom) => custom.to_string(),
+                                    };
+                                    let selected = StoredValue::new_local(host);
+                                    view! {
+                                        row(class="host-entry") {
+                                            control(class="saved-host",tabindex=Focus::Sequential,on:click=move |_|{open.set(false);model.switch(Some(selected.get_value()));}) {
+                                                {crate::toolbar::glyph!("server")}
+                                                column {
+                                                    text(class="ellipsis") {{selected.with_value(|h|h.name.clone())}}
+                                                    text(class="muted ellipsis host-description") {{description.clone()}}
+                                                }
+                                            }
+                                            if move || selected.with_value(|h| matches!(h.destination, Destination::Custom(_))) {
+                                                control(class="host-action",tabindex=Focus::Sequential,a11y:label="Edit host",on:click=move |_|start(Some(selected.get_value()))) {{crate::toolbar::glyph!("pencil")}}
+                                            }
+                                            control(class="host-action",tabindex=Focus::Sequential,a11y:label="Remove host",on:click=move |_|{
+                                                if let Err(why)=persist(model,hosts,Some(&selected.get_value()),None){problem.set(why);}
+                                            }) {{crate::toolbar::glyph!("trash-2")}}
+                                        }
+                                    }
+                                }}
                             }
-                        }}}
+                        }
                     }
-                    row(class="toolbar") {spacer() control(class="button",on:click=move |_|{open.set(false);model.phone.set(true);}) {{crate::toolbar::glyph!("smartphone")} text {"Connect a Phone…"}} control(class="button",on:click=move |_|start(None)) {"Add Host…"}
-                        control(class="button settings-done",on:click=move |_|open.set(false)) {"Done"}}
+                    row(class="toolbar") {spacer()
+                        if move || !hosts.with(Vec::is_empty) {
+                            control(class="button",tabindex=Focus::Sequential,on:click=move |_|{open.set(false);model.phone.set(true);}) {{crate::toolbar::glyph!("smartphone")} text {"Connect a Phone…"}}
+                        }
+                        control(class="button",tabindex=Focus::Sequential,on:click=move |_|start(None)) {"Add Host…"}
+                        control(class="button settings-done",tabindex=Focus::Sequential,on:click=move |_|open.set(false)) {"Done"}
+                    }
                 }
                 if move || !problem.get().is_empty() {text(class="critical") {{move ||problem.get()}}}
             }
+    }
+}
+
+fn alias_picker(
+    choices: RwSignal<Vec<Alias>, LocalStorage>,
+    picked: RwSignal<std::collections::BTreeSet<String>, LocalStorage>,
+    filter: RwSignal<String, LocalStorage>,
+    hosts: Hosts,
+    problem: RwSignal<String, LocalStorage>,
+) -> impl IntoView {
+    let visible = Memo::new(move |_| {
+        let query = filter.with(|value| value.trim().to_lowercase());
+        choices.with(|aliases| {
+            aliases
+                .iter()
+                .filter(|alias| {
+                    alias.name.to_lowercase().contains(&query)
+                        || alias
+                            .leads_to
+                            .as_deref()
+                            .unwrap_or_default()
+                            .to_lowercase()
+                            .contains(&query)
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    });
+    let input = NodeRef::new();
+    let focus = zgui::reactive::RenderEffect::new(move |_| {
+        if input.get().is_some() {
+            input.focus();
+        }
+    });
+    StoredValue::new_local(focus);
+
+    view! {
+        column(class="alias-body") {
+            if move || choices.with(|aliases| aliases.len() > 8) {
+                row(class="alias-search") {
+                    {crate::toolbar::glyph!("search")}
+                    Input(node_ref=input,value=filter,label="Filter hosts",placeholder="Filter")
+                    if move || !filter.with(String::is_empty) {
+                        control(class="clear-alias-filter",tabindex=Focus::Sequential,
+                            a11y:label="Clear filter",on:click=move |_| {filter.set(String::new());input.focus();}) {"×"}
+                    }
+                }
+            }
+            if move || choices.with(Vec::is_empty) && problem.with(String::is_empty) {
+                column(class="empty-hosts") {
+                    {crate::toolbar::glyph!("server")}
+                    text {"No hosts in your SSH config"}
+                    text(class="muted") {"Hosts named in ~/.ssh/config and the files it includes are listed here."}
+                }
+            } else {
+                column(class="alias-list") {
+                    if move || visible.with(Vec::is_empty) && !choices.with(Vec::is_empty) {
+                        text(class="muted no-alias-matches") {"No matching hosts"}
+                    }
+                    for choice in move || visible.get(),key=|a:&Alias| a.name.clone() {
+                        {{
+                            let check = NodeRef::new();
+                            let label = NodeRef::new();
+                            let name = StoredValue::new_local(choice.name);
+                            let added = Memo::new(move |_| hosts.with(|hosts| {
+                                name.with_value(|name| hosts.iter().any(|host| host.name == *name))
+                            }));
+                            let selected = Signal::derive_local(move || {
+                                Checked::from(added.get() || picked.with(|p| name.with_value(|n| p.contains(n))))
+                            });
+                            let choose = move |checked: Checked| {
+                                if !added.get_untracked() {
+                                    picked.update(|p| {
+                                        if checked.is_checked() {
+                                            p.insert(name.get_value());
+                                        } else {
+                                            name.with_value(|n| p.remove(n));
+                                        }
+                                    });
+                                }
+                            };
+                            view! {
+                                row(class="alias-choice",class:added=move || added.get()) {
+                                    Checkbox(node_ref=check,labelled_by=label,disabled=Signal::derive_local(move || added.get()),
+                                        checked=Binding::controlled(selected, choose))
+                                    Label(node_ref=label,control=check,class="alias-name ellipsis",
+                                        on:click=move |_| choose(Checked::from(!selected.get_untracked().is_checked()))) {
+                                        {name.get_value()}
+                                    }
+                                    text(class="muted ellipsis alias-target") {{
+                                        move || if added.get() {"Added".to_owned()} else {choice.leads_to.clone().unwrap_or_default()}
+                                    }}
+                                }
+                            }
+                        }}
+                    }
+                }
+            }
+        }
     }
 }
 

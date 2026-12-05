@@ -11,6 +11,7 @@ use syswatch_core::{
 };
 use zgui::prelude::*;
 use zgui_ui::prelude::InputProps;
+use zgui_ui_icons::{prelude::*, set::chevron::CHEVRON_RIGHT};
 
 enum ScanEvent {
     Progress(disk_space::Update),
@@ -164,7 +165,7 @@ pub fn view(model: Model) -> impl IntoView {
                     let entry = tile.entry.map(|index| &usage.entries[index]);
                     (
                         tile.bounds.map(f32::to_bits),
-                        entry.map_or_else(|| "Other".into(), |e| e.name.clone()),
+                        entry.map(|e| e.name.clone()),
                         tile.bytes,
                         entry.filter(|e| e.directory).map(|e| e.component.clone()),
                     )
@@ -173,7 +174,7 @@ pub fn view(model: Model) -> impl IntoView {
         })
     });
     view! {column(class="subsystem disk-analysis") {
-        column(class="subsystem-readings") {
+        column(class="subsystem-readings scan-heading") {
             row(class="toolbar") {text(class="title") {"Disk space"} spacer()
                 control(class="button",on:click=move |_|model.page.set(Page::Disk)) {"Disk activity"}}
             row(class="toolbar scan-controls") {
@@ -187,7 +188,7 @@ pub fn view(model: Model) -> impl IntoView {
         }
         if move || !names.with(Vec::is_empty) {
             column(class="subsystem-readings") {
-                row {text(class="title") {"Allocated space"} spacer() text {{move ||scan.usage.with(|u|format::bytes(u.bytes))}}}
+                row(class="reading-head") {text(class="title") {"Allocated space"} spacer() text(class="muted") {{move ||scan.usage.with(|u|format::bytes(u.bytes))}}}
                 box(class="disk-map",node_ref=map) {
                     for tile in move ||tiles.get(),key=|t:&MapTile|t.clone() {
                         {map_tile(scan, model, tile, width)}
@@ -195,11 +196,18 @@ pub fn view(model: Model) -> impl IntoView {
                 }
             }
             column(class="subsystem-readings") {
-                row {text(class="title") {"Contents"} spacer() text {{move ||scan.usage.with(|u|u.entries.len().to_string())}}}
-                row(class="disk-entry muted") {text {"Name"} spacer() text {"Last modified"} text(class="disk-size") {"Size"}}
-                for entry in move ||names.get(),key=|e:&(std::ffi::OsString,String,bool,u64,i64)|e.clone() {
-                    control(class="disk-entry",on:click=move |_|{if entry.2 {scan.start(model,scan.current.get_untracked().join(&entry.0));}}) {
-                        text {{if entry.2 {format!("›  {}/",entry.1)} else {entry.1}}} spacer() text {{format::date_utc(entry.4).unwrap_or_default()}} text(class="disk-size") {{format::bytes(entry.3)}}
+                row(class="reading-head") {text(class="title") {"Contents"} spacer() text(class="muted") {{move ||scan.usage.with(|u|u.entries.len().to_string())}}}
+                column(class="disk-entries") {
+                    row(class="disk-entry disk-entry-header muted") {text {"Name"} spacer() text(class="disk-modified") {"Last modified"} text(class="disk-size") {"Size"}}
+                    for entry in move ||names.get(),key=|e:&(std::ffi::OsString,String,bool,u64,i64)|e.clone() {
+                        control(class="disk-entry",class:folder=entry.2,on:click=move |_|{if entry.2 {scan.start(model,scan.current.get_untracked().join(&entry.0));}}) {
+                            row(class="disk-entry-name") {
+                                box(class="disk-entry-icon") {if move ||entry.2 {Icon(icon=CHEVRON_RIGHT,class="tiny")}}
+                                text(class="ellipsis") {{if entry.2 {format!("{}/",entry.1)} else {entry.1}}}
+                            }
+                            text(class="disk-modified muted") {{format::date_utc(entry.4).unwrap_or_else(||"—".into())}}
+                            text(class="disk-size muted") {{format::bytes(entry.3)}}
+                        }
                     }
                 }
             }
@@ -210,14 +218,16 @@ pub fn view(model: Model) -> impl IntoView {
     }}
 }
 
-type MapTile = ([u32; 4], String, u64, Option<std::ffi::OsString>);
+type MapTile = ([u32; 4], Option<String>, u64, Option<std::ffi::OsString>);
 
 fn map_tile(scan: Scan, model: Model, tile: MapTile, map_width: Memo<f32>) -> impl IntoView {
     let (bounds, name, bytes, directory) = tile;
+    let other = name.is_none();
+    let name = name.unwrap_or_else(|| "Other usage".into());
     let [x, y, width, height] = bounds.map(f32::from_bits);
     let percent = |share: f32| Some(format!("{}%", share * 100.));
     view! {
-        control(class="map-tile",style:left=percent(x),style:top=percent(y),
+        control(class="map-tile",class:other=other,style:left=percent(x),style:top=percent(y),
             style:width=percent(width),style:height=percent(height),
             on:click=move |_| if let Some(folder)=&directory {scan.start(model,scan.current.get_untracked().join(folder));}) {
             if move ||width * map_width.get() >= 68. && height * 240. >= 28. {text {{name.clone()}} if move ||height * 240. >= 49. {text(class="muted") {{format::bytes(bytes)}}}}

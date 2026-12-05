@@ -169,13 +169,13 @@ fn content(model: Model, hosts: Vec<Host>, open: RwSignal<bool, LocalStorage>) -
     };
     view! {column(class="settings-panel phone-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
         text(class="title") {"Connect a Phone"}
-        text {{move ||status.get()}}
+        text(class="phone-status") {{move ||status.get()}}
         text(class="pair-code") {{move ||code.get()}}
-        text(class="muted") {{move ||note.get()}}
+        text(class="muted phone-note") {{move ||note.get()}}
         if move ||!omitted.get().is_empty() {row(class="phone-notice") {Icon(icon=INFO,class="tiny") text {{move ||omitted.get()}}}}
         row(class="toolbar") {spacer()
             if move ||paired.with(Option::is_some)&&!asked.get(){control(class="button",on:click=move |_|allow()) {"Let phone sign in"}}
-            control(class="button",on:click=move |_|open.set(false)) {{move ||if paired.with(Option::is_some) {"Close"}else{"Cancel"}}}
+            control(class="button",class:settings_done=move ||paired.with(Option::is_some),class:phone_cancel=move ||paired.with(Option::is_none),on:click=move |_|open.set(false)) {{move ||if paired.with(Option::is_some) {"Close"}else{"Cancel"}}}
         }
     }}
 }
