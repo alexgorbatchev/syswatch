@@ -78,7 +78,15 @@ impl Monitor {
         }
         self.recording
             .estimate(settings)
-            .map(|bytes| format!("Estimated use: {}", syswatch_core::format::bytes(bytes)))
+            .map(|bytes| {
+                format!(
+                    "Estimated RAM: ~{:.1} MiB ({})",
+                    bytes as f64 / 1048576.,
+                    self.host()
+                        .map(|s| s.host.hostname.as_str())
+                        .unwrap_or("this computer")
+                )
+            })
             .unwrap_or_default()
     }
 
@@ -126,7 +134,10 @@ impl Monitor {
         let Some(snap) = self.recording.at(at) else {
             return;
         };
-        let history = self.history.clone();
+        let history = match self.past.take() {
+            Some((_, history, _)) if history.newest() >= Some(at) => history,
+            _ => self.history.clone(),
+        };
         let tiers = history.tiers_at(at, snap.mem.total_bytes);
         self.past = Some((snap, history, tiers));
     }

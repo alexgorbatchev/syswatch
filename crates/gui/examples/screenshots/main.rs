@@ -1245,15 +1245,7 @@ fn example_ssh(home: &Path) -> anyhow::Result<PathBuf> {
 fn example_hosts(home: &Path) -> anyhow::Result<Hosts> {
     std::fs::create_dir_all(home.join(".ssh"))?;
     if !home.ends_with("empty") {
-        std::fs::write(
-            home.join(".ssh/config"),
-            "Host web\n HostName 10.0.0.1\n User deploy\n\
-             Host db-primary db-replica\n HostName 10.0.1.4\n Port 2200\n\
-             Host bastion\n HostName bastion.example.com\n\
-             Host build-linux build-mac\n User ci\n\
-             Host pi\n HostName 192.168.1.20\n User pi\n\
-             Host gpu-01 gpu-02 gpu-03\n HostName gpu.example.com\n",
-        )?;
+        std::fs::write(home.join(".ssh/config"), demo::SSH_CONFIG)?;
     }
     let program = if home.ends_with("disk-scan") {
         demo::disk_scan_ssh(home)?

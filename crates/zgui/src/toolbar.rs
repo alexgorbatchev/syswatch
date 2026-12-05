@@ -15,6 +15,8 @@ macro_rules! glyph {
     };
 }
 
+pub(super) use glyph;
+
 pub(super) fn icon(page: Page) -> impl IntoView {
     match page {
         Page::Fleet => glyph!("server"),
@@ -74,10 +76,11 @@ pub fn toolbar(model: Model) -> impl IntoView {
                             {host_item(model, host)}
                         }
                         if move || model.installable.get() {
-                            MenuItem(on_select=UnsyncCallback::new(move |()|model.connection.with_untracked(|c|if let Some(c)=c {c.install()}))) {text(class="machine-option") {"Install helper"}}
+                            MenuItem(on_select=UnsyncCallback::new(move |()|model.confirm_install.set(true))) {text(class="machine-option") {"Install helper"}}
                         }
                         MenuSeparator()
-                        MenuItem(on_select=UnsyncCallback::new(move |()| manage.set(true))) {text(class="machine-option") {"Manage hosts…"}}
+                        MenuItem(on_select=UnsyncCallback::new(move |()| model.open_hosts(true))) {text(class="machine-option") {"Add Host…"}}
+                        MenuItem(on_select=UnsyncCallback::new(move |()| model.open_hosts(false))) {text(class="machine-option") {"Manage hosts…"}}
                         MenuItem(on_select=UnsyncCallback::new(move |()|phone.set(true))) {text(class="machine-option") {"Connect a Phone…"}}
                         MenuItem(on_select=UnsyncCallback::new(move |()| model.settings_open.set(true))) {text(class="machine-option") {"Settings…"}}
                     }
@@ -91,6 +94,22 @@ pub fn toolbar(model: Model) -> impl IntoView {
             control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Pause or resume",on:click=move |_| model.toggle_pause()) {{move || if model.paused.get() {glyph!("play")} else {glyph!("pause")}}}
             control(class="bar-action",tabindex=Focus::Sequential,a11y:label="Keyboard shortcuts",on:click=move |_| help.update(|open| *open = !*open)) {{glyph!("keyboard")}}
         }
+        Dialog(open=model.confirm_install) {
+            DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel") {
+                text(class="title") {{move ||model.selected_host.with(|h|format!("Install SysWatch on {}?",h.as_ref().map_or("",|h|h.name.as_str())))}}
+                text {"This puts one file on the host, ~/.cache/syswatch/syswatch, and keeps it the same as this app. It runs only while you are connected."}
+                text {"It adds temperatures, fans and power, and on a Mac the use of each core and where every process works."}
+                row {spacer()
+                    control(class="button",tabindex=Focus::Sequential,on:click=move |_|model.confirm_install.set(false)) {"Cancel"}
+                    control(class="button active",tabindex=Focus::Sequential,on:click=move |_| {
+                        if model.confirm_install.get_untracked() && model.installable.get_untracked() {
+                            model.connection.with_untracked(|c|if let Some(c)=c {c.install()});
+                        }
+                        model.confirm_install.set(false);
+                    }) {"Install"}
+                }
+            }}
+        }
         {crate::phone::dialog(model,hosts,phone)}
         {crate::hosts::dialog(model, hosts, manage)}
         Dialog(open=help) {DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel shortcuts-panel",class:dark=move ||model.settings.with(|s|s.theme==syswatch_core::config::ThemePreference::Dark)) {
@@ -98,7 +117,7 @@ pub fn toolbar(model: Model) -> impl IntoView {
             for entry in move || [
                 ("Show host view","1 – 6"),("Show all hosts","0"),("Back to now, hide details, or go to Overview","Esc"),
                 ("Look at an earlier or later moment","[   ]"),("Pause or resume","P"),("Find processes","/"),
-                ("Select a process","↑ ↓ or K J"),("Extend selection","Shift ↑ ↓"),("Select a screenful away","Page Up / Page Down"),("Select half a screen away","Ctrl U / Ctrl D"),("Select the first row","Home / G G"),("Select the last row","End / Shift G"),("Expand or collapse","Enter"),("Expand / collapse branch","→ ← or L H"),("Expand all","Alt →"),("Collapse all","Alt ←"),("Add a host","Ctrl / Cmd N"),("Settings","Ctrl / Cmd ,"),("Close the window","Ctrl / Cmd W"),("Quit","Ctrl / Cmd Q"),("Show these shortcuts","?")
+                ("Select a process","↑ ↓ or K J"),("Extend selection","Shift ↑ ↓"),("Select a screenful away","Page Up / Page Down"),("Select half a screen away","Ctrl U / Ctrl D"),("Select the first row","Home / G G"),("Select the last row","End / Shift G"),("Expand or collapse","Enter"),("Expand / collapse branch","→ ← or L H"),("Expand all","Alt →"),("Collapse all","Alt ←"),("Open the row’s menu","Shift F10"),("Add a host","Ctrl / Cmd N"),("Settings","Ctrl / Cmd ,"),("Close the window","Ctrl / Cmd W"),("Quit","Ctrl / Cmd Q"),("Show these shortcuts","?")
             ],key=|e:&(&str,&str)|e.0 {
                 row {text(class="muted") {{entry.0}} spacer() text(class="shortcut-key") {{entry.1}}}
             }

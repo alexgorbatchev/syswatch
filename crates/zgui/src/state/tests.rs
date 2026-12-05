@@ -194,3 +194,14 @@ fn expanding_a_branch_recursively_and_paging_keep_the_selection_visible_in_the_t
         table.rows.len()
     );
 }
+
+#[test]
+fn moving_back_again_keeps_the_chart_window_frozen() {
+    let mut monitor = fixture();
+    let first = demo::at(0).t;
+    monitor.look(first);
+    let frozen = monitor.shown().unwrap().1.newest();
+    monitor.push(demo::at(600));
+    monitor.look(first);
+    assert_eq!(monitor.shown().unwrap().1.newest(), frozen);
+}

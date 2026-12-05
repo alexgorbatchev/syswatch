@@ -145,22 +145,22 @@ pub fn processes(model: Model) -> impl IntoView {
                             }
                         }
                     }) {
-                        text(class = "title") {"Processes"}
+                        {crate::toolbar::icon(crate::Page::Processes)} text(class = "title") {"Processes"}
                         spacer()
                         text(class = "muted") {{move || table.with(|rows| rows.as_ref().map(|rows|
                                 if rows.table.of.is_some() { format!("{} matches", rows.table.rows.len()) }
                                 else { format!("{} groups · {} processes", rows.table.groups, rows.table.pids) }).unwrap_or_default())}}
 
                         control(class="bar-action", tabindex=Focus::Sequential, a11y:label="Find processes",
-                            on:click=move |_| {model.finder.update(|open| *open = !*open);model.query.set(String::new());}) {""}
-                        if move || model.finder.get() {Input(value = model.query, label = "Find processes", placeholder = "Find process or PID")}
+                            on:click=move |_| {model.finder.update(|open| *open = !*open);model.query.set(String::new());}) {{crate::toolbar::glyph!("search")}}
+                        if move || model.finder.get() {{finder_field(model)}}
                         control(class = "bar-action", tabindex = Focus::Sequential,
                             a11y:label="Toggle system processes", class:active=move || model.hide_system.get(), on:click = move |_| {
                                 model.hide_system.update(|hidden| *hidden = !*hidden);
                                 model.monitor.update(|monitor| monitor.hide_system(model.hide_system.get_untracked()));
-                            }) {""}
+                            }) {{crate::toolbar::glyph!("filter")}}
                         control(class = "bar-action", a11y:label="Toggle details", tabindex = Focus::Sequential,
-                            on:click = move |_| model.details.update(|shown| *shown = !*shown)) {""}
+                            on:click = move |_| model.details.update(|shown| *shown = !*shown)) {{crate::toolbar::glyph!("panel-right")}}
                     }
                     column(class = "tree-scroll",node_ref=model.tree_scroll) {
                         row(class = "headings") {
@@ -344,6 +344,8 @@ fn process_row(
                 .unwrap_or_default()
         })
     });
+    let node = NodeRef::new();
+    let menu = zgui_ui::context_menu::ContextMenuPlace::current();
     let select = key.clone();
     let context_key = key.clone();
     let expand = key.clone();
@@ -371,13 +373,18 @@ fn process_row(
                 if move || !model.query.get().trim().is_empty() { spacer(class = "disclosure") }
             }
         }
-        row(class = "process-row",
+        row(class = "process-row",node_ref=node,
             on:pointer_down=move |event| {
                 if event.button==Some(zgui::vocab::PointerButton::Secondary) && !row.with_untracked(|r|r.as_ref().is_some_and(|(_,chosen)|*chosen)) {
                     model.monitor.update(|m|m.choose(context_key.clone(),!model.query.get_untracked().is_empty(),false,false));
                 }
             },
-            class:selected = move || row.with(|value| value.as_ref().is_some_and(|(_, chosen)| *chosen)),
+            class:selected = move || row.with(|value| value.as_ref().is_some_and(|(entry, chosen)| {
+                if *chosen && table.with_untracked(|r|r.as_ref().is_some_and(|r|r.table.selected.and_then(|idx|r.table.rows.get(idx)).is_some_and(|r|r.key==entry.key))) {
+                    model.row_menu.set_value(menu.map(|menu|(menu,node)));
+                }
+                *chosen
+            })),
             on:click = move |event| {
                 let searching = !model.query.get_untracked().trim().is_empty();
                 let shift = event.modifiers.contains(Modifiers::SHIFT);
@@ -426,13 +433,13 @@ fn process_row(
             }
             {cpu_chart} }
             row(class = "metric charted") {
-            text(class:muted = move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.memory.tone == Tone::Muted))) {
+            text(class:memory_value = move || row.with(|value|value.as_ref().is_some_and(|(row,_)|row.memory.tone==Tone::Memory)),class:muted = move || row.with(|value| value.as_ref().is_some_and(|(row, _)| row.memory.tone == Tone::Muted))) {
                 {move || row.with(|value| value.as_ref().map(|(row, _)| row.memory.text.to_string()).unwrap_or_default())}
             }
             {memory_chart} }
-            row(class = "metric charted wide") { text {{move || row.with(|value| value.as_ref().map(|(row, _)| row.network.text.to_string()).unwrap_or_default())}}
+            row(class = "metric charted wide") { text(class:muted=move || row.with(|value|value.as_ref().is_some_and(|(row,_)|row.network.tone==Tone::Muted))) {{move || row.with(|value| value.as_ref().map(|(row, _)| row.network.text.to_string()).unwrap_or_default())}}
             {network_chart} }
-            row(class = "metric charted wide") { text {{move || row.with(|value| value.as_ref().map(|(row, _)| row.disk.text.to_string()).unwrap_or_default())}}
+            row(class = "metric charted wide") { text(class:muted=move || row.with(|value|value.as_ref().is_some_and(|(row,_)|row.disk.tone==Tone::Muted))) {{move || row.with(|value| value.as_ref().map(|(row, _)| row.disk.text.to_string()).unwrap_or_default())}}
             {disk_chart} }
             if move || !model.query.get().trim().is_empty() {
                 control(class = "disclosure", tabindex = Focus::Sequential, a11y:label = "Reveal in tree",
@@ -449,12 +456,25 @@ fn process_row(
     }
 }
 
+pub(super) fn finder_field(model: Model) -> impl IntoView {
+    let field = NodeRef::new();
+    let watch = zgui::reactive::RenderEffect::new(move |_| {
+        if field.get().is_some() {
+            field.focus();
+        }
+    });
+    StoredValue::new_local(watch);
+    view! {Input(node_ref=field,value=model.query,label="Find processes",placeholder="Find process or PID")}
+}
+
 pub(super) fn tone(tone: Tone) -> &'static str {
     match tone {
         Tone::Critical => "critical",
         Tone::Muted => "muted",
         Tone::Warn => "warning",
-        _ => "normal",
+        Tone::Idle => "idle-label",
+        Tone::Memory => "memory-value",
+        Tone::Primary | Tone::Good => "normal",
     }
 }
 
@@ -534,16 +554,18 @@ fn details_row(
     collapsed: RwSignal<Folds, LocalStorage>,
     detail_width: Memo<f32>,
 ) -> impl IntoView {
-    let full = folded.text();
+    let whole = folded.whole();
+    let age = whole.age.map(format::short_age).unwrap_or_default();
+    let cpu = whole.cpu.clone();
+    let memory = whole.memory.clone();
     let fold_key = StoredValue::new_local(folded.whole().key.clone());
     let can_unfold = folded.unfolded || !folded.through.is_empty();
-    let row = folded.row;
+    let row = folded.row.clone();
     let branch = row.expandable;
     let closed = !row.expanded;
     let toggle = StoredValue::new_local(row.key.clone());
     let inset = 20 + path.len() * 12 + usize::from(branch) * 18;
     let key = row.key;
-    let age = row.age.map(format::short_age).unwrap_or_default();
     view! {
         control(class = "detail-row", tabindex = Focus::Sequential,
             on:double_click = move |_| {
@@ -561,6 +583,10 @@ fn details_row(
                 if move || can_unfold {control(class="disclosure",tabindex=Focus::Sequential,a11y:label="Fold or unfold programs",on:click=move |event| {event.stop_propagation();collapsed.update(|folds| folds.unfold(fold_key.get_value()));}) {"…"}}
                 row(class="detail-clip") {text {{move || {
                     let room = ((detail_width.get() - inset as f32).max(0.0) / 8.0) as usize;
+                    let full = folded.label(room).into_iter().map(|piece| match piece {
+                        syswatch_core::folds::Piece::LeftOut(n) => format!("+{n} "),
+                        syswatch_core::folds::Piece::Names(spans) => spans.into_iter().map(|s|s.text).collect::<String>(),
+                    }).collect::<String>();
                     let length = full.chars().count();
                     if length <= room { full.clone() } else {
                         format!("…{}",full.chars().skip(length.saturating_sub(room.saturating_sub(1))).collect::<String>())
@@ -568,8 +594,8 @@ fn details_row(
                 }}}}
             }
             text(class = "detail-age muted") {{age}}
-            text(class = "detail-cpu", class = tone(row.cpu.tone)) {{row.cpu.text.into_owned()}}
-            text(class = "detail-memory", class = tone(row.memory.tone)) {{row.memory.text.into_owned()}}
+            text(class = "detail-cpu", class = tone(cpu.tone)) {{cpu.text.into_owned()}}
+            text(class = "detail-memory", class = tone(memory.tone)) {{memory.text.into_owned()}}
         }
     }
 }

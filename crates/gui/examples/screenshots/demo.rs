@@ -635,3 +635,11 @@ pub fn remote_sample(sample: &mut Snapshot, name: &str, number: usize, second: u
         process.cpu_pct *= 1. + number as f32;
     }
 }
+
+/// SSH configuration of the example computer.
+pub const SSH_CONFIG: &str = "Host web\n HostName 10.0.0.1\n User deploy\n\
+             Host db-primary db-replica\n HostName 10.0.1.4\n Port 2200\n\
+             Host bastion\n HostName bastion.example.com\n\
+             Host build-linux build-mac\n User ci\n\
+             Host pi\n HostName 192.168.1.20\n User pi\n\
+             Host gpu-01 gpu-02 gpu-03\n HostName gpu.example.com\n";

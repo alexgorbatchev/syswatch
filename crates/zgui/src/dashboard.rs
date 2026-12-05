@@ -296,6 +296,7 @@ pub fn row_chart(model: Model, key: RowKey, metric: Metric) -> impl IntoView {
                 let bars = model.chart_style.get().bar().map(|_| 1);
                 trace(cx, &first, bars, None, height, None, false);
                 if let Some(second) = second {
+                    centerline(cx, height);
                     trace(cx, &second, bars, None, height, None, true);
                 }
             });
@@ -588,13 +589,18 @@ fn card(model: Model, page: Page) -> impl IntoView {
                     false,
                 );
                 if let Some(series) = &reading.secondary {
+                    centerline(cx, half);
                     trace(
                         cx,
                         series,
                         bar_width,
                         pointer,
                         half,
-                        Some((0.89, 0.63, 0.34)),
+                        Some(if page == Page::Disk {
+                            (0.87, 0.57, 0.48)
+                        } else {
+                            (0.89, 0.63, 0.34)
+                        }),
                         true,
                     );
                 }
@@ -647,6 +653,15 @@ fn card(model: Model, page: Page) -> impl IntoView {
 
         }
     }
+}
+
+fn centerline(cx: &mut DrawCx, y: f64) {
+    let rect = Rect::new(0., y - 0.5, f64::from(cx.size.width.0), y + 0.5);
+    cx.scene.push(
+        ShapeBuilder::new(rect.to_path(0.1))
+            .fill(Brush::Inherited { alpha: 0.28 })
+            .build(),
+    );
 }
 
 pub(super) fn trace(

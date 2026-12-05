@@ -76,10 +76,13 @@ impl Page {
 
 #[derive(Clone, Copy)]
 struct Model {
+    row_menu: StoredValue<Option<(zgui_ui::context_menu::ContextMenuPlace, NodeRef)>, LocalStorage>,
+    fleet_keys: StoredValue<Option<fleet::FleetKeys>, LocalStorage>,
     monitor: RwSignal<Monitor, LocalStorage>,
     page: RwSignal<Page>,
     query: RwSignal<String, LocalStorage>,
     prompt: RwSignal<Option<syswatch_core::remote::askpass::Prompt>, LocalStorage>,
+    confirm_install: RwSignal<bool, LocalStorage>,
     installable: RwSignal<bool>,
     hosts: RwSignal<Vec<Host>, LocalStorage>,
     selected_host: RwSignal<Option<Host>, LocalStorage>,
@@ -88,6 +91,7 @@ struct Model {
     details_width: RwSignal<u32>,
     settings_open: RwSignal<bool, LocalStorage>,
     shortcuts: RwSignal<bool, LocalStorage>,
+    add_host: RwSignal<bool>,
     manage_hosts: RwSignal<bool, LocalStorage>,
     phone: RwSignal<bool, LocalStorage>,
     tree_scroll: NodeRef,
@@ -108,10 +112,13 @@ struct Model {
 impl Model {
     fn new(settings: Settings, synthetic: bool) -> Self {
         Self {
+            row_menu: StoredValue::new_local(None),
+            fleet_keys: StoredValue::new_local(None),
             monitor: RwSignal::new_local(Monitor::new(&settings)),
             page: RwSignal::new(Page::Overview),
             query: RwSignal::new_local(String::new()),
             prompt: RwSignal::new_local(None),
+            confirm_install: RwSignal::new_local(false),
             installable: RwSignal::new(false),
             hosts: RwSignal::new_local(Vec::new()),
             selected_host: RwSignal::new_local(None),
@@ -120,6 +127,7 @@ impl Model {
             details_width: RwSignal::new(settings.details_width.unwrap_or(360)),
             settings_open: RwSignal::new_local(false),
             shortcuts: RwSignal::new_local(false),
+            add_host: RwSignal::new(false),
             manage_hosts: RwSignal::new_local(false),
             phone: RwSignal::new_local(false),
             tree_scroll: NodeRef::new(),
@@ -149,6 +157,11 @@ impl Model {
         }
     }
 
+    fn open_hosts(self, add: bool) {
+        self.add_host.set(add);
+        self.manage_hosts.set(true);
+    }
+
     fn switch(self, host: Option<Host>) {
         if self.page.get_untracked() == Page::Fleet {
             self.page.set(Page::Overview);
@@ -158,6 +171,7 @@ impl Model {
 
     fn connect(self, host: Option<Host>, interactive: bool) {
         self.prompt.set(None);
+        self.confirm_install.set(false);
         self.installable.set(false);
         self.selected_host.set(host.clone());
         if self.page.get_untracked() == Page::Analysis {
@@ -185,7 +199,7 @@ impl Model {
                 }
                 Some("ci-runner-long-name") => {
                     self.status
-                        .set("Permission denied (publickey,password).".into());
+                        .set("deploy@10.0.0.4: Permission denied (publickey,password).".into());
                     return;
                 }
                 _ => {}
@@ -355,7 +369,8 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
         model.settings.with(|s| match s.theme {
             ThemePreference::Light => ColorScheme::Light,
             ThemePreference::Dark => ColorScheme::Dark,
-            _ => ColorScheme::System,
+            ThemePreference::System if synthetic => ColorScheme::Dark,
+            ThemePreference::System => ColorScheme::System,
         })
     });
     let window = use_window();
@@ -364,7 +379,20 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
         column(class = "window",
             tabindex = Focus::Sequential,
             on:key_down = move |event| {
-                if model.phone.get_untracked() || model.manage_hosts.get_untracked() || model.settings_open.get_untracked() || model.shortcuts.get_untracked() || model.prompt.with_untracked(Option::is_some) {return;}
+                if model.confirm_install.get_untracked() || model.phone.get_untracked() || model.manage_hosts.get_untracked() || model.settings_open.get_untracked() || model.shortcuts.get_untracked() || model.prompt.with_untracked(Option::is_some) {return;}
+                if event.key.as_str()==Some("F10") && event.modifiers==Modifiers::SHIFT && matches!(model.page.get_untracked(),Page::Fleet|Page::Overview|Page::Processes) {
+                    if let Some((menu,node))=model.row_menu.get_value() {
+                        if let Some(bounds)=node.window_bounds() {
+                            use zgui::geom::{CssPx,Point};
+                            let scale=node.scale();
+                            menu.open_at(Point::new(CssPx(bounds.origin.x.0/scale+32.),CssPx((bounds.origin.y.0+bounds.size.height.0)/scale)));
+                            event.prevent_default();event.stop_propagation();return;
+                        }
+                    }
+                }
+                if model.page.get_untracked()==Page::Fleet && event.key.as_str().is_some_and(|key|model.fleet_keys.with_value(|handler|handler.as_ref().is_some_and(|run|run(key,event.modifiers)))) {
+                    event.prevent_default();event.stop_propagation();return;
+                }
                 if model.finder.get_untracked() {
                     if event.key==Key::Named(NamedKey::Escape) {model.query.set(String::new());model.finder.set(false);}
                     return;
@@ -375,7 +403,7 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
                 if event.modifiers==secondary {
                     match event.key.as_str() {
                         Some(",")=>model.settings_open.set(true),
-                        Some("n")=>model.manage_hosts.set(true),
+                        Some("n")=>model.open_hosts(true),
                         Some("f")=>{if !list && model.page.get_untracked()!=Page::Fleet {model.page.set(Page::Processes);}model.finder.set(true);},
                         Some("w"|"q")=>window.close(),
                         Some(key @ ("u"|"d")) if list =>model.monitor.update(|m|m.page_rows(key=="d",(rows/2).max(1))),
@@ -414,7 +442,7 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
                 event.stop_propagation();
             },
             class:light = move || model.settings.with(|settings| settings.theme == ThemePreference::Light),
-            class:dark = move || model.settings.with(|settings| settings.theme == ThemePreference::Dark)) {
+            class:dark = move || model.settings.with(|settings| settings.theme == ThemePreference::Dark || (model.synthetic && settings.theme == ThemePreference::System))) {
             {toolbar::toolbar(model)}
             {dashboard::dashboard(model)}
             if move || matches!(model.page.get(), Page::Overview | Page::Processes) {
@@ -435,31 +463,31 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
 
 fn settings_view(model: Model) -> impl IntoView {
     view! {
-        Dialog(open=model.settings_open) { DialogContent(class="syswatch-dialog",dismiss_control=false) { column(class="settings-panel", class:light=move || model.settings.with(|s| s.theme == ThemePreference::Light), class:dark=move || model.settings.with(|s| s.theme == ThemePreference::Dark)) {
+        Dialog(open=model.settings_open) { DialogContent(class="syswatch-dialog",dismiss_control=false) { column(class="settings-panel", class:light=move || model.settings.with(|s| s.theme == ThemePreference::Light), class:dark=move || model.settings.with(|s| s.theme == ThemePreference::Dark || (model.synthetic && s.theme == ThemePreference::System))) {
             text(class = "title") {"Settings"}
             text(class="muted") {{if model.synthetic {"~/.config/syswatch/settings.json".into()}else{SettingsFile::of_user().map(|f|f.path().display().to_string()).unwrap_or_default()}}}
             row(class = "toolbar") {
                 text {"Theme"} spacer() {}
-                {theme_button(model, "System", ThemePreference::System)}
+                row(class="segments") {{theme_button(model, "System", ThemePreference::System)}
                 {theme_button(model, "Light", ThemePreference::Light)}
-                {theme_button(model, "Dark", ThemePreference::Dark)}
+                {theme_button(model, "Dark", ThemePreference::Dark)}}
             }
             row(class = "toolbar") {
                 text {"Charts"} spacer() {}
-                {chart_button(model, "Lines", ChartStyle::Lines)}
+                row(class="segments") {{chart_button(model, "Lines", ChartStyle::Lines)}
                 {chart_button(model, "3 px bars", ChartStyle::Bars3)}
-                {chart_button(model, "5 px bars", ChartStyle::Bars5)}
+                {chart_button(model, "5 px bars", ChartStyle::Bars5)}}
             }
             text(class="title") {"History for looking back"}
             row(class="toolbar") {text {"Keep"} spacer()
-                for value in move || HistorySettings::KEEP, key=|value: &u64| *value {
-                    {history_button(model,value,true)}
+                row(class="segments") {for value in move || HistorySettings::KEEP, key=|value: &u64| *value {
+                    {history_button(model,value,true)}}
                 }
             }
             if move || model.settings.with(|s| s.history.keep_secs > 0) {
                 row(class="toolbar") {text {"Record every"} spacer()
-                    for value in move || HistorySettings::EVERY, key=|value: &u64| *value {
-                        {history_button(model,value,false)}
+                    row(class="segments") {for value in move || HistorySettings::EVERY, key=|value: &u64| *value {
+                        {history_button(model,value,false)}}
                     }
                 }
             }
@@ -513,10 +541,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .is_some_and(|arg| arg == "--demo");
     let settings = if synthetic {
-        Settings {
-            theme: ThemePreference::Dark,
-            ..Settings::default()
-        }
+        Settings::default()
     } else {
         SettingsFile::of_user()
             .and_then(|file| file.load().ok())
