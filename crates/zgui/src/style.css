@@ -156,8 +156,6 @@
 }
 
 
-.detail-clip { overflow: hidden; justify-content: flex-end; }
-.detail-clip text { flex: none; min-width: 100%; }
 
 /* Share tracks across headings, search results and tree rows, including the reveal action. */
 .section-grid, .headings, .process-row {
@@ -202,14 +200,12 @@
 .detail-age, .detail-cpu, .detail-memory { border-left: 1px solid var(--line); padding-inline: 3px; align-content: center; }
 .detail-age { flex-basis: 58px; }
 .detail-cpu { flex-basis: 54px; }
-.detail-clip { min-width: 0; }
 .detail-name .guide { width: 12px; }
 .detail-name .stem, .detail-name .arm { left: 6px; }
 .detail-name .arm { width: 6px; }
 
 
 .kind { align-items: center; gap: 4px; }
-.detail-clip { flex: 1 1 0; }
 .column-help, .header-tip { background: var(--panel); color: var(--text); }
 .column-help { border: 1px solid var(--line); border-radius: 4px; }
 
@@ -390,7 +386,7 @@
 .readouts .reading { flex: 0 0 120px; min-width: 120px; }
 .subsystem-readings.memory .free .capacity-meter { color: var(--muted); }
 .branch-name > .icon { width: 18px; margin-right: 5px; }
-.detail-name > .icon { width: 13px; margin-right: 2px; }
+.detail-name > .icon { width: 16px; margin-right: 3px; }
 .detail-age { flex-basis: 49px; }
 .detail-cpu { flex-basis: 44px; }
 .process-row .row-spark { opacity: 0.55; }

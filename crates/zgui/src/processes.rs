@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::state::guide_paths;
 use syswatch_core::finder;
-use syswatch_core::folds::{Folded, Folds};
+use syswatch_core::folds::{Folded, Folds, Piece};
 use syswatch_core::format;
 use syswatch_core::order::Sort;
 use syswatch_core::process_tree::RowKey;
@@ -719,8 +719,17 @@ fn details_row(
     let label = NodeRef::new();
     let size = label.observe_content_size();
     let scale = use_window().scale();
-    let room = Memo::new(move |_| (size.get().width.0 / scale.get() / 7.3) as usize);
-    let pieces = Memo::new(move |_| folded.label(room.get()));
+    let room = Memo::new(move |_| (size.get().width.0 / scale.get() / 7.8) as usize);
+    let pieces = Memo::new(move |_| {
+        let room = room.get();
+        let mut pieces = folded.label(room);
+        let with_button = can_unfold && !syswatch_core::folds::left_out(&pieces);
+        fit_detail_label(
+            &mut pieces,
+            room.saturating_sub(if with_button { 2 } else { 0 }),
+        );
+        pieces
+    });
     let show_fold = move || {
         can_unfold
             && !pieces.with(|p| {
@@ -758,6 +767,35 @@ fn details_row(
     }
 }
 
+/// Keep folded controls and suffixes visible when a path exceeds its cell.
+fn fit_detail_label(pieces: &mut [Piece], room: usize) {
+    let width = syswatch_core::folds::width(pieces);
+    if width <= room || pieces.is_empty() {
+        return;
+    }
+    let cut = if matches!(pieces[0], Piece::LeftOut(_)) {
+        pieces.len() - 1
+    } else {
+        0
+    };
+    let Piece::Names(spans) = &mut pieces[cut] else {
+        return;
+    };
+    let mut skip = width - room + 1;
+    for span in spans.iter_mut() {
+        let count = span.text.chars().count();
+        if skip < count {
+            span.text = format!("…{}", span.text.chars().skip(skip).collect::<String>()).into();
+            return;
+        }
+        skip -= count;
+        span.text = "".into();
+    }
+    if let Some(span) = spans.last_mut() {
+        span.text = "…".into();
+    }
+}
+
 fn label_span((span, marked): (syswatch_core::procs::Span, bool)) -> impl IntoView {
     view! { text(class = tone(span.tone), class:matched = marked) {{span.text.into_owned()}} }
 }
@@ -784,4 +822,29 @@ pub(super) fn splitter(model: Model, pane: NodeRef) -> impl IntoView {
         },
         on:pointer_cancel=move |e| {drag.set(None);e.release_pointer();}
     ) {}}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use syswatch_core::procs::Span;
+
+    #[test]
+    fn narrow_folded_label_preserves_count_and_end_of_path() {
+        let mut pieces = [
+            Piece::LeftOut(4),
+            Piece::Names(vec![Span {
+                text: "checkout/storefront".into(),
+                tone: Tone::Idle,
+            }]),
+        ];
+        let room = syswatch_core::folds::width(&pieces[..1]) + 11;
+        fit_detail_label(&mut pieces, room);
+        assert_eq!(pieces[0], Piece::LeftOut(4));
+        let Piece::Names(spans) = &pieces[1] else {
+            panic!()
+        };
+        assert_eq!(spans[0].text, "…storefront");
+        assert_eq!(spans[0].tone, Tone::Idle);
+    }
 }
