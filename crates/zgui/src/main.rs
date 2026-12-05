@@ -496,13 +496,19 @@ fn window(settings: Settings, synthetic: bool) -> impl IntoView {
                 let secondary=if cfg!(target_os="macos"){Modifiers::META}else{Modifiers::CONTROL};
                 let list=matches!(model.page.get_untracked(),Page::Processes|Page::Overview);
                 let rows=model.tree_scroll.bounds().map_or(1,|b|(b.size.height.0/model.tree_scroll.scale()/27.).floor().max(1.) as usize);
+                if list && event.modifiers==Modifiers::CONTROL && matches!(event.key.as_str(),Some("u"|"d")) {
+                    model.monitor.update(|m|m.page_rows(event.key.as_str()==Some("d"),(rows/2).max(1)));
+                    event.prevent_default();event.stop_propagation();return;
+                }
                 if event.modifiers==secondary {
                     match event.key.as_str() {
                         Some(",")=>model.settings_open.set(true),
                         Some("n")=>model.open_hosts(true),
                         Some("f")=>{if !list && model.page.get_untracked()!=Page::Fleet {model.page.set(Page::Processes);}model.finder.set(true);},
                         Some("w"|"q")=>window.close(),
-                        Some(key @ ("u"|"d")) if list =>model.monitor.update(|m|m.page_rows(key=="d",(rows/2).max(1))),
+                        Some("m")=>window.minimize(),
+                        Some("0")=>model.page.set(Page::Fleet),
+                        Some(key @ ("1"|"2"|"3"|"4"|"5"|"6"))=>model.page.set(Page::NAVIGATION[(key.as_bytes()[0]-b'1') as usize]),
                         _=>return,
                     }
                     event.prevent_default();event.stop_propagation();return;

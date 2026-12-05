@@ -121,14 +121,22 @@ pub fn toolbar(model: Model) -> impl IntoView {
         {crate::hosts::dialog(model, hosts, manage)}
         Dialog(open=help) {DialogContent(class="syswatch-dialog",dismiss_control=false) {column(class="settings-panel shortcuts-panel",class:dark=move ||model.dark(),class:light=move ||model.light()) {
             text(class="title") {"Keyboard shortcuts"}
-            for entry in move || [
-                ("Show host view","1 – 6"),("Show all hosts","0"),("Back to now, hide details, or go to Overview","Esc"),
-                ("Look at an earlier or later moment","[   ]"),("Pause or resume","P"),("Find processes","/"),
-                ("Select a process","↑ ↓ or K J"),("Extend selection","Shift ↑ ↓"),("Select a screenful away","Page Up / Page Down"),("Select half a screen away","Ctrl U / Ctrl D"),("Select the first row","Home / G G"),("Select the last row","End / Shift G"),("Expand or collapse","Enter"),("Expand / collapse branch","→ ← or L H"),("Expand all","Alt →"),("Collapse all","Alt ←"),("Open the row’s menu","Shift F10"),("Add a host","Ctrl / Cmd N"),("Settings","Ctrl / Cmd ,"),("Close the window","Ctrl / Cmd W"),("Quit","Ctrl / Cmd Q"),("Show these shortcuts","?")
-            ],key=|e:&(&str,&str)|e.0 {
-                row {text(class="muted") {{entry.0}} spacer() text(class="shortcut-key") {{entry.1}}}
-            }
-            row {spacer() control(class="button active",on:click=move |_|help.set(false)) {"Done"}}
+            {syswatch_core::shortcuts::SHORTCUTS.iter().map(|group| view!{
+                column(class="shortcut-group") {
+                    {group.iter().map(|(keys,action)|view!{row(class="shortcut-row") {
+                        text(class="muted") {{*action}} spacer {}
+                        {keys.iter().enumerate().map(|(i,key)|view!{row(class="shortcut-combo"){
+                            if move || i>0 {text(class="muted") {"or"}}
+                            {key.split('-').map(|part|view!{text(class="shortcut-key") {{match part {
+                                "secondary" if cfg!(target_os="macos")=>"Cmd".into(),"secondary"|"ctrl"=>"Ctrl".into(),"shift"=>"Shift".into(),"alt"=>"Alt".into(),
+                                "escape"=>"Esc".into(),"left"=>"←".into(),"right"=>"→".into(),"up"=>"↑".into(),"down"=>"↓".into(),"pageup"=>"Page ↑".into(),"pagedown"=>"Page ↓".into(),
+                                _=>part.to_uppercase()
+                            }}}}).collect::<Vec<_>>()}
+                        }}).collect::<Vec<_>>()}
+                    }}).collect::<Vec<_>>()}
+                }
+            }).collect::<Vec<_>>()}
+            row {spacer() control(class="button settings-done",on:click=move |_|help.set(false)) {"Done"}}
         }}}
         if move || history.get() || model.paused.get() {
             row(class="history-strip") {

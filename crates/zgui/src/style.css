@@ -417,3 +417,7 @@
 .detail-head, .detail-row { display: grid; grid-template-columns: minmax(0, 1fr) 41px 40px 68px; width: 100%; }
 .fleet-label { flex: 0 1 auto; min-width: 0; justify-content: flex-end; overflow: hidden; }
 .fleet-label-spans, .fleet-label-spans text { flex: none; white-space: nowrap; }
+
+.shortcut-group { gap: 6px; }
+.shortcut-row, .shortcut-combo { align-items: center; gap: 4px; }
+.shortcut-key { padding: 1px 3px; font-size: 11px; }
