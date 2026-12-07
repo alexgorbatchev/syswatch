@@ -1350,6 +1350,9 @@ Inter-|   Receive                                                |  Transmit
     #[cfg(target_os = "linux")]
     #[test]
     fn a_halted_process_is_shown_as_stopped() {
+        use crate::collect::procfs::Stat;
+        use std::time::Duration;
+
         let child = Ended(
             std::process::Command::new("sleep")
                 .arg("30")
@@ -1357,21 +1360,31 @@ Inter-|   Receive                                                |  Transmit
                 .unwrap(),
         );
         let pid = child.0.id();
+        let stat_path = format!("/proc/{pid}/stat");
+        let wait_for_state = |expected| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let bytes = std::fs::read(&stat_path).unwrap();
+                let state = Stat::read(pid, &bytes).unwrap().state;
+                if state == expected {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "child stayed in state {state} while waiting for {expected}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+
         let mut collector = Collector::new(1000, Probes::PROCESSES);
+        // The child can still be loading after spawn returns.
+        wait_for_state('S');
         assert_eq!(row(&mut collector, pid).state, 'S');
         // SAFETY: kill takes no pointers, and the child is this test's own.
         assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGSTOP) }, 0);
-        let from = Instant::now();
-        let stopped = || {
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
-            stat.rsplit_once(") ")
-                .is_some_and(|(_, rest)| rest.starts_with('T'))
-        };
-        while !stopped() {
-            assert!(from.elapsed() < std::time::Duration::from_secs(10));
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        let later = Instant::now() + std::time::Duration::from_secs(3);
+        wait_for_state('T');
+        let later = Instant::now() + Duration::from_secs(3);
         let sample = collector.sample_at(later);
         let row = sample.procs.iter().find(|process| process.pid == pid);
         assert_eq!(row.unwrap().state, 'T');
