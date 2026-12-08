@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-04 19:27
+last_modified: 2026-12-08 11:41
 status: current
 ---
 
@@ -8,6 +8,10 @@ status: current
 
 For people using the SysWatch app or the `syswatch` command who need the exact
 rules behind what is shown. [Back to the README](../README.md).
+
+## Installation on Apple Silicon
+
+Open the signed and notarized disk image from the [latest release](https://github.com/alexgorbatchev/syswatch/releases/latest) and drag SysWatch to Applications.
 
 ## The window
 
