@@ -26,7 +26,8 @@ over SSH, with their own commands or with a copy of the CLI.
 - Find where idle CPU goes, on Linux: read `scripts/profile/AGENTS.md` first.
 - Render the app's states to PNG without a display using `gpui-screenshots`, of a made-up computer:
   `just gui screenshots capture <directory> [state ...]` (`list` prints states,
-  `live <state>` opens a window); `just snaps` renews those in the README.
+  `live <state>` opens a window); `just snaps` renews those in the README,
+  where each `docs/images/<state>.png` names the state it shows.
   `just gui screenshots-live capture <directory> [state ...]` shows this computer,
   for nobody else to see.
 - The phone app and pairing: `just mobile test [name]`; its screens of made-up hosts:

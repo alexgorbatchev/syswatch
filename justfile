@@ -60,9 +60,9 @@ idle-memory: gui::build
 idle-memory: gui::build
     python3 -I scripts/profile/measure.py --mode plain --isolate-env --warmup 60 --duration 40 --interval 1 --memmap --max-rss 100MB -- bin/syswatch-gui
 
-# Take the pictures of a made-up computer that the README shows
+# Renew the pictures of a made-up computer that the README shows, one per docs/images/<state>.png it names
 snaps:
-    just gui screenshots capture "{{ justfile_directory() }}/docs/images" overview processes-light kill-tooltip all-hosts-wide
+    scripts/snaps.sh
 
 # Validate without modifying files
 check: fmt-check lint test profile

@@ -16,9 +16,7 @@
 
 ![The process list with a repository's checkouts opened, and the details of one](docs/images/processes-light.png)
 
-![A folder's menu, with what each signal means](docs/images/kill-tooltip.png)
-
-![All hosts: a tile for each computer over the work of them all](docs/images/all-hosts-wide.png)
+![All hosts: a tile for each computer over the work of them all, with a repository opened by host](docs/images/all-hosts.png)
 
 # How It Works
 
