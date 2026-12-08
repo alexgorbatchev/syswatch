@@ -48,8 +48,10 @@ add_hosts() {
 
 case "$target" in
   *-apple-darwin)
-    archive="syswatch-app-macos-$arch-$version.tar.gz"
-    contents="$stage/SysWatch.app/Contents"
+    name="syswatch-app-macos-$arch-$version"
+    archive="$name.tar.gz"
+    bundle="$stage/volume/SysWatch.app"
+    contents="$bundle/Contents"
     mkdir -p "$contents/MacOS" "$contents/Resources" "$stage/syswatch.iconset"
     cp "$binary" "$contents/MacOS/"
     add_sessions darwin "$contents/MacOS/syswatch-agent-sessions"
@@ -70,9 +72,11 @@ case "$target" in
     iconutil -c icns "$stage/syswatch.iconset" -o "$contents/Resources/syswatch.icns"
     add_hosts "$contents/Resources/hosts"
     # Ad hoc: there is no Apple developer identity to sign with.
-    codesign --force --sign - "$stage/SysWatch.app"
-    codesign --verify --strict "$stage/SysWatch.app"
-    tar czf "dist/$archive" -C "$stage" SysWatch.app
+    codesign --force --sign - "$bundle"
+    codesign --verify --strict "$bundle"
+    tar czf "dist/$archive" -C "$stage/volume" SysWatch.app
+    ln -s /Applications "$stage/volume/Applications"
+    hdiutil create -ov -volname SysWatch -srcfolder "$stage/volume" -format UDZO "dist/$name.dmg"
     ;;
   *-linux-gnu)
     name="syswatch-app-linux-$arch-$version"

@@ -227,7 +227,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.dmg
           if-no-files-found: error
           retention-days: 7
 
@@ -307,7 +309,7 @@ jobs:
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum *.tar.gz > SHA256SUMS
+        run: sha256sum *.tar.gz *.dmg > SHA256SUMS
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -317,4 +319,5 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/*.tar.gz
+            dist/*.dmg
             dist/SHA256SUMS
