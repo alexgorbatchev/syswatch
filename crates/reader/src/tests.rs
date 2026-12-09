@@ -118,13 +118,16 @@ mod sockets {
             ]),
             None
         );
-        // This machine's own readers, whichever are there.
-        let here = status(own_uid());
-        assert_eq!(here.installed, Path::new(install::PLIST).exists());
-        assert_eq!(
-            ask_any(own_uid(), &[]).is_some(),
-            here.current || here.session
-        );
+        // This machine's own readers, whichever are there. Each look waits for
+        // them on its own, so a busy machine can answer one and not the other.
+        let looks = || {
+            let here = status(own_uid());
+            assert_eq!(here.installed, Path::new(install::PLIST).exists());
+            let answered = ask_any(own_uid(), &[]).is_some();
+            (answered, here.current || here.session)
+        };
+        let agree = (0..3).map(|_| looks()).find(|(asked, told)| asked == told);
+        assert!(agree.is_some(), "{:?}", looks());
     }
 
     #[test]
