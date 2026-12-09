@@ -168,6 +168,8 @@ impl Measured {
             self.processes = (Some(now), list);
             self.began = began;
             self.find_repositories(now, host)?;
+            // A host that is slow to list them is not asked again at once.
+            self.processes.0 = Some(Instant::now());
         }
         snap.disks.clone_from(&self.disks.1);
         snap.procs.clone_from(&self.processes.1);

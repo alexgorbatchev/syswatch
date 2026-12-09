@@ -113,15 +113,22 @@ fn commands_tell_what_the_collector_does() {
         Measured::start(system(), "arch", &mut here, Duration::from_millis(200)).unwrap();
     let mut collector = Collector::new(1000, Probes::APP);
     std::thread::sleep(Duration::from_secs(1));
+    let started = std::time::Instant::now();
     let shell = measured.snapshot(&mut here).unwrap();
     let local = collector.sample();
+    // A busy machine takes a while between the two.
+    let apart = started.elapsed().as_secs() + 5;
 
     assert_eq!(shell.host.hostname, local.host.hostname);
     assert_eq!(shell.host.cpu_cores, local.host.cpu_cores);
     assert_eq!(shell.host.home, local.host.home);
     // A machine may not tell what it runs.
     assert!(shell.host.os.ends_with("arch"), "{}", shell.host.os);
-    assert!(shell.host.uptime_secs.abs_diff(local.host.uptime_secs) <= 5);
+    let uptimes = (shell.host.uptime_secs, local.host.uptime_secs);
+    assert!(
+        uptimes.0.abs_diff(uptimes.1) <= apart,
+        "{uptimes:?} {apart}"
+    );
     let (there, here_total) = (shell.mem.total_bytes, local.mem.total_bytes);
     if system() == System::Linux {
         // A virtual machine can gain or lose usable RAM between these live reads.
@@ -223,6 +230,29 @@ fn what_changes_slowly_is_asked_rarely() {
     measured.snapshot(&mut here).unwrap();
     here.asked.clear();
     measured.snapshot(&mut here).unwrap();
+    assert_eq!(here.asked, ["system"]);
+}
+
+/// A host that takes as long to list its processes as they are kept.
+struct Slow<'a>(&'a mut Here);
+
+impl Asks for Slow<'_> {
+    fn ask(&mut self, request: &str) -> std::io::Result<Answer> {
+        let answer = self.0.ask(request);
+        if request == "processes" {
+            std::thread::sleep(super::PROCESSES);
+        }
+        answer
+    }
+}
+
+#[test]
+fn processes_are_kept_from_when_they_were_listed() {
+    let mut here = Here::new("sh");
+    let mut measured = Measured::start(system(), "", &mut here, Duration::ZERO).unwrap();
+    measured.snapshot(&mut Slow(&mut here)).unwrap();
+    here.asked.clear();
+    measured.snapshot(&mut Slow(&mut here)).unwrap();
     assert_eq!(here.asked, ["system"]);
 }
 
