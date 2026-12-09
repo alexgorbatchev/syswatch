@@ -331,7 +331,8 @@ eval "$last_word""#;
         fs::write(home.path().join(".ssh"), "").unwrap();
         let sign_in = SignIn::new(KEY, "Pixel 7").unwrap();
         let why = authorize_here(home.path(), &sign_in).unwrap_err();
-        assert!(why.contains(".ssh"), "{why}");
+        // Each system words it its own way, without the path.
+        assert!(why.starts_with("mkdir"), "{why}");
     }
 
     #[test]
