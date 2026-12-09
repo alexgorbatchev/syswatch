@@ -69,3 +69,15 @@ check: fmt-check lint test profile
 
 # Build release binaries into bin/
 build: terminal::build gui::build
+
+# Build and test every release asset into dist/release/<version>/, Linux ones through Docker
+release-build:
+    bash scripts/release/build.sh
+
+# Sign and notarize the Apple Silicon app and its disk image
+release-sign:
+    bash scripts/release/sign-mac.sh
+
+# Put the built release on GitHub as a draft with these notes, and verify what it serves
+release-upload notes:
+    bash scripts/release/upload.sh {{ notes }}

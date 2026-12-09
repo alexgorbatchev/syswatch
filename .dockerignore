@@ -1,0 +1,11 @@
+# Only sources reach release builds.
+.git
+target
+bin
+dist
+.tmp
+.cache
+.state
+.workspaces
+scripts/profile/probes/target
+**/.DS_Store

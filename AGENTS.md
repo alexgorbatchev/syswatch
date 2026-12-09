@@ -38,6 +38,9 @@ over SSH, with their own commands or with a copy of the CLI.
   emulator. Debug builds crash in emulators.
 - Build into `bin/`: `just build`. Package the app into `dist/`:
   `just gui package [target]`; `scripts/smoke-app.sh` launches a package.
+- Releases are built, signed and uploaded from an Apple Silicon Mac, Linux through
+  Docker: `just release-build`, `just release-sign`, `just release-upload <notes>`,
+  as `docs/RELEASING.md` describes. GitHub Actions only runs CI.
 - On Linux run GUI cargo commands through `just`: its recipes find libraries
   whose `-dev` packages are not installed.
 
