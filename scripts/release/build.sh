@@ -86,13 +86,6 @@ cp "$work/commands-arm64/syswatch-aarch64-unknown-linux-musl" "$hosts/syswatch-l
 cp target/x86_64-apple-darwin/release/syswatch "$hosts/syswatch-macos-x86_64"
 cp target/aarch64-apple-darwin/release/syswatch "$hosts/syswatch-macos-aarch64"
 
-step "Packaging and launching the app for Linux"
-linux "$(docker context show)" linux/arm64 app "$work/app-arm64" --build-context "hosts=$hosts"
-linux "$amd64_context" linux/amd64 app "$work/app-amd64" --build-context "hosts=$hosts"
-cp "$work"/app-*/*.tar.gz "$out/"
-mkdir -p "$out/launch"
-cp "$work"/app-*/launch-*.png "$out/launch/"
-
 step "Packaging the app for macOS"
 (cd crates/gui/sessions && go test -mod=readonly ./...)
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
@@ -100,9 +93,17 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
   cp "dist/syswatch-app-macos-${target%%-*}-$version.tar.gz" "$out/"
 done
 
+# Before the long Linux builds, while someone is likely still at the screen.
 step "Launching the app for macOS"
+mkdir -p "$out/launch"
 bash scripts/smoke-app.sh "$out/syswatch-app-macos-aarch64-$version.tar.gz" \
   "$out/launch/launch-syswatch-app-macos-aarch64-$version.png"
+
+step "Packaging and launching the app for Linux"
+linux "$(docker context show)" linux/arm64 app "$work/app-arm64" --build-context "hosts=$hosts"
+linux "$amd64_context" linux/amd64 app "$work/app-amd64" --build-context "hosts=$hosts"
+cp "$work"/app-*/*.tar.gz "$out/"
+cp "$work"/app-*/launch-*.png "$out/launch/"
 
 expected=(
   syswatch-linux-x86_64 syswatch-linux-aarch64 syswatch-linux-x86_64-static

@@ -41,9 +41,11 @@ crates.io and upstream's Homebrew tap are not publication destinations.
    0.16.0'`, and push the tag. Never replace an existing tag.
 3. `just release-build` checks formatting, Clippy and tests on macOS and in a
    linux/arm64 container, builds every archive into `dist/release/<version>/`,
-   runs each command it can, and launches each Linux app on a virtual display
-   and the Apple Silicon app here. Their screenshots go to `launch/` there;
-   look at them. The x86_64 macOS app is built but not launched.
+   runs each command it can, and launches the Apple Silicon app here, early,
+   and each Linux app on a virtual display. Keep the screen unlocked until the
+   macOS launch is done; emulated x86_64 Linux builds take about an hour.
+   Launch screenshots go to `launch/` there; look at them. The x86_64 macOS
+   app is built but not launched.
 4. `SIGNING_IDENTITY=<Developer ID Application> just release-sign` signs the
    Apple Silicon app inside out with the hardened runtime, notarizes and
    staples it, then does the same for its disk image, and checks both with
