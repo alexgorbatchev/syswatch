@@ -362,6 +362,23 @@ fn a_machine_that_says_nothing_shows_nothing() {
 }
 
 #[test]
+fn pressure_is_told_only_where_the_machine_has_it() {
+    let system = |pressure: &'static str| {
+        let sections = ["pressure cpu", "pressure memory", "pressure io"]
+            .into_iter()
+            .map(|title| (title, pressure))
+            .collect();
+        let mut host = Canned(vec![("system", sections)]);
+        let mut measured = Measured::start(System::Linux, "", &mut host, Duration::ZERO).unwrap();
+        measured.snapshot(&mut host).unwrap().pressure
+    };
+    // A missing file leaves only the line its section began on.
+    assert!(system("\n").is_none());
+    let told = system("some avg10=1.50 avg60=0 avg300=0 total=1\n").unwrap();
+    assert_eq!(told.cpu_some, 1.5);
+}
+
+#[test]
 fn headers_a_process_made_up_are_not_believed() {
     let id = "a1".repeat(32);
     let cgroup: &'static str = format!("0::/docker/{id}\n").leak();

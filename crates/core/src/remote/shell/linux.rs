@@ -47,7 +47,7 @@ impl Counters {
         snap.disk_io = rates.disk(disk_bytes(&answer.get("diskstats")), dt);
         let pressure = |resource: &str| {
             let text = answer.get(&format!("pressure {resource}")).into_owned();
-            (!text.is_empty()).then(|| parse_psi_avg10(&text))
+            (!text.trim().is_empty()).then(|| parse_psi_avg10(&text))
         };
         if let (Some(cpu), Some(mem), Some(io)) =
             (pressure("cpu"), pressure("memory"), pressure("io"))
