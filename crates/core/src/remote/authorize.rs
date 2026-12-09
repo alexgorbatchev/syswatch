@@ -1,6 +1,8 @@
 //! Letting another device sign in to a host.
 
 use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -116,13 +118,46 @@ pub fn authorize(
     }
 }
 
-fn let_in(ssh: &Ssh, host: &Host, sign_in: &SignIn, leads: bool) -> Result<Authorized, String> {
-    let token = "@@syswatch";
-    let script = format!(
-        "token={token}\nblob='{}'\nline='{}'\n{SCRIPT}",
+/// What the lines it prints begin with.
+const TOKEN: &str = "@@syswatch";
+
+fn script(sign_in: &SignIn, leads: bool) -> String {
+    format!(
+        "token={TOKEN}\nblob='{}'\nline='{}'\n{SCRIPT}",
         sign_in.blob,
         sign_in.line(leads)
-    );
+    )
+}
+
+/// What became of it, by what the script said and what went wrong.
+fn outcome(said: &str, problems: &str) -> Result<Authorized, String> {
+    let mark = |line: &str| line.strip_prefix(TOKEN).map(|rest| rest.trim().to_owned());
+    match said.lines().find_map(mark).as_deref() {
+        Some("added") => Ok(Authorized::Added),
+        Some("known") => Ok(Authorized::Known),
+        _ => Err(match problems.lines().last().map(shortened) {
+            Some(problem) if !problem.is_empty() => problem,
+            _ => "It did not take the key".into(),
+        }),
+    }
+}
+
+/// Let a device sign in to this computer, as the user whose home is `home`. It leads
+/// nowhere else.
+pub fn authorize_here(home: &Path, sign_in: &SignIn) -> Result<Authorized, String> {
+    let told = Command::new("sh")
+        .arg("-c")
+        .arg(script(sign_in, false))
+        .env("HOME", home)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run sh: {error}"))?;
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    outcome(&text(&told.stdout), &text(&told.stderr))
+}
+
+fn let_in(ssh: &Ssh, host: &Host, sign_in: &SignIn, leads: bool) -> Result<Authorized, String> {
+    let script = script(sign_in, leads);
     let child = spawn(ssh, host, None).map_err(|error| error.to_string())?;
     let Carrier {
         mut input,
@@ -149,15 +184,7 @@ fn let_in(ssh: &Ssh, host: &Host, sign_in: &SignIn, leads: bool) -> Result<Autho
     way.end();
     way.wait();
     drop(done);
-    let mark = |line: &str| line.strip_prefix(token).map(|rest| rest.trim().to_owned());
-    match said.lines().find_map(mark).as_deref() {
-        Some("added") => Ok(Authorized::Added),
-        Some("known") => Ok(Authorized::Known),
-        _ => Err(match problems.lines().last().map(shortened) {
-            Some(problem) if !problem.is_empty() => problem,
-            _ => "It did not take the key".into(),
-        }),
-    }
+    outcome(&said, &problems)
 }
 
 fn read(from: Box<dyn Read + Send>) -> String {
@@ -281,6 +308,30 @@ eval "$last_word""#;
         });
         assert_eq!(told, 1);
         assert!(!programs.path().join("home-two").exists());
+    }
+
+    #[test]
+    fn this_computer_lets_a_key_in_once() {
+        let home = tempfile::tempdir().unwrap();
+        let sign_in = SignIn::new(KEY, "Pixel 7").unwrap();
+        assert_eq!(authorize_here(home.path(), &sign_in), Ok(Authorized::Added));
+        assert_eq!(authorize_here(home.path(), &sign_in), Ok(Authorized::Known));
+        let keys = home.path().join(".ssh/authorized_keys");
+        let line = "restrict ssh-ed25519 AAAAC3NzaC1lZDI1+/= syswatch-Pixel-7\n";
+        assert_eq!(fs::read_to_string(&keys).unwrap(), line);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&keys).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn this_computer_says_why_it_did_not() {
+        let home = tempfile::tempdir().unwrap();
+        // Where .ssh cannot be a directory.
+        fs::write(home.path().join(".ssh"), "").unwrap();
+        let sign_in = SignIn::new(KEY, "Pixel 7").unwrap();
+        let why = authorize_here(home.path(), &sign_in).unwrap_err();
+        assert!(why.contains(".ssh"), "{why}");
     }
 
     #[test]

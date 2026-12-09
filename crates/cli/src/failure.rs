@@ -49,3 +49,9 @@ impl From<std::io::Error> for Failure {
         Self::Output(error)
     }
 }
+
+impl From<anyhow::Error> for Failure {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Other(error)
+    }
+}

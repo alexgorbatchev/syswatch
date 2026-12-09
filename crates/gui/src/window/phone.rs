@@ -3,8 +3,6 @@
 //! Only while it is open does this computer listen. Nothing is changed on a host until
 //! that is asked for, once a phone has proved that it was told the code.
 
-use std::path::PathBuf;
-
 use ely_core::buttons::{Button, ButtonVariant};
 use ely_core::feedback::InlineMessage;
 use ely_core::overlays::Dialog;
@@ -14,7 +12,7 @@ use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Div, EventEmitter, FontWeight, Render,
     ScrollHandle, Task, Window,
 };
-use syswatch_core::remote::{authorize, Authorized, Host, Route, SignIn, Ssh};
+use syswatch_core::remote::{authorize, Authorized, Host, SignIn, Ssh};
 use syswatch_pairing::{own_address, told, Announcement, Event, Listener, Offer, Phone};
 
 use crate::components::{marked, message, quiet, scrolled};
@@ -69,7 +67,7 @@ impl PhoneDialog {
                 let (computer, hosts, program) =
                     (computer.clone(), hosts.clone(), ssh.program.clone());
                 cx.background_executor()
-                    .spawn(async move { offer(computer, &hosts, program) })
+                    .spawn(async move { Offer::of(computer, &hosts, &program) })
             };
             cx.spawn(async move |this, cx| {
                 let offer = offering.await;
@@ -282,21 +280,6 @@ impl PhoneDialog {
         }
         body
     }
-}
-
-/// What a phone is offered.
-fn offer(computer: String, hosts: &[Host], ssh: PathBuf) -> Offer {
-    let mut offer = Offer {
-        computer,
-        ..Offer::default()
-    };
-    for host in hosts {
-        match Route::to(&ssh, host) {
-            Ok(route) => offer.routes.push(route),
-            Err(why) => offer.left_out.push((host.name.clone(), why)),
-        }
-    }
-    offer
 }
 
 fn outcome((name, outcome): &LetIn, cx: &App) -> Div {

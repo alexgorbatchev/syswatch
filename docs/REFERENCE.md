@@ -280,6 +280,13 @@ keys they are known by. Passwords and private keys never leave the computer. A h
 reached through a proxy command is left out. Handing hosts over again replaces those this
 computer handed over before.
 
+Where no desktop app runs, such as on a server reached over SSH, `syswatch phone` does the
+same from the command line: it prints the code and the address to type, and hands the phone
+this computer, as the current user at its address and SSH port (`--address`,
+`--ssh-port`), together with any hosts saved here. Once a phone has taken them, it asks
+whether the phone may sign in, or does not ask with `--let-in`, and then adds its key as
+**Let It Sign In** does, to this computer's `~/.ssh/authorized_keys` first.
+
 The phone signs in with a key of its own. **Let It Sign In**, in the same dialog, adds it
 to `~/.ssh/authorized_keys` on each host and on those that lead there, as one that may run
 commands but gets no terminal and forwards nothing, except through hosts that lead to

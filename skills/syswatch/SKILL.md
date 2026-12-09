@@ -4,7 +4,7 @@ description: Use when finding which projects, tools, containers or processes are
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-28 13:40
-  last_modified: 2026-12-01 20:32
+  last_modified: 2026-12-09 04:02
   status: current
 ---
 
@@ -18,7 +18,7 @@ AGENT=1 syswatch procs tree --interval 3000
 
 ## syswatch
 
-Reads local process, repository and container metadata. Only `syswatch serve` acts, on requests from its input.
+Reads local process, repository and container metadata. Only `syswatch serve` acts, on requests from its input, and `syswatch phone`, which listens for a phone and adds its key where agreed.
 
 - `--help`, `-h` (bool, default: false): print help. `syswatch help`, `syswatch help help`, `syswatch help procs tree`, `syswatch help serve`, `syswatch help skill` and `syswatch help skill install` print the same screens, and every command accepts `--help`.
 - `--version`, `-V` (bool, default: false): print the version.
@@ -66,6 +66,32 @@ Requests are `{"pause":true}`, `{"pause":false}` and `{"signal":{"signal":"termi
 - `--protocol` (uint32, default: any): the protocol the app speaks. Any but this program's own, `2`, is an invalid argument.
 - `--check` (bool, default: false): start nothing; exit `0` when the protocol is spoken.
 - `--help`, `-h` (bool, default: false): print help.
+
+## syswatch phone
+
+Pairs the SysWatch phone app with this computer where no desktop app runs, as **Connect a Phone…** does there. It listens on TCP port 7227, or another free port it tells, and announces itself on the local network, until a phone that was told the code takes this computer and the hosts saved here by the desktop app. A code serves one phone, and after three wrong tries there is another. The phone gets how to reach each host and its known keys, never a password or private key; this computer is offered as the current user at its address and SSH port, known by the public keys in `/etc/ssh/ssh_host_*_key.pub`. A saved host reached through a proxy command is left out.
+
+Then it asks on stdin whether the phone may sign in; only `y` or `yes` agrees, and no answer is no. Agreeing adds the phone's key to `~/.ssh/authorized_keys` here and on each saved host it was handed, and on those that lead there, restricted to running commands. A host that would ask for a password counts as one that refused. It exits `1` when any host did not take the key.
+
+- `--address` (string, default: this computer's own network address): the name or address the phone reaches this computer at, such as a VPN name. It fails without one.
+- `--ssh-port` (uint16, default: 22): the port of this computer's SSH server.
+- `--let-in` (bool, default: false): let the phone sign in without asking.
+- `--help`, `-h` (bool, default: false): print help. `syswatch help phone` prints the same screen.
+
+Agent output:
+
+```text
+computer:box at:10.0.0.2 code:123456
+left-out:web why:It is reached through a proxy command
+wrong-code
+code:654321
+taken:Pixel 7 hosts:2
+ask:let-in y/N
+let-in:box added
+let-in:db failed why:Permission denied (publickey).
+```
+
+`at` carries `:<port>` when the port is not 7227. `code` repeats after three wrong tries. `ask` appears only without `--let-in`; `let-in:none` follows a refusal. Each host is `added`, `known` when it could sign in before, or `failed`.
 
 ## syswatch completion
 

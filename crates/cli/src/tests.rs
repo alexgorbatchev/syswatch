@@ -40,10 +40,21 @@ fn environment(mode: Mode, color: bool) -> Environment {
     Environment { mode, color }
 }
 
+fn no_phone() -> Result<phone::Here, Failure> {
+    panic!("no phone is paired here")
+}
+
 fn output(args: &[&str], environment: Environment) -> Result<String, Failure> {
     let mut out = Vec::new();
     let args = std::iter::once("syswatch").chain(args.iter().copied());
-    run(args, environment, |_| machine(), io::empty(), &mut out)?;
+    run(
+        args,
+        environment,
+        |_| machine(),
+        no_phone,
+        io::empty(),
+        &mut out,
+    )?;
     Ok(String::from_utf8(out).unwrap())
 }
 
@@ -136,6 +147,7 @@ fn the_interval_reaches_the_sampler_and_is_bounded() {
             asked = Some(interval);
             machine()
         },
+        no_phone,
         io::empty(),
         &mut Vec::new(),
     )
@@ -235,6 +247,7 @@ fn output_failures_are_reported_but_a_closed_pipe_is_not() {
             args.iter().copied(),
             environment(mode, false),
             |_| machine(),
+            no_phone,
             io::empty(),
             &mut Broken(kind),
         )

@@ -28,7 +28,7 @@ mod services;
 mod sock_diag;
 mod worker;
 
-pub use collector::{Collector, Probes};
+pub use collector::{host_name, Collector, Probes};
 pub use model::*;
 pub use ring::Ring;
 pub(crate) use sanitize::scrub_snapshot;

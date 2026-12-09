@@ -17,9 +17,10 @@ mod seal;
 mod take;
 
 use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use syswatch_core::remote::Route;
+use syswatch_core::remote::{Hop, Host, Route};
 
 pub use find::{Announcement, Finder, Found};
 pub use listen::{Event, Listener};
@@ -47,6 +48,54 @@ pub struct Offer {
     /// Hosts a phone cannot reach, and why.
     #[serde(default)]
     pub left_out: Vec<(String, String)>,
+}
+
+impl Offer {
+    /// `hosts` as `ssh` reaches them, and why another device cannot reach the rest.
+    pub fn of(computer: String, hosts: &[Host], ssh: &Path) -> Self {
+        let mut offer = Self {
+            computer,
+            ..Self::default()
+        };
+        for host in hosts {
+            match Route::to(ssh, host) {
+                Ok(route) => offer.routes.push(route),
+                Err(why) => offer.left_out.push((host.name.clone(), why)),
+            }
+        }
+        offer
+    }
+}
+
+/// This computer as a host to reach: `user` at `host` and `port`, known by the public
+/// host keys of its SSH server in `keys`, the files `ssh_host_*_key.pub` there.
+pub fn this_computer(name: &str, host: &str, port: u16, user: &str, keys: &Path) -> Route {
+    let mut known: Vec<String> = std::fs::read_dir(keys)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("ssh_host_") && name.ends_with("_key.pub")
+        })
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .filter_map(|text| {
+            let mut words = text.split_whitespace();
+            Some(format!("{} {}", words.next()?, words.next()?))
+        })
+        .collect();
+    known.sort();
+    known.dedup();
+    Route {
+        name: name.to_owned(),
+        hops: vec![Hop {
+            host: host.to_owned(),
+            port,
+            user: user.to_owned(),
+            keys: known,
+        }],
+    }
 }
 
 /// The address other devices on the network reach this one at. Nothing is sent.
@@ -126,6 +175,28 @@ mod tests {
         for wrong in ["", "a b", "a:b", "a:0", "[::1", "[::1]9", "a/b", ":9"] {
             assert_eq!(typed(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn this_computer_is_known_by_its_host_keys() {
+        let keys = std::env::temp_dir().join(format!("syswatch-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&keys).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(keys.join(name), text).unwrap();
+        write("ssh_host_ed25519_key.pub", "ssh-ed25519 AAAAone root@box\n");
+        write("ssh_host_rsa_key.pub", "ssh-rsa AAAAtwo\n");
+        write("ssh_host_ed25519_key", "private");
+        write("ssh_host_dsa_key.pub", "broken");
+        let route = this_computer("box", "10.0.0.2", 2222, "alex", &keys);
+        std::fs::remove_dir_all(&keys).unwrap();
+        assert_eq!(route.name, "box");
+        let hop = route.host().unwrap();
+        assert_eq!(
+            (hop.host.as_str(), hop.port, hop.user.as_str()),
+            ("10.0.0.2", 2222, "alex")
+        );
+        assert_eq!(hop.keys, ["ssh-ed25519 AAAAone", "ssh-rsa AAAAtwo"]);
+        let nowhere = this_computer("box", "h", 22, "a", Path::new("/nonexistent"));
+        assert!(nowhere.host().unwrap().keys.is_empty());
     }
 
     #[test]

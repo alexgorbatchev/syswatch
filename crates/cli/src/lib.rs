@@ -12,6 +12,7 @@ use syswatch_core::remote;
 
 mod command;
 mod failure;
+pub mod phone;
 mod tree;
 
 pub use command::{command, help_options};
@@ -34,11 +35,13 @@ pub fn sample(interval: Duration) -> Snapshot {
 }
 
 /// Parse `args` and write the result to `out`. `sample` supplies the snapshot,
-/// and `input` what is asked of a served connection.
+/// `here` what is handed to a phone, and `input` what is asked of a served
+/// connection or answered to a question.
 pub fn run<I, T>(
     args: I,
     environment: Environment,
     sample: impl FnOnce(Duration) -> Snapshot,
+    here: impl FnOnce() -> Result<phone::Here, Failure>,
     input: impl BufRead + Send + 'static,
     out: &mut impl Write,
 ) -> Result<(), Failure>
@@ -77,6 +80,16 @@ where
         // Parsing refused any other protocol.
         Some(("serve", serve)) if serve.get_flag(command::CHECK) => Ok(()),
         Some(("serve", serve)) => Ok(remote::serve(input, out, interval(serve))?),
+        Some(("phone", phone)) => {
+            let asked = phone::Asked {
+                address: phone.get_one::<String>(command::ADDRESS).cloned(),
+                ssh_port: *phone
+                    .get_one(command::SSH_PORT)
+                    .expect("the port has a default"),
+                let_in: phone.get_flag(command::LET_IN),
+            };
+            phone::pair(here()?, asked, environment, input, out)
+        }
         _ => Err(unhandled(&matches)),
     }
 }

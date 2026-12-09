@@ -70,6 +70,11 @@ fn device_io() -> Option<(u64, u64)> {
     None
 }
 
+/// What this computer is called.
+pub fn host_name() -> String {
+    System::host_name().unwrap_or_else(|| "localhost".into())
+}
+
 /// Read how busy the processors are and how much memory is taken. Use alone:
 /// nothing shows a core's frequency, which is a file a core.
 fn refresh_use(sys: &mut System) {
@@ -205,7 +210,7 @@ impl Collector {
             .map(|c| c.brand().to_string())
             .unwrap_or_default();
         let host = HostInfo {
-            hostname: System::host_name().unwrap_or_else(|| "localhost".into()),
+            hostname: host_name(),
             os: format!(
                 "{} {} {}",
                 System::name().unwrap_or_else(|| "unknown".into()),

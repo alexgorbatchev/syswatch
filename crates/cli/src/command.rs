@@ -10,6 +10,9 @@ use crate::Failure;
 pub const INTERVAL: &str = "interval";
 pub const PROTOCOL_ARG: &str = "protocol";
 pub const CHECK: &str = "check";
+pub const ADDRESS: &str = "address";
+pub const SSH_PORT: &str = "ssh-port";
+pub const LET_IN: &str = "let-in";
 
 /// The full command tree with help screens installed for `mode`.
 pub fn command(mode: Mode) -> Result<Command, Failure> {
@@ -50,6 +53,30 @@ fn tree() -> Command {
                     Arg::new(CHECK)
                         .long(CHECK)
                         .help("Only tell whether the protocol is spoken")
+                        .action(ArgAction::SetTrue),
+                ),
+        )
+        .subcommand(
+            Command::new("phone")
+                .about("Hand this computer and its saved hosts to the phone app")
+                .arg(
+                    Arg::new(ADDRESS)
+                        .long(ADDRESS)
+                        .value_name("HOST")
+                        .help("Where the phone reaches this computer [default: its own address]"),
+                )
+                .arg(
+                    Arg::new(SSH_PORT)
+                        .long(SSH_PORT)
+                        .value_name("PORT")
+                        .help("The port of this computer's SSH server")
+                        .value_parser(value_parser!(u16).range(1..))
+                        .default_value("22"),
+                )
+                .arg(
+                    Arg::new(LET_IN)
+                        .long(LET_IN)
+                        .help("Let the phone sign in without asking")
                         .action(ArgAction::SetTrue),
                 ),
         )
@@ -97,6 +124,23 @@ pub fn help_options() -> HelpOptions {
             quickstart: vec![QuickstartItem {
                 command: "AGENT=1 syswatch serve --check".into(),
                 comment: "exit status 0 when the protocol is spoken".into(),
+            }],
+            ..Default::default()
+        },
+    );
+    options.catalog.insert(
+        "syswatch phone".into(),
+        TechInfo {
+            summary: "Pair the phone app with this computer".into(),
+            description: "Shows a code and listens on port 7227, or another it tells, until a \
+                          phone that was told the code takes this computer and the hosts saved \
+                          here. Then, when agreed or with --let-in, adds the phone's key to \
+                          ~/.ssh/authorized_keys here and on those hosts, restricted to \
+                          running commands."
+                .into(),
+            quickstart: vec![QuickstartItem {
+                command: "AGENT=1 syswatch phone --let-in".into(),
+                comment: "prints the code, then what became of each host".into(),
             }],
             ..Default::default()
         },

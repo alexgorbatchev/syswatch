@@ -26,7 +26,7 @@ mod route;
 mod serve;
 mod shell;
 
-pub use authorize::{authorize, Authorized, SignIn};
+pub use authorize::{authorize, authorize_here, Authorized, SignIn};
 pub use carrier::{Carrier, Questions, Way};
 pub use config::{aliases, Alias};
 pub use connection::{Connection, Event, Measure, Measuring, Ssh, Status, BOOTSTRAP};
