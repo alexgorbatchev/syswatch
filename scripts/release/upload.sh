@@ -43,7 +43,7 @@ assets=("$out"/*.tar.gz "$out"/*.dmg)
 (cd "$out" && shasum -a 256 -- *.tar.gz *.dmg >SHA256SUMS)
 prerelease=()
 [[ "$version" != *-* ]] || prerelease=(--prerelease)
-gh release create "$tag" --draft --verify-tag "${prerelease[@]}" \
+gh release create "$tag" --draft --verify-tag ${prerelease[@]+"${prerelease[@]}"} \
   --title "SysWatch $version" --notes-file "$notes" \
   "${assets[@]}" "$out/SHA256SUMS"
 
