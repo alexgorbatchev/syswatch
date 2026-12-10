@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-10 10:52
+last_modified: 2026-12-10 10:58
 status: current
 ---
 
@@ -550,7 +550,8 @@ to each container. When a new container appears, SysWatch can read its assigned 
 image and Compose project and service with the host's Docker CLI and local Unix socket.
 When connected over SSH without the SysWatch helper, this lookup also uses the host's
 `timeout` command if available.
-The tree shows the name beside the short ID. Without a name, it shows a recognizable
+The tree shows the name beside the short ID. On a phone, the short ID sits below
+the name so both have room. Without a name, the tree shows a recognizable
 workload when the processes agree on one, or just the short ID. Select the container
 to see its image and Compose details when available. A name stays cached until another
 container is discovered or monitoring restarts. Docker's daemon, CLI and proxies share

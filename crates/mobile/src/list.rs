@@ -200,10 +200,29 @@ impl List {
         };
         let color = name_color(row.tone(), colors);
         let main = row.tone();
-        let name = name_run(&row.label, |on| match on {
+        let ink = |on| match on {
             Tone::Muted if main != Tone::Muted => colors.fg_subtle,
             _ => color,
-        });
+        };
+        let name = match (&row.key, row.label.as_slice()) {
+            (RowKey::Container(_), [name, id]) => div()
+                .flex()
+                .flex_col()
+                .child(
+                    name_run(std::slice::from_ref(name), ink)
+                        .text_ellipsis_start()
+                        .overflow_hidden()
+                        .debug_selector(|| "container-name".into()),
+                )
+                .child(
+                    small(id.as_str().trim_start_matches(" · ").to_owned(), cx)
+                        .whitespace_nowrap()
+                        .text_ellipsis_start()
+                        .overflow_hidden()
+                        .debug_selector(|| "container-id".into()),
+                ),
+            _ => name_run(&row.label, ink).text_ellipsis_start(),
+        };
         let last = match self.tree.sorting.sort {
             Sort::Age => value(
                 row.age.map(format::short_age).unwrap_or_default(),
@@ -247,11 +266,7 @@ impl List {
             .child(glyph(row.icon, px(14.), color, cx).w(px(20.)))
             .child(
                 // A path tells most at its end.
-                name.flex_1()
-                    .min_w_0()
-                    .pl_1()
-                    .text_ellipsis_start()
-                    .overflow_hidden(),
+                name.flex_1().min_w_0().pl_1().overflow_hidden(),
             )
             .child(value(row.cpu.text.clone(), row.cpu.tone, CPU, cx))
             .child(last)

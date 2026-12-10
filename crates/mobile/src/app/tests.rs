@@ -226,6 +226,32 @@ fn what_is_said_goes_by_itself(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_container_name_and_id_fit_one_touch_row(cx: &mut TestAppContext) {
+    let (_, hosts, cx) = open(&["box"], cx);
+    let mut snap = machine(&[(100, "postgres", "api")]);
+    let id = "a".repeat(64);
+    snap.procs[0].docker_container = Some(id.clone());
+    snap.containers.insert(
+        id,
+        syswatch_core::collect::DockerMetadata {
+            name: "storefront-db-1".into(),
+            ..Default::default()
+        },
+    );
+    measure(&hosts, "box", snap, cx);
+    press("host-box", cx);
+    press("open-Docker", cx);
+    let row = cx
+        .debug_bounds("row-storefront-db-1 · aaaaaaaaaaaa")
+        .unwrap();
+    let name = cx.debug_bounds("container-name").expect("container name");
+    let id = cx.debug_bounds("container-id").expect("container ID");
+    assert_eq!(row.size.height, crate::parts::TOUCH);
+    assert!(row.top() <= name.top() && name.bottom() <= id.top() && id.bottom() <= row.bottom());
+    assert_eq!(name.left(), id.left());
+}
+
+#[gpui::test]
 fn a_host_shows_its_processes(cx: &mut TestAppContext) {
     let (view, _, list, cx) = at_host(cx);
     assert_eq!(rows(&list, cx), ["owner/api", "owner/shop"]);
