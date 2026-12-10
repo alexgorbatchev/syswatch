@@ -131,9 +131,17 @@ impl server::Handler for Guest {
             return session.channel_failure(channel);
         }
         session.channel_success(channel)?;
+        // The shell-only host must not discover the developer's cached or installed helper.
+        let home = tempfile::tempdir()?;
+        std::os::unix::fs::symlink("/usr/bin/false", home.path().join("syswatch"))?;
+        let search = std::env::var_os("PATH").unwrap_or_default();
+        let paths =
+            std::iter::once(home.path().to_path_buf()).chain(std::env::split_paths(&search));
         let mut child = Command::new("sh")
             .arg("-c")
             .arg(std::str::from_utf8(command).unwrap())
+            .env("HOME", home.path())
+            .env("PATH", std::env::join_paths(paths).unwrap())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
@@ -142,6 +150,7 @@ impl server::Handler for Guest {
         let mut output = child.stdout.take().unwrap();
         let handle = session.handle();
         tokio::spawn(async move {
+            let _home = home;
             let mut bytes = vec![0; 32 * 1024];
             while let Ok(count) = output.read(&mut bytes).await {
                 if count == 0 || handle.data(channel, bytes[..count].to_vec()).await.is_err() {
