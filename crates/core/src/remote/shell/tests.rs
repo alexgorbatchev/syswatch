@@ -250,10 +250,14 @@ impl Asks for Slow<'_> {
 fn processes_are_kept_from_when_they_were_listed() {
     let mut here = Here::new("sh");
     let mut measured = Measured::start(system(), "", &mut here, Duration::ZERO).unwrap();
-    measured.snapshot(&mut Slow(&mut here)).unwrap();
     here.asked.clear();
     measured.snapshot(&mut Slow(&mut here)).unwrap();
-    assert_eq!(here.asked, ["system"]);
+    assert!(here.asked.iter().any(|request| request == "processes"));
+    here.asked.clear();
+    // Disk usage can become due independently of the process list.
+    measured.disks.0 = Some(Instant::now() - DISKS);
+    measured.snapshot(&mut Slow(&mut here)).unwrap();
+    assert_eq!(here.asked, ["system", "disks"]);
 }
 
 #[test]
