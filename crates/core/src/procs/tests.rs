@@ -157,7 +157,7 @@ fn the_expanded_table_shows_every_branch_of_the_dense_tree() {
             "        rust-analyzer",
             "      zed",
             "Docker",
-            "  container abcdef123456",
+            "  postgres · abcdef123456",
             "    postgres",
             "sshd [system]",
         ]
@@ -181,8 +181,8 @@ fn rows_carry_whole_machine_cpu_memory_and_tones() {
     assert_eq!(
         container.label,
         [
-            Span::new("container ", Tone::Primary),
-            Span::new("abcdef123456", Tone::Muted)
+            Span::new("postgres", Tone::Primary),
+            Span::new(" · abcdef123456", Tone::Muted)
         ]
     );
     let system = table.rows.last().unwrap();
@@ -320,6 +320,49 @@ fn group_details_tell_what_it_is_made_of() {
     snap.procs[4].cwd = Some("/srv/data".into());
     let folder = details_for(&snap, |row| row.label == "/srv/data");
     assert_eq!(folder.kind, Kind::Folder);
+}
+
+#[test]
+fn docker_metadata_follows_the_selected_container_across_renames() {
+    let id = "abcdef123456789";
+    let key = RowKey::Container(id.into());
+    let mut snap = machine();
+    let forest = Forest::new(&snap);
+    let mut state = TreeState::default();
+    state.expanded.insert(RowKey::Group(GroupKey::Docker));
+    state.expanded.insert(key.clone());
+    state.choose(key.clone());
+    let show = |snap: &Snapshot, state: &mut TreeState| {
+        ProcessTable::navigable(snap, &forest, &Tiers::NOW, state)
+    };
+    let fallback = show(&snap, &mut state);
+    assert_eq!(fallback.details.title, "postgres");
+    assert_eq!(fallback.details.fact("Image"), None);
+    snap.containers.insert(
+        id.into(),
+        crate::collect::DockerMetadata {
+            name: "billing-db".into(),
+            image: "postgres:17".into(),
+            compose_project: "billing".into(),
+            compose_service: "db".into(),
+        },
+    );
+    let named = show(&snap, &mut state);
+    assert_eq!(named.details.key.as_ref(), Some(&key));
+    assert_eq!(named.details.title, "billing-db");
+    assert_eq!(named.details.fact("Container"), Some(id));
+    assert_eq!(named.details.fact("Image"), Some("postgres:17"));
+    assert_eq!(named.details.fact("Compose project"), Some("billing"));
+    assert_eq!(named.details.fact("Compose service"), Some("db"));
+    snap.containers.get_mut(id).unwrap().name = "orders-db".into();
+    let renamed = show(&snap, &mut state);
+    let selected = &renamed.rows[renamed.selected.unwrap()];
+    assert_eq!(selected.key, key);
+    assert!(selected.expanded);
+    assert_eq!(selected.text(), "orders-db · abcdef123456");
+    let member = details_for(&snap, |row| row.process.is_some_and(|p| p.pid == 20));
+    assert_eq!(member.fact("Container name"), Some("orders-db"));
+    assert_eq!(member.fact("Image"), Some("postgres:17"));
 }
 
 #[test]
@@ -537,9 +580,9 @@ fn rows_are_found_whether_their_branches_are_open_or_not() {
     assert_eq!(subject.label, "rust-analyzer");
     assert_eq!((subject.open, subject.targets.len()), (None, 1));
     // The second one is in the group it is in, wherever it is found.
-    let container = find("container", &mut state).rows[0].key.clone();
+    let container = find("abcdef123456", &mut state).rows[0].key.clone();
     state.choose(container);
-    let table = find("container", &mut state);
+    let table = find("abcdef123456", &mut state);
     assert_eq!(table.details.fact("Container"), Some("abcdef123456789"));
     assert_eq!(table.rows[0].pid, Some(20));
     // Several, each once.
@@ -1048,7 +1091,7 @@ fn a_group_stands_for_its_processes() {
     assert_eq!(helpers.folder, None);
     let checkout = subject_of(&snap, |row| row.text() == "/work/repo");
     assert_eq!(checkout.folder.as_deref(), Some("/work/repo"));
-    let container = subject_of(&snap, |row| row.text().starts_with("container"));
+    let container = subject_of(&snap, |row| matches!(row.key, RowKey::Container(_)));
     assert_eq!((container.folder, container.targets.len()), (None, 1));
 
     let mut two = machine();

@@ -1,7 +1,149 @@
-//! Read-only Linux Docker attribution. No Docker socket or daemon calls.
-//! Host cgroup paths identify workloads even after shims are reparented to init.
+//! Read-only Linux Docker attribution. Host cgroups and shims determine membership.
+//! A local Docker engine, when accessible, supplies names for those verified IDs.
 
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 use std::{ffi::OsString, path::Path};
+
+use super::{DockerMetadata, ProcTick};
+
+/// One JSON array per line. Escape each field in Docker's formatter, before it
+/// crosses a pipe or an SSH connection: Compose labels may contain newlines.
+pub(crate) const DOCKER_FORMAT: &str = r#"[{{json .ID}},{{json .Names}},{{json .Image}},{{json (.Label "com.docker.compose.project")}},{{json (.Label "com.docker.compose.service")}}]"#;
+
+#[derive(Default)]
+pub(crate) struct MetadataCache {
+    /// Mark each ID still present during a process refresh, including IDs that
+    /// Docker could not look up. Stable workloads require no further queries.
+    present: BTreeMap<String, bool>,
+    entries: BTreeMap<String, DockerMetadata>,
+    last_query: Option<Instant>,
+    pending: bool,
+}
+
+impl MetadataCache {
+    pub(crate) fn observe(&mut self, procs: &[ProcTick]) -> bool {
+        self.observe_at(procs, Instant::now())
+    }
+
+    fn observe_at(&mut self, procs: &[ProcTick], now: Instant) -> bool {
+        for seen in self.present.values_mut() {
+            *seen = false;
+        }
+        for id in procs.iter().filter_map(|p| p.docker_container.as_deref()) {
+            if let Some(seen) = self.present.get_mut(id) {
+                *seen = true;
+            } else if valid_id(id) {
+                self.present.insert(id.to_owned(), true);
+                self.pending = true;
+            }
+        }
+        self.present.retain(|_, seen| *seen);
+        self.entries.retain(|id, _| self.present.contains_key(id));
+        if self.present.is_empty() {
+            self.pending = false;
+        }
+        if self.pending
+            && self
+                .last_query
+                .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(30))
+        {
+            self.pending = false;
+            self.last_query = Some(now);
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn update(&mut self, output: &str) {
+        for line in output.lines() {
+            let Ok([id, name, image, compose_project, compose_service]) =
+                serde_json::from_str::<[String; 5]>(line)
+            else {
+                continue;
+            };
+            if self.present.contains_key(&id) {
+                self.entries.insert(
+                    id,
+                    DockerMetadata {
+                        name,
+                        image,
+                        compose_project,
+                        compose_service,
+                    },
+                );
+            }
+        }
+    }
+
+    pub(crate) fn entries(&self) -> &BTreeMap<String, DockerMetadata> {
+        &self.entries
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn refresh_local(&mut self, procs: &[ProcTick]) {
+        use std::path::PathBuf;
+
+        if !self.observe(procs) {
+            return;
+        }
+        let configured = std::env::var("DOCKER_HOST")
+            .ok()
+            .and_then(|host| host.strip_prefix("unix://").map(PathBuf::from));
+        let rootless =
+            std::env::var_os("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("docker.sock"));
+        let system = PathBuf::from("/var/run/docker.sock");
+        self.query_sockets(
+            [configured, rootless, Some(system)],
+            std::ffi::OsStr::new("docker"),
+        );
+    }
+
+    #[cfg(any(target_os = "linux", all(unix, test)))]
+    fn query_sockets(
+        &mut self,
+        sockets: [Option<std::path::PathBuf>; 3],
+        program: &std::ffi::OsStr,
+    ) {
+        use super::command::{limited_output, PERIODIC_TIMEOUT};
+        use std::os::unix::fs::FileTypeExt as _;
+        use std::process::Command;
+        let until = Instant::now() + PERIODIC_TIMEOUT;
+        let mut tried = Vec::new();
+        for socket in sockets.into_iter().flatten() {
+            if !socket.is_absolute()
+                || tried.contains(&socket)
+                || !socket
+                    .metadata()
+                    .is_ok_and(|meta| meta.file_type().is_socket())
+            {
+                continue;
+            }
+            let mut host = OsString::from("unix://");
+            host.push(&socket);
+            tried.push(socket);
+            let mut docker = Command::new(program);
+            docker
+                .env_remove("DOCKER_CONTEXT")
+                .env_remove("DOCKER_TLS_VERIFY")
+                .env_remove("DOCKER_TLS")
+                .arg("--host")
+                .arg(host)
+                .args(["ps", "--no-trunc", "--format", DOCKER_FORMAT]);
+            let Some(remaining) = until.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            if let Some((status, text)) = limited_output(&mut docker, remaining, 256 * 1024) {
+                if status.success() {
+                    self.update(&text);
+                }
+            }
+            if self.entries.len() == self.present.len() {
+                break;
+            }
+        }
+    }
+}
 
 /// The container a process of this machine runs in, from its cgroups where
 /// they could be read.
@@ -73,6 +215,81 @@ pub(crate) fn from_shim<'a>(exe: Option<&Path>, args: &'a [OsString]) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::collect::ProcTick;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    #[cfg(unix)]
+    fn docker_metadata_uses_only_local_sockets_and_verified_ids() {
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        let dir = tempfile::Builder::new()
+            .prefix("sw-docker-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("docker.sock");
+        let _listener = UnixListener::bind(&socket).unwrap();
+        let cli = dir.path().join("docker");
+        let id = "a".repeat(64);
+        let output = serde_json::json!([id, "billing-db", "postgres:18", "", "db"]).to_string();
+        let script = format!(
+            r#"#!/bin/sh
+test "$1" = --host || exit 1
+test -S "${{2#unix://}}" || exit 1
+test "$3 $4 $5" = "ps --no-trunc --format" || exit 1
+test "$6" = '{DOCKER_FORMAT}' || exit 1
+printf '%s\n' '{output}'
+"#
+        );
+        std::fs::write(&cli, script).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut cache = MetadataCache::default();
+        let member = ProcTick {
+            docker_container: Some(id.clone()),
+            ..ProcTick::default()
+        };
+        assert!(cache.observe(&[member]));
+        cache.query_sockets([Some(cli.clone()), Some(socket), None], cli.as_os_str());
+        assert_eq!(cache.entries()[&id].name, "billing-db");
+    }
+
+    #[test]
+    fn docker_lookup_runs_only_for_new_members_and_coalesces_churn() {
+        let process = |id: char| ProcTick {
+            docker_container: Some(id.to_string().repeat(64)),
+            ..Default::default()
+        };
+        let a = process('a');
+        let b = process('b');
+        let c = process('c');
+        let now = Instant::now();
+        let mut cache = MetadataCache::default();
+        assert!(!cache.observe_at(&[ProcTick::default()], now));
+        assert!(cache.observe_at(&[a.clone(), a.clone()], now));
+        let row = |id: char| {
+            serde_json::json!([
+                id.to_string().repeat(64),
+                "orders-db",
+                "postgres:18",
+                "orders",
+                "db"
+            ])
+            .to_string()
+        };
+        cache.update(&[row('a'), row('b'), "invalid".into()].join("\n"));
+        let id = "a".repeat(64);
+        assert_eq!(cache.entries().len(), 1);
+        assert_eq!(cache.entries()[&id].name, "orders-db");
+        assert_eq!(cache.entries()[&id].image, "postgres:18");
+        assert_eq!(cache.entries()[&id].compose_project, "orders");
+        assert_eq!(cache.entries()[&id].compose_service, "db");
+        assert!(!cache.observe_at(&[a.clone(), b.clone()], now));
+        assert!(!cache.observe_at(&[a.clone(), b.clone(), c.clone()], now));
+        let later = now + Duration::from_secs(60);
+        assert!(cache.observe_at(&[b.clone(), c.clone()], later));
+        assert!(cache.entries().is_empty(), "discard a departed container");
+        assert!(!cache.observe_at(&[b, c], later + Duration::from_secs(300)));
+        assert!(!cache.observe_at(&[], later + Duration::from_secs(600)));
+    }
 
     #[test]
     fn docker_cgroups_accept_v1_v2_rootless_and_nested_paths() {

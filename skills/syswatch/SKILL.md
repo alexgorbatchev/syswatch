@@ -4,7 +4,7 @@ description: Use when finding which projects, tools, containers or processes are
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-28 13:40
-  last_modified: 2026-12-09 04:02
+  last_modified: 2026-12-10 10:52
   status: current
 ---
 
@@ -46,7 +46,7 @@ host:box groups:66 pids:339 cpu:43.7% mem:34.9GB/124.9GB
    - zed pid:4242 cpu:18% mem:400.0MB
 ```
 
-- Levels run repository or directory, checkout or folder in it, tool, helper, process. Checkouts of a repository that share a folder below the home directory or root share a row of it and nest in it, labelled by the rest of their path. Directories outside repositories that share a folder at the top of the home directory or root share a row and nest in it. `Docker` groups containers, then their processes. Programs without a known working directory group by application.
+- Levels run repository or directory, checkout or folder in it, tool, helper, process. Checkouts of a repository that share a folder below the home directory or root share a row of it and nest in it, labelled by the rest of their path. Directories outside repositories that share a folder at the top of the home directory or root share a row and nest in it. `Docker` groups containers, then their processes. Container labels pair the Docker name with the short ID. When the name is unavailable, they show a recognizable workload and the ID, or the ID alone. The optional name lookup uses the monitored Linux host’s Docker CLI and local Unix socket. Programs without a known working directory group by application.
 - `cpu` is a share of the whole machine, so one busy core of 32 is 3%. `n/a` means the core count is unknown. `mem` is resident memory in 1024-based units through EB, summed over the row.
 - `procs` appears when a row holds more than one process; `pid` appears on rows that are a single process.
 - `[system]` marks rows made only of operating system helpers. `(deleted)` marks a program whose executable, or a directory that, was replaced or removed while processes use it.
@@ -57,6 +57,8 @@ Human output shows the same rows as aligned columns with Nerd Font icons and gra
 ## syswatch serve
 
 The far end of the desktop app's SSH connection where the app installed it, or it is on the `PATH`; the app starts it, and hosts without it are measured with their own commands. It writes one JSON object per line to stdout, starting with `{"hello":{"version":"..."}}` and followed by a `sample` per interval, reads one request per line from stdin, and exits when stdin ends. It opens no port.
+
+On Linux, `sample.containers` maps verified full container IDs to the available name, image, Compose project and Compose service.
 
 On Linux, `sample.power.thermal_zones` omits zones with unreadable or invalid temperature values.
 

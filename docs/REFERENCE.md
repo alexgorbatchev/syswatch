@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-08 11:41
+last_modified: 2026-12-10 10:52
 status: current
 ---
 
@@ -545,9 +545,17 @@ title identifies it. Command-line text never does.
 ### Containers
 
 On Linux, Docker takes precedence over projects: Docker → container → PIDs.
-Membership comes from host cgroups or Docker's `moby` containerd shims, without
-the Docker socket. Docker's daemon, CLI and proxies share the group; unrelated
-containerd workloads do not. Containers inside a virtual machine are not visible
+Host cgroups and Docker's `moby` containerd shims establish which processes belong
+to each container. When a new container appears, SysWatch can read its assigned name,
+image and Compose project and service with the host's Docker CLI and local Unix socket.
+When connected over SSH without the SysWatch helper, this lookup also uses the host's
+`timeout` command if available.
+The tree shows the name beside the short ID. Without a name, it shows a recognizable
+workload when the processes agree on one, or just the short ID. Select the container
+to see its image and Compose details when available. A name stays cached until another
+container is discovered or monitoring restarts. Docker's daemon, CLI and proxies share
+the Docker group. Unrelated containerd workloads keep their own groups.
+Containers inside a virtual machine are not visible
 as host processes.
 
 ### Finding

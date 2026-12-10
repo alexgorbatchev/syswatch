@@ -25,6 +25,8 @@ use super::services::ServicesCollector;
 /// for what it shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Probes {
+    /// Names and images for verified Docker container rows.
+    pub docker_metadata: bool,
     pub process_network: bool,
     pub process_gpu: bool,
     pub process_memory: bool,
@@ -36,6 +38,7 @@ pub struct Probes {
 impl Probes {
     /// The process table alone.
     pub const PROCESSES: Self = Self {
+        docker_metadata: true,
         process_network: false,
         process_gpu: false,
         process_memory: false,
@@ -50,6 +53,7 @@ impl Probes {
         ..Self::PROCESSES
     };
     pub const ALL: Self = Self {
+        docker_metadata: true,
         process_network: true,
         process_gpu: true,
         process_memory: true,
@@ -137,6 +141,8 @@ pub struct Collector {
     /// Linux's processes, which it tells in files.
     #[cfg(target_os = "linux")]
     reader: ProcessReader,
+    #[cfg(target_os = "linux")]
+    containers: super::containers::MetadataCache,
     probes: Probes,
     disks: Disks,
     nets: Networks,
@@ -229,6 +235,8 @@ impl Collector {
             procs,
             #[cfg(target_os = "linux")]
             reader,
+            #[cfg(target_os = "linux")]
+            containers: super::containers::MetadataCache::default(),
             probes,
             disks,
             nets,
@@ -296,6 +304,10 @@ impl Collector {
                 .map(|t| now.duration_since(t).as_secs_f64().max(0.001))
                 .unwrap_or(dt_secs);
             self.cached_procs = self.collect_procs(refresh_dt);
+            #[cfg(target_os = "linux")]
+            if self.probes.docker_metadata {
+                self.containers.refresh_local(&self.cached_procs);
+            }
         }
         // Volumes and their space. What disks read and write is counted for the
         // whole machine below.
@@ -422,6 +434,10 @@ impl Collector {
             disk_io,
             net,
             procs,
+            #[cfg(target_os = "linux")]
+            containers: self.containers.entries().clone(),
+            #[cfg(not(target_os = "linux"))]
+            containers: Default::default(),
             gpus,
             power,
             services,
@@ -1426,7 +1442,8 @@ Inter-|   Receive                                                |  Transmit
 
     #[test]
     fn unrequested_probes_report_nothing() {
-        let snap = Collector::new(1000, Probes::PROCESSES).sample();
+        let snap = Collector::new(1000, Probes::default()).sample();
+        assert!(snap.containers.is_empty());
         assert!(snap.services.is_empty() && snap.gpus.is_empty());
         assert!(snap.power.thermal_zones.is_empty());
         assert!(snap

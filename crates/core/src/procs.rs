@@ -856,25 +856,34 @@ fn section(tree: &Tree<'_, '_>, row: &TreeRow<'_>, before: &mut Option<Rank>) ->
     Section::between(before.replace(rank), rank)
 }
 
+/// Separate the optional container name or workload from its short ID.
+fn named_container<'a>(row: &'a TreeRow<'_>) -> Option<(&'a str, &'a str)> {
+    if matches!(row.key, RowKey::Container(_)) {
+        return row.label.rsplit_once(" · ");
+    }
+    None
+}
+
 /// The label toned by the row's CPU, with container IDs, `(deleted)` and
 /// `[system]` receding at every CPU level.
 pub(crate) fn label(row: &TreeRow<'_>) -> Vec<Span> {
     let tone = Tone::label(row.totals.cpu_pct);
-    let mut spans =
-        if let (RowKey::Container(_), Some((kind, id))) = (&row.key, row.label.split_once(' ')) {
-            vec![
-                Span::new(format!("{kind} "), tone),
-                Span::new(id.to_owned(), Tone::Muted),
-            ]
-        } else if let Some((before, after)) = row.label.split_once("(deleted)") {
-            vec![
-                Span::new(before.to_owned(), tone),
-                Span::new("(deleted)", Tone::Muted),
-                Span::new(after.to_owned(), tone),
-            ]
-        } else {
-            vec![Span::new(row.label.clone(), tone)]
-        };
+    let mut spans = if let Some((name, id)) = named_container(row) {
+        vec![
+            Span::new(name.to_owned(), tone),
+            Span::new(format!(" · {id}"), Tone::Muted),
+        ]
+    } else if matches!(row.key, RowKey::Container(_)) {
+        vec![Span::new(row.label.clone(), Tone::Muted)]
+    } else if let Some((before, after)) = row.label.split_once("(deleted)") {
+        vec![
+            Span::new(before.to_owned(), tone),
+            Span::new("(deleted)", Tone::Muted),
+            Span::new(after.to_owned(), tone),
+        ]
+    } else {
+        vec![Span::new(row.label.clone(), tone)]
+    };
     spans.retain(|span| !span.text.is_empty());
     if system_only(&row.members) {
         spans.push(Span::new(" [system]", Tone::Muted));
@@ -984,7 +993,9 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
     let home = snap.host.home.as_deref();
     let shown = |path: &str| process_tree::display_path(path, home);
     let mut details = Details {
-        title: row.label.clone(),
+        title: named_container(row)
+            .map_or(row.label.as_str(), |(name, _)| name)
+            .to_owned(),
         icon: Some(row.icon),
         kind: match &row.key {
             RowKey::Container(_) => Kind::Container,
@@ -1009,7 +1020,7 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
         users.join(", "),
     );
     if let RowKey::Container(id) = &row.key {
-        details.add("Container", id.as_str());
+        container_details(&mut details, snap, id);
     }
     let paths = |of: &dyn Fn(&ProcTick) -> Option<String>| -> BTreeSet<String> {
         row.members.iter().filter_map(|p| of(p)).collect()
@@ -1031,6 +1042,18 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
     let command = command.filter(|command| !command.is_empty());
     details.add_list(COMMAND, Items::Command, command);
     details
+}
+
+fn container_details(details: &mut Details, snap: &Snapshot, id: &str) {
+    details.add("Container", id);
+    if let Some(container) = snap.containers.get(id) {
+        if details.kind == Kind::Process {
+            details.add("Container name", &container.name);
+        }
+        details.add("Image", &container.image);
+        details.add("Compose project", &container.compose_project);
+        details.add("Compose service", &container.compose_service);
+    }
 }
 
 fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details {
@@ -1081,10 +1104,9 @@ fn of_process(row: &TreeRow<'_>, process: &ProcTick, snap: &Snapshot) -> Details
     details.add_ages(process.age(snap));
     let project = process.project.as_ref();
     details.add("Repository", project.map_or("", |project| &project.repo));
-    details.add(
-        "Container",
-        process.docker_container.as_deref().unwrap_or_default(),
-    );
+    if let Some(id) = &process.docker_container {
+        container_details(&mut details, snap, id);
+    }
     let line = |text: Option<String>| text.filter(|text| !text.is_empty());
     details.add_list(
         "Folder",

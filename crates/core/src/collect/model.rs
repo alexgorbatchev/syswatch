@@ -351,6 +351,15 @@ pub struct PressureTick {
     pub io_full: f32,
 }
 
+/// Display metadata supplied by the Docker daemon on the sampled host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DockerMetadata {
+    pub name: String,
+    pub image: String,
+    pub compose_project: String,
+    pub compose_service: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Snapshot {
     pub t: SystemTime,
@@ -371,6 +380,9 @@ pub struct Snapshot {
     /// PSI stall percentages. None on non-Linux and on kernels
     /// without CONFIG_PSI.
     pub pressure: Option<PressureTick>,
+    /// Keyed by the full ID already found in a process's cgroup or shim.
+    #[serde(default)]
+    pub containers: std::collections::BTreeMap<String, DockerMetadata>,
 }
 
 impl Snapshot {
@@ -396,6 +408,7 @@ impl Default for Snapshot {
             services: Vec::new(),
             net_rates_estimated: true,
             pressure: None,
+            containers: Default::default(),
         }
     }
 }

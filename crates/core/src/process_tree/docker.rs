@@ -2,20 +2,27 @@
 
 use std::collections::BTreeMap;
 
+use super::ownership::{executable_name, shell};
 use super::{Build, GroupKey, RowKey, Totals, TreeGroup, TreeRow};
 use crate::collect::ProcTick;
 
 pub(super) fn infrastructure(p: &ProcTick) -> bool {
-    let name = p
-        .exe
-        .as_deref()
-        .filter(|exe| !exe.is_empty())
-        .and_then(|exe| exe.rsplit(['/', '\\']).next())
-        .unwrap_or(&p.name);
-    matches!(
-        name.trim_end_matches(" (deleted)"),
-        "docker" | "dockerd" | "docker-proxy"
-    )
+    matches!(executable_name(p), "docker" | "dockerd" | "docker-proxy")
+}
+
+/// When the daemon cannot name the container, only name a workload its
+/// visible programs agree on. A shim, init or shell identifies no workload.
+fn workload<'a>(members: &[&'a ProcTick]) -> Option<&'a str> {
+    let mut programs = members.iter().map(|p| executable_name(p)).filter(|name| {
+        !shell(name)
+            && !matches!(
+                *name,
+                "" | "init" | "tini" | "docker-init" | "dumb-init" | "containerd-shim"
+            )
+            && !name.starts_with("containerd-shim-")
+    });
+    let name = programs.next()?;
+    programs.all(|other| other == name).then_some(name)
 }
 
 pub(super) fn append<'a>(
@@ -33,10 +40,22 @@ pub(super) fn append<'a>(
         }
     }
     for (id, members) in containers {
+        let name = build
+            .snap
+            .containers
+            .get(id)
+            .map(|container| container.name.as_str())
+            .filter(|name| !name.is_empty())
+            .or_else(|| workload(&members));
+        let short: String = id.chars().take(12).collect();
+        let label = match name {
+            Some(name) => format!("{name} · {short}"),
+            None => short,
+        };
         children.push(TreeRow {
             collapsed_from: None,
             key: RowKey::Container(id.into()),
-            label: format!("container {}", id.chars().take(12).collect::<String>()),
+            label,
             icon: '\u{f0868}',
             depth: 1,
             totals: Totals::of(build.snap, members.iter().copied()),

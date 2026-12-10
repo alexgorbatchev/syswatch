@@ -98,6 +98,33 @@ fn docker_expands_containers_to_unique_pid_leaves_and_preserves_real_parents() {
 }
 
 #[test]
+fn docker_fallback_reports_only_a_recognizable_workload() {
+    let mut snap = docker_snapshot();
+    let key = RowKey::Container("a".repeat(64));
+    let label = |snap: &Snapshot| {
+        let tree = Forest::new(snap);
+        let tree = Tree::new(snap, &tree, GroupMode::Project);
+        tree.expanded_rows(&tree.groups(None))
+            .into_iter()
+            .find(|row| row.key == key)
+            .unwrap()
+            .label
+    };
+    assert_eq!(label(&snap), "chromium · aaaaaaaaaaaa");
+    snap.procs[5].exe = Some("/usr/bin/chrome helper".into());
+    assert_eq!(label(&snap), "aaaaaaaaaaaa", "ambiguous workload");
+    snap.procs.retain(|p| p.pid != 21 && p.pid != 22);
+    assert_eq!(label(&snap), "aaaaaaaaaaaa", "only the shim is visible");
+    snap.procs[3].exe = None;
+    snap.procs[3].name = "containerd-shim".into();
+    assert_eq!(
+        label(&snap),
+        "aaaaaaaaaaaa",
+        "only a shim's comm is readable"
+    );
+}
+
+#[test]
 fn docker_container_workloads_remain_tools_even_when_their_program_is_an_os_helper() {
     let mut snap = docker_snapshot();
     snap.procs.retain(|p| p.pid == 30);

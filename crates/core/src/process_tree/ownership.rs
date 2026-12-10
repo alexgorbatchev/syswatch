@@ -61,7 +61,7 @@ impl OwnershipIndex {
             for index in path.into_iter().rev() {
                 candidates[index] = parents[index]
                     .and_then(|parent| candidates[parent])
-                    .or_else(|| (!shell(&procs[index])).then_some(index));
+                    .or_else(|| (!shell(executable_name(&procs[index]))).then_some(index));
                 resolved[index] = true;
             }
         }
@@ -110,7 +110,7 @@ impl<'s> Ownership<'s, '_> {
     }
 }
 
-fn executable_name(p: &ProcTick) -> &str {
+pub(super) fn executable_name(p: &ProcTick) -> &str {
     p.exe
         .as_deref()
         .filter(|s| !s.is_empty())
@@ -119,9 +119,9 @@ fn executable_name(p: &ProcTick) -> &str {
         .trim_end_matches(" (deleted)")
 }
 
-fn shell(p: &ProcTick) -> bool {
+pub(super) fn shell(name: &str) -> bool {
     matches!(
-        executable_name(p),
+        name,
         "sh" | "bash"
             | "zsh"
             | "fish"
@@ -175,7 +175,7 @@ fn boundary(p: &ProcTick) -> bool {
 }
 
 fn prompt_shell(p: &ProcTick) -> bool {
-    if !shell(p) {
+    if !shell(executable_name(p)) {
         return false;
     }
     // A bare shell is a session boundary even when its launcher is an

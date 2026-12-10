@@ -292,6 +292,7 @@ pub(super) fn with(
             column()
                 .gap_2()
                 .children(command)
+                .children(facts::docker(details, cx))
                 .children(facts::sessions(&state.sessions, cx).map(|sessions| {
                     div()
                         .id("group-sessions")

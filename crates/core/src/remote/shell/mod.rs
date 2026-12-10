@@ -13,6 +13,7 @@ mod tests;
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::collect::containers::{MetadataCache, DOCKER_FORMAT};
 use crate::collect::projects::remote_identity;
 use crate::collect::{DiskUsageTick, HostInfo, InterfaceTick, ProcTick, ProjectIdentity, Snapshot};
 use crate::signal::{Refusal, Signal, Target};
@@ -100,6 +101,7 @@ pub(super) struct Measured {
     rates: Rates,
     disks: (Option<Instant>, Vec<DiskUsageTick>),
     processes: (Option<Instant>, Vec<ProcTick>),
+    containers: MetadataCache,
     began: HashMap<u32, String>,
     repositories: HashMap<String, (Instant, Option<ProjectIdentity>)>,
 }
@@ -124,6 +126,7 @@ impl Measured {
             rates: Rates::default(),
             disks: (None, Vec::new()),
             processes: (None, Vec::new()),
+            containers: MetadataCache::default(),
             began: HashMap::new(),
             repositories: HashMap::new(),
         };
@@ -167,12 +170,17 @@ impl Measured {
             };
             self.processes = (Some(now), list);
             self.began = began;
+            if self.system == System::Linux && self.containers.observe(&self.processes.1) {
+                let answer = host.ask(&format!("containers {DOCKER_FORMAT}"))?;
+                self.containers.update(&answer.get("containers"));
+            }
             self.find_repositories(now, host)?;
             // A host that is slow to list them is not asked again at once.
             self.processes.0 = Some(Instant::now());
         }
         snap.disks.clone_from(&self.disks.1);
         snap.procs.clone_from(&self.processes.1);
+        snap.containers.clone_from(self.containers.entries());
         Ok(snap)
     }
 

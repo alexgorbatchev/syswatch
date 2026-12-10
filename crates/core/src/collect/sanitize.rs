@@ -77,6 +77,17 @@ pub fn scrub_snapshot(snap: &mut Snapshot) {
     scrub(&mut snap.host.cpu_model);
     scrub_opt(&mut snap.host.home);
 
+    snap.containers.retain(|id, metadata| {
+        if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return false;
+        }
+        scrub(&mut metadata.name);
+        scrub(&mut metadata.image);
+        scrub(&mut metadata.compose_project);
+        scrub(&mut metadata.compose_service);
+        true
+    });
+
     for d in &mut snap.disks {
         scrub(&mut d.mount_point);
         scrub(&mut d.device);
@@ -187,6 +198,19 @@ mod tests {
         let clean = "x·[2Jy";
 
         let mut snap = Snapshot {
+            containers: [
+                (
+                    "a".repeat(64),
+                    crate::collect::DockerMetadata {
+                        name: evil.into(),
+                        image: evil.into(),
+                        compose_project: evil.into(),
+                        compose_service: evil.into(),
+                    },
+                ),
+                (evil.into(), Default::default()),
+            ]
+            .into(),
             disks: vec![DiskUsageTick {
                 mount_point: evil.into(),
                 device: evil.into(),
@@ -242,6 +266,7 @@ mod tests {
         snap.power.live_data_hint = Some(evil.into());
 
         scrub_snapshot(&mut snap);
+        assert_eq!(snap.containers.len(), 1);
 
         // Serialize the whole snapshot and assert no ESC survives anywhere —
         // catches fields the explicit walk forgot, as long as they're in

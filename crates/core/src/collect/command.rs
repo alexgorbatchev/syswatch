@@ -9,7 +9,7 @@
 //! the collector keeps its cached value.
 
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// Budget for the periodic collectors (services, power, GPU stats,
@@ -31,39 +31,51 @@ pub const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
 /// after `sh` is killed) keeps the write end open, and joining would
 /// wait for it. The reader exits on its own once the pipe closes.
 pub fn run_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
-    let mut child = Command::new(program)
-        .args(args)
+    limited_output(Command::new(program).args(args), timeout, u64::MAX).map(|(_, stdout)| stdout)
+}
+
+/// Capture stdout with a deadline and an output limit. Check the exit status
+/// before trusting a command whose output may be incomplete on failure.
+pub(super) fn limited_output(
+    command: &mut Command,
+    timeout: Duration,
+    limit: u64,
+) -> Option<(ExitStatus, String)> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
 
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
+    let stdout = child.stdout.take()?;
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
         let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        text
+        let result = stdout
+            .take(limit.saturating_add(1))
+            .read_to_string(&mut text);
+        let _ = send.send(result.ok().filter(|&n| n as u64 <= limit).map(|_| text));
     });
 
     let started = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => {
-                let _ = child.wait();
-                return reader.join().ok();
+            Ok(Some(status)) => {
+                let text = receive
+                    .recv_timeout(timeout.saturating_sub(started.elapsed()))
+                    .ok()??;
+                return Some((status, text));
             }
             Ok(None) if started.elapsed() >= timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
-                drop(reader);
                 return None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                drop(reader);
                 return None;
             }
         }
@@ -83,6 +95,21 @@ mod tests {
     #[test]
     fn missing_program_is_none() {
         assert!(run_with_timeout("syswatch-no-such-binary", &[], Duration::from_secs(1)).is_none());
+    }
+
+    #[test]
+    fn bounded_output_checks_byte_count_and_reports_exit_status() {
+        let bounded = |script: &str| {
+            limited_output(
+                Command::new("sh").args(["-c", script]),
+                Duration::from_secs(3),
+                3,
+            )
+        };
+        assert!(bounded("printf 1234").is_none());
+        let (status, output) = bounded("printf 123; exit 3").unwrap();
+        assert_eq!(output, "123");
+        assert_eq!(status.code(), Some(3));
     }
 
     #[test]

@@ -362,6 +362,90 @@ fn a_machine_that_says_nothing_shows_nothing() {
 }
 
 #[test]
+fn shell_container_names_follow_verified_membership_and_reuse_the_first_lookup() {
+    const ID: &str = "abababababababababababababababababababababababababababababababab";
+    let files = format!(
+        "==> /proc/5/stat <==\n5 (cache) S 1 5 5 0 -1 0 0 0 0 0 10 5 0 0 20 0 3 0 700 4096 2\n\
+         \n==> /proc/5/cgroup <==\n0::/docker/{ID}\n"
+    );
+    let metadata = format!("[\"{ID}\",\"cache-1\",\"redis:7\",\"store\",\"cache\"]\n");
+    struct Host<'a> {
+        files: &'a str,
+        metadata: &'a str,
+        listings: usize,
+    }
+    impl Asks for Host<'_> {
+        fn ask(&mut self, request: &str) -> std::io::Result<Answer> {
+            let mut answer = Answer::default();
+            match request.split_once(' ').map_or(request, |(name, _)| name) {
+                "processes" => {
+                    answer.section("files");
+                    answer.text(self.files.as_bytes());
+                }
+                "containers" => {
+                    self.listings += 1;
+                    answer.section("containers");
+                    answer.text(self.metadata.as_bytes());
+                }
+                _ => {}
+            }
+            Ok(answer)
+        }
+    }
+    let mut host = Host {
+        files: &files,
+        metadata: &metadata,
+        listings: 0,
+    };
+    let mut measured = Measured::start(System::Linux, "", &mut host, Duration::ZERO).unwrap();
+    let snap = measured.snapshot(&mut host).unwrap();
+    let container = &snap.containers[ID];
+    assert_eq!(container.name, "cache-1");
+    assert_eq!(container.compose_service, "cache");
+    assert_eq!(host.listings, 1);
+    host.files = "";
+    measured.processes.0 = None;
+    assert!(measured.snapshot(&mut host).unwrap().containers.is_empty());
+    assert_eq!(host.listings, 1);
+}
+
+#[test]
+fn shell_docker_queries_local_sockets_with_a_read_deadline_and_fixed_columns() {
+    use std::os::unix::net::UnixListener;
+
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("docker.sock");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    let endpoint = format!("unix://{}", socket.display());
+    let script = format!(
+        r#"uname() {{ echo Linux; }}
+timeout() {{ test "$1 $2 $3" = '-k 1 2' && shift 3 && "$@"; }}
+docker() {{ printf '%s\n' "$@"; }}
+syswatch() {{ return 1; }}
+token=t0k protocol=1 interval=1000
+printf 'containers %s\n' "$format" | (
+{SCRIPT}
+)
+"#
+    );
+    for configured in [endpoint.as_str(), "tcp://other.example:1234"] {
+        let result = Command::new("sh")
+            .args(["-c", &script])
+            .env("HOME", root.path())
+            .env("DOCKER_HOST", configured)
+            .env("XDG_RUNTIME_DIR", root.path())
+            .env("format", DOCKER_FORMAT)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        let answer = String::from_utf8(result.stdout).unwrap();
+        let expected = format!("--host\n{endpoint}\nps\n--no-trunc\n--format\n{DOCKER_FORMAT}\n");
+        assert_eq!(answer.matches(&expected).count(), 1, "{answer}");
+        assert!(!answer.contains("tcp://"), "{answer}");
+    }
+}
+
+#[test]
 fn pressure_is_told_only_where_the_machine_has_it() {
     let system = |pressure: &'static str| {
         let sections = ["pressure cpu", "pressure memory", "pressure io"]

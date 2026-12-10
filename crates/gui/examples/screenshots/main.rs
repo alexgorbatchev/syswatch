@@ -574,6 +574,18 @@ fn states() -> Vec<State> {
             LARGE,
             vec![Charts(ChartStyle::Bars5), Run(Command::Show(View::Disk))],
         ),
+        (
+            "docker-container",
+            dark,
+            (1800., 1060.),
+            vec![
+                Run(Command::Show(View::Processes)),
+                Run(Command::Find),
+                Type("postgres"),
+                Press("enter"),
+                Run(Command::Move(Step::Previous(1))),
+            ],
+        ),
         ("expanded", dark, LARGE, expand()),
         ("expanded-light", light, LARGE, expand()),
         ("cpu", dark, LARGE, show(View::Cpu)),

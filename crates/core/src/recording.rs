@@ -236,6 +236,13 @@ mod tests {
             ..Default::default()
         };
         snap.host.hostname = "box".into();
+        snap.containers.insert(
+            "a".repeat(64),
+            crate::collect::DockerMetadata {
+                name: format!("web-{secs}"),
+                ..Default::default()
+            },
+        );
         snap.cpu.usage_pct = secs as f32;
         snap.cpu.per_core = vec![1.5; 32];
         snap.disks = vec![DiskUsageTick {

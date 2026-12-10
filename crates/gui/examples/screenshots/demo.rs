@@ -13,6 +13,7 @@ const CORES: usize = 16;
 const HOME: &str = "/home/robin";
 /// Seconds from one look at the processes to the next.
 const LOOK: u64 = 3;
+const POSTGRES_ID: &str = "4f1a2b7c9d3e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abc";
 
 /// How busy something is: a share of one core, around which it moves.
 #[derive(Clone, Copy)]
@@ -201,6 +202,16 @@ pub fn at(second: u64) -> Snapshot {
     let mut snap = Snapshot {
         t: start() + Duration::from_secs(second),
         procs: machine.procs,
+        containers: [(
+            POSTGRES_ID.into(),
+            syswatch_core::collect::DockerMetadata {
+                name: "storefront-db-1".into(),
+                image: "postgres:17".into(),
+                compose_project: "storefront".into(),
+                compose_service: "db".into(),
+            },
+        )]
+        .into(),
         net_rates_estimated: false,
         ..Snapshot::default()
     };
@@ -545,7 +556,7 @@ fn containers(machine: &mut Machine, init: u32) {
         },
         load(1., 130 * MIB),
     );
-    let postgres = docker("4f1a2b7c9d3e5f60718293a4b5c6d7e8f901234567890abcdef1234567890ab");
+    let postgres = docker(POSTGRES_ID);
     let first = machine.add(
         daemon,
         "postgres",

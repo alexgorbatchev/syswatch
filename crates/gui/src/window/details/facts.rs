@@ -227,6 +227,27 @@ fn fact(fact: &Fact, ruled: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The container's image and Compose identity, above its member processes.
+pub(super) fn docker(details: &Details, cx: &App) -> Option<Div> {
+    if details.kind != syswatch_core::procs::Kind::Container {
+        return None;
+    }
+    let mut fields = details
+        .facts
+        .iter()
+        .filter(|f| matches!(f.label, "Image" | "Compose project" | "Compose service"))
+        .peekable();
+    fields.peek()?;
+    let mut section = column()
+        .flex_none()
+        .text_size(cx.theme().text_size(TextSize::Xs))
+        .debug_selector(|| "docker-metadata".into());
+    while let Some(field) = fields.next() {
+        section = section.child(fact(field, fields.peek().is_some(), cx));
+    }
+    Some(section)
+}
+
 fn list(list: &List, cx: &App) -> AnyElement {
     let items = list.items.iter().enumerate().map(|(at, item)| {
         let id = SharedString::from(format!("{}-{at}", list.label));

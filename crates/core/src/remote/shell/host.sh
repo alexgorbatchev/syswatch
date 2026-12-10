@@ -89,6 +89,27 @@ processes_linux() {
   head -c 4096 /proc/[0-9]*/stat /proc/[0-9]*/cmdline /proc/[0-9]*/cgroup
 }
 
+# Ask local daemons only. A slow daemon or missing optional command must not
+# hold up process sampling. The format selects just names, images and Compose.
+containers_linux() {
+  mark containers
+  command -v docker >/dev/null && command -v timeout >/dev/null || return
+  configured=
+  case ${DOCKER_HOST:-} in unix:///*) configured=${DOCKER_HOST#unix://} ;; esac
+  rootless=
+  case ${XDG_RUNTIME_DIR:-} in /*) rootless=$XDG_RUNTIME_DIR/docker.sock ;; esac
+  system_socket=/var/run/docker.sock
+  test "$configured" = "$system_socket" && configured=
+  test "$rootless" = "$system_socket" && rootless=
+  test "$configured" = "$rootless" && configured=
+  for socket in "$configured" "$rootless" "$system_socket"; do
+    test -S "$socket" && test -w "$socket" || continue
+    DOCKER_CONTEXT= DOCKER_TLS_VERIFY= DOCKER_TLS= timeout -k 1 2 \
+      docker --host "unix://$socket" ps --no-trunc --format "$1" | head -c 262144
+    printf '\n'
+  done
+}
+
 about_darwin() {
   mark os
   sw_vers
@@ -202,6 +223,7 @@ while read -r request rest; do
       "about_$on" 2>/dev/null
       ;;
     system | disks | processes) "${request}_$on" 2>/dev/null ;;
+    containers) test "$on" = linux && containers_linux "$rest" 2>/dev/null ;;
     repository) repository "$rest" 2>/dev/null ;;
     # Split on purpose: PIDs and start times hold no spaces.
     signal) signal $rest ;;

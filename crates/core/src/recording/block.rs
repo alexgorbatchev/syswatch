@@ -152,6 +152,7 @@ fn without_processes(snap: &Snapshot) -> Snapshot {
         services: snap.services.clone(),
         net_rates_estimated: snap.net_rates_estimated,
         pressure: snap.pressure,
+        containers: snap.containers.clone(),
     }
 }
 

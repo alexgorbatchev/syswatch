@@ -168,6 +168,40 @@ fn rows_of_all_hosts_are_drilled_down_to(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_container_shows_its_metadata_above_its_processes(cx: &mut TestAppContext) {
+    let mut snap = machine(1);
+    let id = "a".repeat(64);
+    for p in &mut snap.procs {
+        p.docker_container = Some(id.clone());
+    }
+    snap.containers.insert(
+        id,
+        syswatch_core::collect::DockerMetadata {
+            name: "billing-db".into(),
+            image: "postgres:17".into(),
+            compose_project: "billing".into(),
+            compose_service: "db".into(),
+        },
+    );
+    let (view, _, cx) = open(cx, Some(snap));
+    assert!(cx.debug_bounds("docker-metadata").is_none());
+    drill("billing-db · aaaaaaaaaaaa", &view, cx);
+    for width in [1400., 800.] {
+        cx.simulate_resize(size(px(width), px(960.)));
+        cx.run_until_parked();
+        let fields = cx.debug_bounds("docker-metadata").expect("Docker metadata");
+        let key = view.read_with(cx, |view, cx| {
+            format!(
+                "column-tree-row-inside {:?}",
+                view.processes().read(cx).table().details.tree[0].key
+            )
+        });
+        let member = cx.debug_bounds(key.leak()).expect("first process");
+        assert!(fields.bottom() <= member.top());
+    }
+}
+
+#[gpui::test]
 fn the_command_of_a_process_is_in_the_details(cx: &mut TestAppContext) {
     let mut snap = machine(1);
     let long = format!("/usr/bin/zed {}", "--flag ".repeat(400));
