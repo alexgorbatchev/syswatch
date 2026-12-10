@@ -63,9 +63,11 @@ fn human(
     out: &mut impl Write,
 ) -> io::Result<()> {
     let paint = Paint { color };
+    let groups = if table.groups == 1 { "group" } else { "groups" };
+    let pids = if table.pids == 1 { "PID" } else { "PIDs" };
     writeln!(
         out,
-        "{}  {} groups · {} PIDs · cpu {:.1}% · mem {} / {}",
+        "{}  {} {groups} · {} {pids} · cpu {:.1}% · mem {} / {}",
         paint.bold(&snap.host.hostname),
         table.groups,
         table.pids,

@@ -650,7 +650,8 @@ selected row is and uses. What is shown stays where it is as use changes.
 ## Command
 
 `syswatch procs tree` measures CPU for `--interval` milliseconds (100–5000,
-default 1000) and prints every row. `AGENT=1` prints one bullet per row; see the
+default 1000) and prints every row. The human summary counts top-level groups and PIDs.
+`AGENT=1` prints one bullet per row. See the
 [agent skill](../skills/syswatch/SKILL.md) for its format. Human output uses Nerd
 Font icons and is coloured on a terminal unless `NO_COLOR` is set.
 

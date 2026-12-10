@@ -52,7 +52,7 @@ host:box groups:66 pids:339 cpu:43.7% mem:34.9GB/124.9GB
 - `[system]` marks rows made only of operating system helpers. `(deleted)` marks a program whose executable, or a directory that, was replaced or removed while processes use it.
 - Top-level rows list tools before system rows, then by the larger of their CPU and memory shares (30% or more, 10–30%, 2–10%, less), repositories first within these, then by name.
 
-Human output shows the same rows as aligned columns with Nerd Font icons and gray branch lines. It is coloured on a terminal unless `NO_COLOR` is set.
+Human output reports the total groups and PIDs above the aligned columns, with singular labels for a count of one. It uses Nerd Font icons and gray branch lines and is coloured on a terminal unless `NO_COLOR` is set.
 
 ## syswatch serve
 

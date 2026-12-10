@@ -87,7 +87,7 @@ fn people_get_the_dense_columns_with_branch_lines() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         lines[0],
-        "box  1 groups · 2 PIDs · cpu 43.7% · mem 34.0 GB / 124.0 GB"
+        "box  1 group · 2 PIDs · cpu 43.7% · mem 34.0 GB / 124.0 GB"
     );
     assert_eq!(
         lines[2].split_whitespace().collect::<Vec<_>>(),
@@ -109,6 +109,22 @@ fn people_get_the_dense_columns_with_branch_lines() {
     // Columns line up under their headers.
     let ends: Vec<_> = lines[2..].iter().map(|l| l.chars().count()).collect();
     assert!(ends.windows(2).all(|pair| pair[0] == pair[1]), "{text}");
+}
+
+#[test]
+fn human_summary_matches_each_count() {
+    let mut snap = machine();
+    for (pids, counts) in [(1, "1 group · 1 PID"), (0, "0 groups · 0 PIDs")] {
+        snap.procs.truncate(pids);
+        let mut out = Vec::new();
+        tree::write(&snap, environment(Mode::Human, false), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text
+            .lines()
+            .next()
+            .unwrap()
+            .starts_with(&format!("box  {counts} ·")));
+    }
 }
 
 #[test]
