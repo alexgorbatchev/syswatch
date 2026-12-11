@@ -3,8 +3,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use syswatch_core::remote::askpass;
-use syswatch_core::remote::{Event, Helpers, Measure, Platform, Reply, Status};
+use syswatch_core::remote::askpass::{self, Question};
+use syswatch_core::remote::{
+    Connection, Event, Helpers, Measure, Measuring, Platform, Reply, Status,
+};
 
 use super::menu::{choose, item, kill, toasts, type_keys, wait};
 use super::*;
@@ -524,25 +526,31 @@ fn saving_can_fail(cx: &mut TestAppContext) {
 
 /// Something `ssh` asks, and who waits for the answer.
 fn question(
-    text: &'static str,
+    question: Question,
     view: &Entity<MainWindow>,
     cx: &mut VisualTestContext,
-) -> std::sync::mpsc::Receiver<Option<String>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (prompt_tx, prompts) = std::sync::mpsc::channel();
-    let listener = askpass::Listener::new(move |prompt| {
-        let _ = prompt_tx.send(prompt);
-    })
-    .unwrap();
-    std::thread::spawn(move || {
-        let answer = askpass::ask(&listener.socket(), text, None).unwrap();
-        let _ = tx.send(answer);
+) -> async_channel::Receiver<String> {
+    let mut answer = None;
+    let measuring = Measuring {
+        helpers: Helpers::default(),
+        tick_ms: 1000,
+    };
+    let connection = Connection::through(measuring, |questions| {
+        answer = Some(questions.ask(question));
+        Err(std::io::Error::other("only asks"))
     });
-    let prompt = prompts.recv().unwrap();
+    let events = connection.events();
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        Event::Status(Status::Connecting)
+    ));
+    let Event::Prompt(prompt) = events.try_recv().unwrap() else {
+        panic!("expected an SSH prompt");
+    };
     let monitor = view.read_with(cx, |view, _| view.machines[1].monitor.clone());
     monitor.update(cx, |monitor, cx| monitor.take(Event::Prompt(prompt), cx));
     cx.run_until_parked();
-    rx
+    answer.unwrap()
 }
 
 #[gpui::test]
@@ -559,36 +567,36 @@ fn what_ssh_asks_is_answered_in_the_window(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.show_this_computer(cx));
     cx.run_until_parked();
 
-    let answer = question("Password:", &view, cx);
+    let answer = question(Question::secret("Password:"), &view, cx);
     assert!(covered(&view, cx));
     cx.simulate_input("pä ss");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!(answer.recv().unwrap().as_deref(), Some("pä ss"));
+    assert_eq!(answer.try_recv().as_deref(), Ok("pä ss"));
     assert!(!covered(&view, cx));
 
     // Nothing typed for one question is left for the next.
-    let answer = question("Password:", &view, cx);
+    let answer = question(Question::secret("Password:"), &view, cx);
     press("prompt-ok", cx);
-    assert_eq!(answer.recv().unwrap().as_deref(), Some(""));
+    assert_eq!(answer.try_recv().as_deref(), Ok(""));
 
-    let answer = question("Continue connecting (yes/no)?", &view, cx);
+    let answer = question(Question::confirm("Continue connecting?"), &view, cx);
     press("prompt-ok", cx);
-    assert_eq!(answer.recv().unwrap().as_deref(), Some("yes"));
+    assert_eq!(answer.try_recv().as_deref(), Ok("yes"));
 
-    let answer = question("Password:", &view, cx);
+    let answer = question(Question::secret("Password:"), &view, cx);
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert_eq!(answer.recv().unwrap(), None);
+    assert_eq!(answer.try_recv(), Err(async_channel::TryRecvError::Closed));
 
     // A question ends with its connection.
-    let answer = question("Password:", &view, cx);
+    let answer = question(Question::secret("Password:"), &view, cx);
     let monitor = view.read_with(cx, |view, _| view.machines[1].monitor.clone());
     monitor.update(cx, |monitor, cx| {
         monitor.take(Event::Status(Status::Ended("gone".into())), cx);
     });
     cx.run_until_parked();
-    assert_eq!(answer.recv().unwrap(), None);
+    assert_eq!(answer.try_recv(), Err(async_channel::TryRecvError::Closed));
     assert!(!covered(&view, cx));
     cx.simulate_keystrokes("3");
     assert_eq!(shown(&view, cx), View::Memory, "keys come back");
