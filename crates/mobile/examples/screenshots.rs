@@ -70,7 +70,7 @@ fn scene(
 
 fn main() -> anyhow::Result<()> {
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
-    let screens: [(&str, WindowAppearance, bool, Steps); 21] = [
+    let screens: [(&str, WindowAppearance, bool, Steps); 23] = [
         ("hosts", dark, true, |_| Ok(())),
         ("hosts-light", light, true, |_| Ok(())),
         ("none", dark, false, |_| Ok(())),
@@ -95,9 +95,15 @@ fn main() -> anyhow::Result<()> {
         }),
         ("host", dark, true, host),
         ("host-light", light, true, host),
+        ("workloads-before", dark, true, |driver| {
+            workloads(driver, false)
+        }),
+        ("workloads-after", dark, true, |driver| {
+            workloads(driver, true)
+        }),
         ("host-open", dark, true, |driver| {
             host(driver)?;
-            open(driver)
+            open(driver, [0, 1, 2])
         }),
         ("row", dark, true, row),
         ("row-light", light, true, row),
@@ -183,8 +189,8 @@ fn host(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
     })
 }
 
-fn open(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
-    for at in [0, 1, 2] {
+fn open(driver: &mut Driver<'_, Phones>, rows: [usize; 3]) -> anyhow::Result<()> {
+    for at in rows {
         step(driver, |view, _, cx| {
             if let Screen::Host(_, list) = view.screen().clone() {
                 list.update(cx, |list, cx| {
@@ -197,6 +203,19 @@ fn open(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
         })?;
     }
     Ok(())
+}
+
+fn workloads(driver: &mut Driver<'_, Phones>, annotated: bool) -> anyhow::Result<()> {
+    step(driver, |view, _, cx| {
+        let hosts = view.hosts().clone();
+        let monitor = hosts.read(cx).get("studio").unwrap().monitor.clone();
+        monitor.update(cx, |monitor, cx| {
+            let sample = demo::workloads(demo::at(DEMO_SECONDS), annotated);
+            monitor.push(sample, cx);
+        });
+    })?;
+    host(driver)?;
+    open(driver, [0, 1, 3])
 }
 
 fn row(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {

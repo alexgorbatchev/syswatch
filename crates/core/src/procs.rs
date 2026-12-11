@@ -123,6 +123,8 @@ pub enum Kind {
     Repository,
     Checkout,
     Folder,
+    WorkloadProject,
+    Workload,
     Application,
     Containers,
     Container,
@@ -138,6 +140,8 @@ impl Kind {
             Self::Repository => "Repository",
             Self::Checkout => "Checkout",
             Self::Folder => "Folder",
+            Self::WorkloadProject => "Workload project",
+            Self::Workload => "Workload",
             Self::Application => "Application",
             Self::Containers => "Containers",
             Self::Container => "Container",
@@ -158,6 +162,10 @@ impl Kind {
                  works in it. A repository can have several."
             }
             Self::Folder => "All that works in a folder and in those in it.",
+            Self::WorkloadProject => {
+                "Running workloads that a launcher labels with this project name."
+            }
+            Self::Workload => "A running job or task identified by its launcher.",
             Self::Application => "One program and the helpers it started.",
             Self::Containers => "Every Docker container.",
             Self::Container => "One container, with the processes in it.",
@@ -1001,6 +1009,8 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
             RowKey::Container(_) => Kind::Container,
             RowKey::Group(GroupKey::Docker) => Kind::Containers,
             RowKey::Group(GroupKey::Project { .. }) => Kind::Repository,
+            RowKey::Group(GroupKey::WorkloadProject(_)) => Kind::WorkloadProject,
+            RowKey::Group(GroupKey::Workload(_)) => Kind::Workload,
             RowKey::Directory(GroupKey::Project { .. }, path) if is_checkout(row, path) => {
                 Kind::Checkout
             }
@@ -1021,6 +1031,15 @@ fn of_group(row: &TreeRow<'_>, snap: &Snapshot) -> Details {
     );
     if let RowKey::Container(id) = &row.key {
         container_details(&mut details, snap, id);
+    }
+    if let RowKey::Group(GroupKey::Workload(id)) = &row.key {
+        details.add("Run ID", id);
+        let locations: BTreeSet<_> = row
+            .members
+            .iter()
+            .filter_map(|p| p.cwd.as_deref().map(shown))
+            .collect();
+        details.add_list("Working directories", Items::Paths, locations);
     }
     let paths = |of: &dyn Fn(&ProcTick) -> Option<String>| -> BTreeSet<String> {
         row.members.iter().filter_map(|p| of(p)).collect()

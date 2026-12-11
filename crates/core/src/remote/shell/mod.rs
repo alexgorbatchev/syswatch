@@ -49,6 +49,12 @@ impl Answer {
         found.map_or(&[], |(_, body)| body)
     }
 
+    fn sections(&self, prefix: &'static str) -> impl Iterator<Item = (&str, &[u8])> {
+        self.0
+            .iter()
+            .filter_map(move |(name, body)| Some((name.strip_prefix(prefix)?, body.as_slice())))
+    }
+
     fn get(&self, title: &str) -> std::borrow::Cow<'_, str> {
         String::from_utf8_lossy(self.bytes(title))
     }
@@ -88,6 +94,7 @@ impl System {
 struct Processes {
     list: Vec<ProcTick>,
     began: HashMap<u32, String>,
+    workloads: Vec<crate::collect::Workload>,
 }
 
 /// A machine measured so far.
@@ -101,6 +108,7 @@ pub(super) struct Measured {
     rates: Rates,
     disks: (Option<Instant>, Vec<DiskUsageTick>),
     processes: (Option<Instant>, Vec<ProcTick>),
+    workloads: Vec<crate::collect::Workload>,
     containers: MetadataCache,
     began: HashMap<u32, String>,
     repositories: HashMap<String, (Instant, Option<ProjectIdentity>)>,
@@ -126,6 +134,7 @@ impl Measured {
             rates: Rates::default(),
             disks: (None, Vec::new()),
             processes: (None, Vec::new()),
+            workloads: Vec::new(),
             containers: MetadataCache::default(),
             began: HashMap::new(),
             repositories: HashMap::new(),
@@ -164,11 +173,16 @@ impl Measured {
         }
         if due(self.processes.0, now, PROCESSES) {
             let answer = host.ask("processes")?;
-            let Processes { list, began } = match self.system {
+            let Processes {
+                list,
+                began,
+                workloads,
+            } = match self.system {
                 System::Linux => self.linux.processes(&answer, &self.about, &self.users),
                 System::Darwin => self.darwin.processes(&answer, now),
             };
             self.processes = (Some(now), list);
+            self.workloads = workloads;
             self.began = began;
             if self.system == System::Linux && self.containers.observe(&self.processes.1) {
                 let answer = host.ask(&format!("containers {DOCKER_FORMAT}"))?;
@@ -180,6 +194,7 @@ impl Measured {
         }
         snap.disks.clone_from(&self.disks.1);
         snap.procs.clone_from(&self.processes.1);
+        snap.workloads.clone_from(&self.workloads);
         snap.containers.clone_from(self.containers.entries());
         Ok(snap)
     }

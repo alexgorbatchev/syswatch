@@ -215,6 +215,11 @@ fn scene_from_state(state: State) -> Scene<Env, MainWindow> {
     let is_past = steps.iter().any(|step| matches!(step, Do::Past));
     let is_churn = steps.iter().any(|step| matches!(step, Do::Churn(..)));
     let chart_gaps = steps.iter().any(|step| matches!(step, Do::ChartGaps));
+    let workload_annotations = match name {
+        "workloads-before" => Some(false),
+        "workloads-after" => Some(true),
+        _ => None,
+    };
     // The made-up computer has the helper installed in one picture alone.
     let look: fn(u32) -> syswatch_reader::Status = if name == "settings-helper" {
         |_| syswatch_reader::Status {
@@ -264,6 +269,14 @@ fn scene_from_state(state: State) -> Scene<Env, MainWindow> {
             *env.active_preferences.borrow_mut() = Some(preferences.clone());
             let root = if is_past {
                 env.past.clone()
+            } else if let Some(annotated) = workload_annotations {
+                cx.new(|cx| {
+                    let mut monitor = Monitor::default();
+                    for snapshot in env.taken.iter().cloned() {
+                        monitor.push(demo::workloads(snapshot, annotated), cx);
+                    }
+                    monitor
+                })
             } else if chart_gaps {
                 cx.new(|cx| {
                     let mut monitor = Monitor::default();
@@ -549,6 +562,8 @@ fn states() -> Vec<State> {
     };
     vec![
         ("overview", dark, LARGE, vec![]),
+        ("workloads-before", dark, (1340., 670.), process_layout(vec![])),
+        ("workloads-after", dark, (1340., 670.), process_layout(vec![])),
         (
             "overview-bar-gaps",
             dark,

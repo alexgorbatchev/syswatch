@@ -1000,6 +1000,8 @@ fn details(drawn: &Drawn<'_>, machines: &[Machine<'_>], trees: &[Tree<'_, '_>]) 
         let kind = match &drawn.row.key {
             Key::Work(GroupKey::Project { .. }) => Kind::Repository,
             Key::Work(GroupKey::Directory { .. }) => Kind::Folder,
+            Key::Work(GroupKey::WorkloadProject(_)) => Kind::WorkloadProject,
+            Key::Work(GroupKey::Workload(_)) => Kind::Workload,
             Key::Work(GroupKey::Docker) => Kind::Containers,
             _ => Kind::Application,
         };

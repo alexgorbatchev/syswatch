@@ -784,6 +784,12 @@ pub(super) fn holds(over: bool, window: &Window, cx: &App) -> bool {
     over || lent(window, cx)
 }
 
+pub(super) fn process_counts(groups: usize, pids: usize) -> String {
+    let group = if groups == 1 { "group" } else { "groups" };
+    let process = if pids == 1 { "process" } else { "processes" };
+    format!("{groups} {group} · {pids} {process}")
+}
+
 /// How a press on a row chooses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Press {
@@ -1254,10 +1260,7 @@ impl Render for Processes {
             .icon(View::Processes.icon(), color)
             .note(match self.table.of {
                 Some(all) => finder::count(self.table.rows.len(), all),
-                None => format!(
-                    "{} groups · {} processes",
-                    self.table.groups, self.table.pids
-                ),
+                None => process_counts(self.table.groups, self.table.pids),
             })
             .trailing(room.toolbar(controls, &self.preferences))
             .child(

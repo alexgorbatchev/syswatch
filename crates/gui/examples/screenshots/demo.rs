@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use syswatch_core::collect::{
     DiskUsageTick, FanTick, InterfaceTick, PressureTick, ProcTick, ProcessScope, ProjectIdentity,
-    Snapshot, ThermalZone,
+    Snapshot, ThermalZone, Workload,
 };
 
 const GIB: u64 = 1 << 30;
@@ -14,6 +14,37 @@ const HOME: &str = "/home/robin";
 /// Seconds from one look at the processes to the next.
 const LOOK: u64 = 3;
 const POSTGRES_ID: &str = "4f1a2b7c9d3e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abc";
+
+pub fn workloads(mut snapshot: Snapshot, annotated: bool) -> Snapshot {
+    snapshot.procs = [
+        (2500, "0bd91a8de44137a8", "integration", 1_500 * MIB),
+        (2501, "3f7f0b311ef630db", "unit tests", 1_200 * MIB),
+    ]
+    .into_iter()
+    .map(|(pid, id, title, mem_rss)| {
+        if annotated {
+            snapshot.workloads.push(Workload {
+                id: id.into(),
+                title: title.into(),
+                project: Some("copper".into()),
+                pids: vec![pid],
+            });
+        }
+        ProcTick {
+            pid,
+            name: "bun".into(),
+            exe: Some("/usr/bin/bun".into()),
+            user: "robin".into(),
+            cwd: Some(format!("{HOME}/.cache/runner/workspaces/{id}")),
+            mem_rss,
+            start_time: Some(start()),
+            ..ProcTick::default()
+        }
+    })
+    .collect();
+    snapshot.containers.clear();
+    snapshot
+}
 
 /// How busy something is: a share of one core, around which it moves.
 #[derive(Clone, Copy)]

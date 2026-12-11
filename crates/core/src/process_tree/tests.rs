@@ -9,6 +9,57 @@ mod metrics;
 mod parents;
 mod singletons;
 
+#[test]
+fn workload_groups_preserve_runs_and_give_docker_precedence() {
+    let mut procs = vec![
+        process(1, "/bin/bun", 8.0),
+        process(2, "/bin/bun", 8.0),
+        process(3, "/bin/bun", 8.0),
+        process(4, "/bin/bun", 8.0),
+    ];
+    for process in &mut procs {
+        process.cwd = Some("/home/alex/.cache/worker/workspaces/hash".into());
+    }
+    procs[2].docker_container = Some("a".repeat(64));
+    let mut snap = snapshot(procs);
+    snap.workloads = vec![
+        crate::collect::Workload {
+            id: "one".into(),
+            title: "test".into(),
+            project: Some("Copper".into()),
+            pids: vec![1, 3],
+        },
+        crate::collect::Workload {
+            id: "two".into(),
+            title: "test".into(),
+            project: Some("Copper".into()),
+            pids: vec![2],
+        },
+    ];
+    let forest = Forest::new(&snap);
+    let projected = Tree::new(&snap, &forest, GroupMode::Project);
+    let groups = projected.groups(None);
+    let project = groups.iter().find(|group| group.label == "Copper").unwrap();
+    assert_eq!(project.members.len(), 2);
+    assert_eq!(project.totals.cpu_pct, Some(2.));
+    let rows = projected.expanded_rows(&groups);
+    let jobs: Vec<_> = rows.iter().filter(|row| row.label == "test").collect();
+    assert_eq!(jobs.len(), 2);
+    assert_ne!(jobs[0].key, jobs[1].key);
+    assert!(jobs.iter().all(|row| row.depth == 1 && row.count == 1));
+    let pids: HashSet<_> = rows
+        .iter()
+        .filter_map(|row| row.process.map(|p| p.pid))
+        .collect();
+    assert_eq!(pids, HashSet::from([1, 2, 3, 4]));
+    let docker = groups.iter().find(|group| group.label == "Docker").unwrap();
+    assert_eq!(docker.members[0].pid, 3);
+    assert!(!Tree::new(&snap, &forest, GroupMode::Application)
+        .groups(None)
+        .iter()
+        .any(|group| group.label == "Copper"));
+}
+
 fn process(pid: u32, exe: &str, cpu: f32) -> ProcTick {
     ProcTick {
         pid,

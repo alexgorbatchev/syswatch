@@ -160,6 +160,9 @@ pub struct Collector {
     /// re-merged with the per-tick bw/gpu/mem detail on every sample; only
     /// rebuilt when `procs_stale`.
     cached_procs: Vec<ProcTick>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    annotations: super::workloads::local::Annotations,
+    cached_workloads: Vec<Workload>,
     projects: super::projects::ProjectResolver,
     gpu: Option<GpuDiscovery>,
     power: Option<PowerCollector>,
@@ -248,6 +251,9 @@ impl Collector {
             last_iface: HashMap::new(),
             last_proc_io: HashMap::new(),
             cached_procs: Vec::new(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            annotations: super::workloads::local::Annotations::default(),
+            cached_workloads: Vec::new(),
             projects: super::projects::ProjectResolver::default(),
             gpu: probes.gpu.then(GpuDiscovery::new),
             power: probes.power.then(PowerCollector::new),
@@ -434,6 +440,7 @@ impl Collector {
             disk_io,
             net,
             procs,
+            workloads: self.cached_workloads.clone(),
             #[cfg(target_os = "linux")]
             containers: self.containers.entries().clone(),
             #[cfg(not(target_os = "linux"))]
@@ -657,8 +664,18 @@ impl Collector {
         let mut next_io = HashMap::with_capacity(self.cached_procs.len());
         let mut out = Vec::with_capacity(self.cached_procs.len());
         let (users, projects, last_io) = (&self.users, &mut self.projects, &self.last_proc_io);
+        let mut annotations = self.annotations.scan(self.host.home.as_deref());
         self.reader.scan(|process| {
             let stat = process.stat;
+            if let Some(scan) = &mut annotations {
+                scan.observe(
+                    process.pid,
+                    process.status.effective_user,
+                    stat.started,
+                    Some(stat.started),
+                    process.cgroup,
+                );
+            }
             let before = last_io.get(&process.pid).copied().unwrap_or(process.io);
             next_io.insert(process.pid, process.io);
             let user = process.status.user.and_then(|user| {
@@ -697,6 +714,7 @@ impl Collector {
             });
         });
         self.last_proc_io = next_io;
+        self.cached_workloads = annotations.map_or_else(Vec::new, |scan| scan.finish(&out));
         out
     }
 
@@ -705,6 +723,8 @@ impl Collector {
         let mut next_io: HashMap<u32, (u64, u64)> =
             HashMap::with_capacity(self.procs.processes().len());
         let mut out: Vec<ProcTick> = Vec::with_capacity(self.procs.processes().len());
+        #[cfg(target_os = "macos")]
+        let mut annotations = self.annotations.scan(self.host.home.as_deref());
 
         for (pid, p) in self.procs.processes() {
             // Threads are no programs of their own.
@@ -712,6 +732,17 @@ impl Collector {
                 continue;
             }
             let pid_u = pid.as_u32();
+            #[cfg(target_os = "macos")]
+            if let Some(scan) = &mut annotations {
+                let uid = p.effective_user_id().map(|uid| **uid);
+                let start = p.start_time();
+                let identity = if scan.needs_identity(pid_u, uid) {
+                    super::workloads::local::start_us(pid_u, uid, start)
+                } else {
+                    None
+                };
+                scan.observe(pid_u, uid, start * 1_000_000, identity, None);
+            }
             let io = p.disk_usage();
             let cumulative = (io.total_read_bytes, io.total_written_bytes);
             let prev = self.last_proc_io.get(&pid_u).copied().unwrap_or(cumulative);
@@ -758,6 +789,7 @@ impl Collector {
         self.last_proc_io = next_io;
         #[cfg(target_os = "macos")]
         {
+            self.cached_workloads = annotations.map_or_else(Vec::new, |scan| scan.finish(&out));
             let projects = &mut self.projects;
             self.other_users
                 .refresh(&mut out, Instant::now(), |cwd| projects.resolve(cwd, now));

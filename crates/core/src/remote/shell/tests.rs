@@ -14,8 +14,16 @@ struct Here {
 
 impl Here {
     fn new(shell: &str) -> Self {
+        Self::with_home(shell, None)
+    }
+
+    fn with_home(shell: &str, home: Option<&std::path::Path>) -> Self {
         let script = format!("token=t0k protocol=1 interval=1000\n{SCRIPT}");
-        let mut child = Command::new(shell)
+        let mut command = Command::new(shell);
+        if let Some(home) = home {
+            command.env("HOME", home);
+        }
+        let mut child = command
             .args(["-c", &script])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -37,6 +45,50 @@ impl Here {
         assert!(!line.is_empty(), "the script ended");
         line
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shell_annotates_a_live_same_account_process_from_a_private_note() {
+    use std::fs;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path().join(".cache/syswatch/workloads");
+    fs::create_dir_all(&directory).unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let pid = std::process::id();
+    let stat = fs::read(format!("/proc/{pid}/stat")).unwrap();
+    let start = crate::collect::procfs::Stat::read(pid, &stat)
+        .unwrap()
+        .started;
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let mut note = serde_json::json!({
+        "version": 1, "id": "run", "title": "Integration", "project": "Copper",
+        "pid": pid, "start": start, "boot_id": boot.trim(),
+    });
+    let path = directory.join("run.json");
+    fs::write(&path, serde_json::to_vec_pretty(&note).unwrap()).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let wrong_name = directory.join("wrong-name.json");
+    fs::copy(&path, &wrong_name).unwrap();
+    symlink(&path, directory.join("link.json")).unwrap();
+    note["id"] = "public".into();
+    let public = directory.join("public.json");
+    fs::write(&public, serde_json::to_vec(&note).unwrap()).unwrap();
+    fs::set_permissions(&public, fs::Permissions::from_mode(0o644)).unwrap();
+    let mut here = Here::with_home("sh", Some(home.path()));
+    let about = here.ask("about").unwrap();
+    let processes = here.ask("processes").unwrap();
+    let sections: Vec<_> = processes
+        .sections("workload ")
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(sections, ["run", "wrong-name"]);
+    let result = linux::Counters::default().processes(&processes, &about, &HashMap::new());
+    assert_eq!(result.workloads.len(), 1);
+    assert_eq!(result.workloads[0].title, "Integration");
+    assert!(result.workloads[0].pids.contains(&pid));
 }
 
 impl Drop for Here {

@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-11 09:35
+last_modified: 2026-12-11 12:31
 status: current
 ---
 
@@ -450,6 +450,41 @@ kind build on each other. The background fades over five seconds.
 The Processes panel hides system processes by default. Use the filter button
 beside search to show them with their `[system]` badges. The filter applies to
 search results and the process counts in this panel.
+
+### Workload annotations
+
+A launcher can give a running job a title and an optional project name. The
+project tree shows project → run → tools and PIDs. Separate runs keep their own
+rows even when their titles match. Run details show the run ID and process
+details still show the working directory. Docker membership takes precedence.
+Annotations work on Linux locally and over SSH, and on macOS locally and over
+SSH with a SysWatch helper that supports them.
+
+On the machine running the job, write a UTF-8 JSON file to
+`~/.cache/syswatch/workloads/<id>.json` under the monitored account. Use a
+directory owned by that account and writable only by its owner. Write a regular
+file with mode `0600` and atomically rename it into place. SysWatch examines up
+to 256 entries per scan, each at most 4 KiB. Remove the file when the run ends.
+
+```json
+{"version":1,"id":"copper-123","title":"Integration","project":"Copper","pid":1234,"start":5678,"boot_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
+```
+
+- Use a unique ID per run. Use 1–80 ASCII letters, digits, underscores or hyphens.
+  The filename must match the ID.
+- Use a title and, optionally, a project name of up to 160 UTF-8 bytes each.
+- Use the PID and start time of a live process under the monitored account.
+  On Linux, set `start` to field 22 of `/proc/<pid>/stat` and `boot_id` to
+  `/proc/sys/kernel/random/boot_id` without its newline. On macOS, use the
+  process's Unix start time in microseconds from `PROC_PIDTBSDINFO` and omit
+  `boot_id`.
+- Omit `cgroup` to include the anchor and its same-account descendants. On
+  Linux cgroup v2, an optional `cgroup` names the absolute path of the run's
+  dedicated cgroup. The anchor must be in that cgroup or a subgroup. In that
+  case, all same-account members of the cgroup and its subgroups appear in the run.
+
+SysWatch verifies the anchor in each process sample. Stale or invalid
+annotations leave processes in their ordinary groups.
 
 ### Columns
 

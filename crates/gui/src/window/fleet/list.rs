@@ -644,8 +644,8 @@ impl Fleet {
             .note(match self.table.of {
                 Some(all) => finder::count(self.table.rows.len(), all),
                 None => format!(
-                    "{} groups · {} processes · CPU per computer",
-                    self.table.work, self.table.pids
+                    "{} · CPU per computer",
+                    processes::process_counts(self.table.work, self.table.pids)
                 ),
             })
             .trailing(room.toolbar(finder::field(self.finder.as_ref(), cx), &self.preferences))

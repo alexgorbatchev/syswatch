@@ -383,6 +383,17 @@ pub struct Snapshot {
     /// Keyed by the full ID already found in a process's cgroup or shim.
     #[serde(default)]
     pub containers: std::collections::BTreeMap<String, DockerMetadata>,
+    #[serde(default)]
+    pub workloads: Vec<Workload>,
+}
+
+/// A publisher's label and the processes verified as members of this run.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Workload {
+    pub id: String,
+    pub title: String,
+    pub project: Option<String>,
+    pub pids: Vec<u32>,
 }
 
 impl Snapshot {
@@ -409,6 +420,7 @@ impl Default for Snapshot {
             net_rates_estimated: true,
             pressure: None,
             containers: Default::default(),
+            workloads: Vec::new(),
         }
     }
 }

@@ -66,6 +66,7 @@ impl Stat {
 pub(crate) struct Status {
     /// Who it runs as.
     pub user: Option<u32>,
+    pub effective_user: Option<u32>,
     pub threads: Option<u32>,
     /// The most memory it ever held, in bytes.
     pub peak: Option<u64>,
@@ -78,7 +79,9 @@ impl Status {
         let first = |rest: &str| rest.split_whitespace().next()?.parse::<u64>().ok();
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("Uid:") {
-                status.user = first(rest).map(|user| user as u32);
+                let mut ids = rest.split_whitespace();
+                status.user = ids.next().and_then(|id| id.parse().ok());
+                status.effective_user = ids.next().and_then(|id| id.parse().ok());
             } else if let Some(rest) = line.strip_prefix("Threads:") {
                 status.threads = first(rest).map(|threads| threads as u32);
             } else if let Some(rest) = line.strip_prefix("VmHWM:") {
@@ -176,6 +179,7 @@ Threads:\t17
 ";
         let status = Status::read(text);
         assert_eq!(status.user, Some(1000));
+        assert_eq!(status.effective_user, Some(1001));
         assert_eq!(status.threads, Some(17));
         assert_eq!(status.peak, Some(2412 * 1024));
     }

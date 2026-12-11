@@ -1,11 +1,11 @@
 //! Process grouping shared by every process view, independent of terminal rendering.
 use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use crate::collect::{ProcTick, ProcessScope, Snapshot};
+use crate::collect::{ProcTick, ProcessScope, Snapshot, Workload};
 use crate::order::{Order, Sorting, Weight};
 use crate::tiers::Tiers;
 
@@ -52,6 +52,8 @@ pub enum GroupKey {
     Application { identity: String },
     Directory { path: String },
     Project { host: String, repo: String },
+    WorkloadProject(String),
+    Workload(String),
 }
 
 /// Resource totals for one process or a group of processes.
@@ -229,6 +231,7 @@ pub struct Forest {
 struct Partition {
     ownership: OwnershipIndex,
     groups: Vec<Part<usize>>,
+    workloads: HashMap<u32, usize>,
     tracked_application: RefCell<Option<(u32, Vec<usize>)>>,
 }
 
@@ -281,15 +284,25 @@ impl Forest {
         };
         cell.get_or_init(|| {
             let ownership = OwnershipIndex::new(snap, mode);
+            let mut workloads = HashMap::new();
+            if mode == GroupMode::Project {
+                for (index, workload) in snap.workloads.iter().enumerate() {
+                    for &pid in &workload.pids {
+                        workloads.entry(pid).or_insert(index);
+                    }
+                }
+            }
             let groups = partition(
                 mode,
                 snap.host.home.as_deref(),
                 snap.procs.iter().enumerate(),
                 &ownership.read(snap),
+                |pid| workloads.get(&pid).map(|&index| &snap.workloads[index]),
             );
             Partition {
                 ownership,
                 groups,
+                workloads,
                 tracked_application: RefCell::default(),
             }
         })
@@ -303,6 +316,7 @@ fn fingerprint(snap: &Snapshot) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     snap.procs.len().hash(&mut hasher);
     snap.host.home.hash(&mut hasher);
+    snap.workloads.hash(&mut hasher);
     for p in &snap.procs {
         identify(p, &mut hasher);
     }
@@ -391,6 +405,7 @@ fn partition<'s, M>(
     home: Option<&str>,
     procs: impl IntoIterator<Item = (M, &'s ProcTick)>,
     ownership: &Ownership<'s, '_>,
+    workload: impl Fn(u32) -> Option<&'s Workload>,
 ) -> Vec<Part<M>> {
     // The flag records whether any member's owner is still on disk.
     let mut grouped: BTreeMap<GroupKey, (Part<M>, bool, Option<Folder<'s>>)> = BTreeMap::new();
@@ -403,6 +418,19 @@ fn partition<'s, M>(
             || docker::infrastructure(owner)
         {
             (GroupKey::Docker, "Docker".into(), '\u{f0868}')
+        } else if let Some(workload) = workload(process.pid) {
+            match &workload.project {
+                Some(project) => (
+                    GroupKey::WorkloadProject(project.clone()),
+                    project.clone(),
+                    '\u{f07b}',
+                ),
+                None => (
+                    GroupKey::Workload(workload.id.clone()),
+                    workload.title.clone(),
+                    WORKLOAD_ICON,
+                ),
+            }
         } else if let Some(location) = location::of(process).filter(|_| mode == GroupMode::Project)
         {
             location.group(home)
@@ -436,13 +464,18 @@ fn partition<'s, M>(
         .map(|(mut group, live, folder)| {
             if let Some(folder) = folder {
                 group.label = folder.label(home);
-            } else if live && group.label.ends_with(" (deleted)") {
+            } else if matches!(group.key, GroupKey::Application { .. })
+                && live
+                && group.label.ends_with(" (deleted)")
+            {
                 group.label.truncate(group.label.len() - " (deleted)".len());
             }
             group
         })
         .collect()
 }
+
+const WORKLOAD_ICON: char = '\u{f0ae}';
 
 /// Total and order partitioned groups, each by the weight of its row.
 fn rank<'s>(
@@ -915,14 +948,12 @@ impl<'s, 'f> Tree<'s, 'f> {
     }
 
     fn build_rows(&self, groups: &[TreeGroup<'s>], expansion: Expansion<'_>) -> Vec<TreeRow<'s>> {
+        let partition = self.forest.partition(self.snap, self.mode);
         let build = Build {
             snap: self.snap,
             order: self.order,
-            ownership: self
-                .forest
-                .partition(self.snap, self.mode)
-                .ownership
-                .read(self.snap),
+            ownership: partition.ownership.read(self.snap),
+            workloads: &partition.workloads,
             expansion,
         };
         let mut rows = Vec::new();
@@ -954,6 +985,10 @@ impl<'s, 'f> Tree<'s, 'f> {
                     build.append_folder(&mut rows, &group.members, (&key, &group.key), 1)
                 }
                 GroupKey::Application { .. } => tree::append(&mut rows, &build, group, &key, 1),
+                GroupKey::WorkloadProject(_) => build.append_workloads(&mut rows, group),
+                GroupKey::Workload(_) => {
+                    build.append_applications(&mut rows, &group.members, &key, 1)
+                }
             }
         }
         if self.mode == GroupMode::Project {
@@ -993,10 +1028,47 @@ struct Build<'s, 'b> {
     snap: &'s Snapshot,
     order: Order<'b>,
     ownership: Ownership<'s, 'b>,
+    workloads: &'b HashMap<u32, usize>,
     expansion: Expansion<'b>,
 }
 
 impl<'s> Build<'s, '_> {
+    fn append_workloads(&self, rows: &mut Vec<TreeRow<'s>>, project: &TreeGroup<'s>) {
+        let mut runs = BTreeMap::<usize, Vec<_>>::new();
+        for &process in &project.members {
+            if let Some(&index) = self.workloads.get(&process.pid) {
+                runs.entry(index).or_default().push(process);
+            }
+        }
+        let jobs = runs.into_iter().map(|(index, members)| {
+            let workload = &self.snap.workloads[index];
+            let group = GroupKey::Workload(workload.id.clone());
+            TreeRow {
+                collapsed_from: None,
+                key: RowKey::Group(group.clone()),
+                label: workload.title.clone(),
+                icon: WORKLOAD_ICON,
+                depth: 1,
+                totals: Totals::of(self.snap, members.iter().copied()),
+                count: members.len(),
+                process: None,
+                owner: None,
+                members,
+                group,
+            }
+        });
+        for row in self.sorted(jobs.collect(), |row| row) {
+            if self.expansion.contains(&row.key) {
+                let key = row.key.clone();
+                let members = row.members.clone();
+                rows.push(row);
+                self.append_applications(rows, &members, &key, 2);
+            } else {
+                rows.push(row);
+            }
+        }
+    }
+
     fn weight(&self, row: &TreeRow<'_>) -> Weight {
         self.order.row(self.snap, &row.key, &row.totals)
     }
@@ -1099,6 +1171,7 @@ impl<'s> Build<'s, '_> {
             self.snap.host.home.as_deref(),
             procs.iter().map(|&p| (p, p)),
             &self.ownership,
+            |_| None,
         );
         let weight = |app: &TreeGroup<'_>| self.application_weight(app, context);
         for app in rank(self.snap, self.order, parts, weight) {
@@ -1176,6 +1249,7 @@ impl<'s> Build<'s, '_> {
             None,
             here.into_iter().map(|process| (process, process)),
             &self.ownership,
+            |_| None,
         );
         let weight = |app: &TreeGroup<'_>| self.application_weight(app, context);
         let mut entries: Vec<_> = rank(self.snap, self.order, parts, weight)

@@ -115,7 +115,11 @@ impl Counters {
         }
         self.used = (Some(now), used);
         list.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct));
-        Processes { list, began }
+        Processes {
+            list,
+            began,
+            workloads: Vec::new(),
+        }
     }
 }
 

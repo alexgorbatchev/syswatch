@@ -4,7 +4,7 @@ description: Use when finding which projects, tools, containers or processes are
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-28 13:40
-  last_modified: 2026-12-10 10:52
+  last_modified: 2026-12-11 12:31
   status: current
 ---
 
@@ -18,7 +18,7 @@ AGENT=1 syswatch procs tree --interval 3000
 
 ## syswatch
 
-Reads local process, repository and container metadata. Only `syswatch serve` acts, on requests from its input, and `syswatch phone`, which listens for a phone and adds its key where agreed.
+Reads local process, repository, container and workload metadata. Only `syswatch serve` acts, on requests from its input, and `syswatch phone`, which listens for a phone and adds its key where agreed.
 
 - `--help`, `-h` (bool, default: false): print help. `syswatch help`, `syswatch help help`, `syswatch help procs tree`, `syswatch help serve`, `syswatch help skill` and `syswatch help skill install` print the same screens, and every command accepts `--help`.
 - `--version`, `-V` (bool, default: false): print the version.
@@ -47,6 +47,7 @@ host:box groups:66 pids:339 cpu:43.7% mem:34.9GB/124.9GB
 ```
 
 - Levels run repository or directory, checkout or folder in it, tool, helper, process. Checkouts of a repository that share a folder below the home directory or root share a row of it and nest in it, labelled by the rest of their path. Directories outside repositories that share a folder at the top of the home directory or root share a row and nest in it. `Docker` groups containers, then their processes. Container labels pair the Docker name with the short ID. When the name is unavailable, they show a recognizable workload and the ID, or the ID alone. The optional name lookup uses the monitored Linux host’s Docker CLI and local Unix socket. Programs without a known working directory group by application.
+- A verified launcher annotation groups the job under its title and optional project name. Simultaneous runs have separate rows. Docker membership takes precedence. SysWatch reads the annotations from the monitored account on the machine running the job.
 - `cpu` is a share of the whole machine, so one busy core of 32 is 3%. `n/a` means the core count is unknown. `mem` is resident memory in 1024-based units through EB, summed over the row.
 - `procs` appears when a row holds more than one process; `pid` appears on rows that are a single process.
 - `[system]` marks rows made only of operating system helpers. `(deleted)` marks a program whose executable, or a directory that, was replaced or removed while processes use it.

@@ -27,6 +27,7 @@ mod services;
 #[cfg(target_os = "linux")]
 mod sock_diag;
 mod worker;
+pub(crate) mod workloads;
 
 pub use collector::{host_name, Collector, Probes};
 pub use model::*;

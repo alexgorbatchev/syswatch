@@ -87,6 +87,38 @@ processes_linux() {
   ls -ln /proc/[0-9]*/exe /proc/[0-9]*/cwd
   mark files
   head -c 4096 /proc/[0-9]*/stat /proc/[0-9]*/cmdline /proc/[0-9]*/cgroup
+  workloads_linux
+}
+
+# A bounded collection of private, atomically published workload annotations.
+workloads_linux() {
+  directory="$HOME/.cache/syswatch/workloads"
+  test -d "$directory" && test ! -L "$directory" || return
+  uid=$(id -u) || return
+  case $(stat -c '%u:%a' "$directory") in
+    "$uid":[0-7][0145][0145] | "$uid":[0-7][0-7][0145][0145]) ;;
+    *) return ;;
+  esac
+  mark workload-uid
+  printf '%s\n' "$uid"
+  mark workload-boot
+  cat /proc/sys/kernel/random/boot_id || return
+  remaining=256
+  for note in "$directory"/*.json; do
+    test "$remaining" -gt 0 || break
+    remaining=$((remaining - 1))
+    test -f "$note" && test ! -L "$note" || continue
+    filename=${note##*/}
+    note_id=${filename%.json}
+    case $note_id in '' | *[!a-zA-Z0-9_-]*) continue ;; esac
+    test "${#note_id}" -le 80 || continue
+    case $(stat -c '%u:%a' "$note") in
+      "$uid":[0-7]00 | "$uid":[0-7][0-7]00) ;;
+      *) continue ;;
+    esac
+    mark "workload $note_id"
+    head -c 4097 "$note"
+  done
 }
 
 # Ask local daemons only. A slow daemon or missing optional command must not

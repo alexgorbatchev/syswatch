@@ -378,6 +378,12 @@ mod tests {
         changed.procs[0].start_time = Some(at(20));
         changed.procs[0].cwd = Some("/changed".into());
         changed.procs[0].mem_peak = Some(991);
+        changed.workloads.push(crate::collect::Workload {
+            id: "run-20".into(),
+            title: "Integration".into(),
+            project: Some("Copper".into()),
+            pids: vec![changed.procs[0].pid],
+        });
         recording.push(&changed);
         assert_eq!(recording.blocks.len(), 1);
         assert_eq!(recording.at(at(19)).unwrap().procs.len(), 200);

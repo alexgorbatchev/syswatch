@@ -11,6 +11,7 @@ use crate::collect::collector::{parse_psi_avg10, zfs};
 use crate::collect::containers::{from_cgroup, from_shim};
 use crate::collect::process_scope::classify_on;
 use crate::collect::procfs::{interface, Stat};
+use crate::collect::workloads::RemoteNotes;
 use crate::collect::{CpuTick, DiskUsageTick, HostInfo, MemTick, PressureTick, ProcTick, Snapshot};
 
 #[derive(Default)]
@@ -131,6 +132,10 @@ impl Counters {
         let links = answer.get("links");
         let links = links_of(&links);
         let mut files = files(answer.bytes("files"));
+        let notes = RemoteNotes::parse(answer.sections("workload "));
+        let uid = answer.line("workload-uid").and_then(|uid| uid.parse().ok());
+        let boot_id = answer.line("workload-boot");
+        let mut annotations = notes.scan(uid, boot_id.as_deref());
         let mut used = HashMap::new();
         let mut began = HashMap::new();
         let mut list = Vec::new();
@@ -140,6 +145,16 @@ impl Counters {
             };
             if stat.of_the_kernel() {
                 continue;
+            }
+            let cgroup = file.cgroup.as_deref().map(String::from_utf8_lossy);
+            if let Some(scan) = &mut annotations {
+                scan.observe(
+                    *pid,
+                    owners.get(pid).copied(),
+                    stat.started,
+                    Some(stat.started),
+                    cgroup.as_deref(),
+                );
             }
             used.insert((*pid, stat.started), stat.time);
             began.insert(*pid, stat.started.to_string());
@@ -163,10 +178,10 @@ impl Counters {
                     .map(|arg| arg.to_string_lossy())
                     .collect::<Vec<_>>()
                     .join(" "),
-                docker_container: file
-                    .cgroup
+                docker_container: cgroup
                     .as_deref()
-                    .and_then(|text| from_cgroup(&String::from_utf8_lossy(text)).map(str::to_owned))
+                    .and_then(from_cgroup)
+                    .map(str::to_owned)
                     .or_else(|| from_shim(exe_path, &args).map(str::to_owned)),
                 exe: exe.map(str::to_owned),
                 cwd: links.get(&(*pid, "cwd")).map(|path| (*path).to_owned()),
@@ -185,7 +200,12 @@ impl Counters {
         }
         self.used = (now, used);
         list.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct));
-        Processes { list, began }
+        let workloads = annotations.map_or_else(Vec::new, |scan| scan.finish(&list));
+        Processes {
+            list,
+            began,
+            workloads,
+        }
     }
 }
 

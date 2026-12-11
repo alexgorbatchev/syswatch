@@ -77,6 +77,12 @@ pub fn scrub_snapshot(snap: &mut Snapshot) {
     scrub(&mut snap.host.cpu_model);
     scrub_opt(&mut snap.host.home);
 
+    snap.workloads.retain_mut(|workload| {
+        scrub(&mut workload.title);
+        scrub_opt(&mut workload.project);
+        super::workloads::valid_id(&workload.id) && !workload.title.trim().is_empty()
+    });
+
     snap.containers.retain(|id, metadata| {
         if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return false;
@@ -211,6 +217,20 @@ mod tests {
                 (evil.into(), Default::default()),
             ]
             .into(),
+            workloads: vec![
+                crate::collect::Workload {
+                    id: "run-1".into(),
+                    title: evil.into(),
+                    project: Some(evil.into()),
+                    pids: vec![123],
+                },
+                crate::collect::Workload {
+                    id: evil.into(),
+                    title: "Invalid ID".into(),
+                    project: None,
+                    pids: vec![123],
+                },
+            ],
             disks: vec![DiskUsageTick {
                 mount_point: evil.into(),
                 device: evil.into(),
@@ -267,6 +287,9 @@ mod tests {
 
         scrub_snapshot(&mut snap);
         assert_eq!(snap.containers.len(), 1);
+        assert_eq!(snap.workloads.len(), 1);
+        assert_eq!(snap.workloads[0].title, clean);
+        assert_eq!(snap.workloads[0].project.as_deref(), Some(clean));
 
         // Serialize the whole snapshot and assert no ESC survives anywhere —
         // catches fields the explicit walk forgot, as long as they're in
