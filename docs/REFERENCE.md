@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-10 10:58
+last_modified: 2026-12-11 09:35
 status: current
 ---
 
@@ -403,7 +403,8 @@ samples taken while sampling is paused do not exist.
 In **Settings**, choose **System**, **Light**, or **Dark** under **Theme**.
 System follows the computer’s appearance and is the default. The choice takes effect
 immediately and is saved in `settings.json`, whose path is under the title of
-**Settings**. **Charts** chooses **Lines**, **3 px bars** or **5 px bars** (see
+**Settings**. Tooltips use the active theme’s popover background and text colors.
+**Charts** chooses **Lines**, **3 px bars** or **5 px bars** (see
 Charts). Lines are the default.
 
 Configuration files are in `syswatch` in `$XDG_CONFIG_HOME`, which is `~/.config`

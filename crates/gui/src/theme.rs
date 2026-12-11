@@ -88,6 +88,8 @@ fn palette(mode: Mode) -> Palette {
     };
     Palette {
         active: palette.surface.mix(&palette.focus, SELECTION),
+        tooltip_bg: palette.overlay,
+        tooltip_fg: palette.fg,
         ..palette
     }
 }
@@ -153,6 +155,16 @@ mod tests {
         Tone::Critical,
         Tone::Memory,
     ];
+
+    #[test]
+    fn tooltips_use_readable_overlay_colours_in_both_modes() {
+        for mode in [Mode::Light, Mode::Dark] {
+            let colors = palette(mode);
+            assert_eq!(colors.tooltip_bg, colors.overlay, "{mode:?}");
+            assert_eq!(colors.tooltip_fg, colors.fg, "{mode:?}");
+            assert!(contrast(colors.tooltip_fg, colors.tooltip_bg) >= 4.5);
+        }
+    }
 
     #[test]
     fn text_stays_readable_in_both_modes() {

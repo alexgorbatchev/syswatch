@@ -1192,8 +1192,10 @@ impl Render for Phones {
                     .bottom(clear.bottom + px(16.))
                     .p_3()
                     .rounded(theme.radius(ely_core::theme::Radius::Md))
+                    .border_1()
+                    .border_color(theme.colors.border_strong)
                     .bg(theme.colors.tooltip_bg)
-                    .text_color(gpui::white())
+                    .text_color(theme.colors.tooltip_fg)
                     .on_click(move |_, _, cx| {
                         this.update(cx, |this, cx| {
                             this.notice = None;

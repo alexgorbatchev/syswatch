@@ -70,7 +70,7 @@ fn scene(
 
 fn main() -> anyhow::Result<()> {
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
-    let screens: [(&str, WindowAppearance, bool, Steps); 19] = [
+    let screens: [(&str, WindowAppearance, bool, Steps); 21] = [
         ("hosts", dark, true, |_| Ok(())),
         ("hosts-light", light, true, |_| Ok(())),
         ("none", dark, false, |_| Ok(())),
@@ -108,6 +108,8 @@ fn main() -> anyhow::Result<()> {
         ("key", dark, false, |driver| {
             step(driver, |view, _, cx| view.show_key(cx))
         }),
+        ("copied", dark, false, copy_key),
+        ("copied-light", light, false, copy_key),
         ("confirm", dark, true, |driver| {
             row(driver)?;
             step(driver, |view, _, cx| {
@@ -134,6 +136,11 @@ fn main() -> anyhow::Result<()> {
         .exit_after_capture(true)
         .scenes(screens.into_iter().map(scene))
         .run()
+}
+
+fn copy_key(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
+    step(driver, |view, _, cx| view.show_key(cx))?;
+    driver.click(205., 738.)
 }
 
 fn step(
