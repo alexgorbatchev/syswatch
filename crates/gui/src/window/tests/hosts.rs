@@ -1,6 +1,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use syswatch_core::remote::askpass;
 use syswatch_core::remote::{Event, Helpers, Measure, Platform, Reply, Status};
@@ -394,10 +395,20 @@ fn failures_are_shown_and_tried_again(cx: &mut TestAppContext) {
     // A connection that is lost keeps what it showed.
     let monitor = view.read_with(cx, |view, _| view.monitor().clone());
     monitor.update(cx, |monitor, cx| {
-        monitor.take(Event::Status(Status::Ended("gone".into())), cx);
+        let reason = "Read from remote host: Operation timed out\nclient_loop: Broken pipe";
+        monitor.take(Event::Status(Status::Ended(reason.into())), cx);
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("panel-Cores").is_some());
+    assert!(cx.debug_bounds("host-loss-reason").is_none());
+    let notice = cx.debug_bounds("host-loss-notice").expect("loss notice");
+    cx.simulate_mouse_move(notice.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("host-loss-reason").is_some());
+    press("host-connect", cx);
+    wait("reconnected", cx, |cx| status(&view, cx) == Some(HELPED));
+    assert!(cx.debug_bounds("host-loss-reason").is_none());
     monitor.update(cx, |monitor, cx| {
         monitor.take(Event::Status(Status::Connecting), cx);
     });

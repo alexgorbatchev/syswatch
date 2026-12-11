@@ -976,7 +976,7 @@ impl MainWindow {
         let past = monitor
             .look()
             .map(|look| look::strip(look.at, &cx.entity(), cx));
-        let banner = status.and_then(|status| connection::banner(name, status, &cx.entity()));
+        let banner = status.and_then(|status| connection::banner(name, status, &cx.entity(), cx));
         div()
             .flex()
             .flex_col()

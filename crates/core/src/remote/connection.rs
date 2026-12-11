@@ -659,7 +659,7 @@ impl Problems {
             std::thread::sleep(Duration::from_millis(5));
         }
         let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
-        Vec::from(std::mem::take(&mut *lines)).join(" · ")
+        Vec::from(std::mem::take(&mut *lines)).join("\n")
     }
 }
 

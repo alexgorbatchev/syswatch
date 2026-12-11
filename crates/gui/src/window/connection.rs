@@ -6,9 +6,9 @@ use ely_core::feedback::{Banner, ErrorView};
 use ely_core::forms::{PasswordInput, TextInput};
 use ely_core::motion::Spinner;
 use ely_core::overlays::Dialog;
-use ely_core::primitives::{IconName, Severity};
-use ely_core::theme::ActiveTheme as _;
-use gpui::{div, prelude::*, AnyElement, App, Context, Div, Entity, Window};
+use ely_core::primitives::{Icon, IconName, Severity, Tooltip};
+use ely_core::theme::{ActiveTheme as _, ControlSize, IconSize, TextSize};
+use gpui::{div, prelude::*, AnyElement, App, Context, Div, Entity, Role, SharedString, Window};
 use syswatch_core::remote::askpass::Question;
 use syswatch_core::remote::{Destination, Host, Status};
 
@@ -103,17 +103,14 @@ fn busy(what: String, action: Div, cx: &App) -> AnyElement {
 }
 
 /// Says over a host's views that they no longer move.
-pub(super) fn banner(name: &str, status: &Status, main: &Entity<MainWindow>) -> Option<AnyElement> {
-    let connect = main.clone();
+pub(super) fn banner(
+    name: &str,
+    status: &Status,
+    main: &Entity<MainWindow>,
+    cx: &App,
+) -> Option<AnyElement> {
     let banner = match status {
-        Status::Ended(reason) => Banner::new(
-            "host-lost",
-            Severity::Warning,
-            format!("Not connected to {name}, showing its last readings · {reason}"),
-        )
-        .action("Connect", move |_, cx| {
-            connect.update(cx, MainWindow::reconnect);
-        }),
+        Status::Ended(reason) => return Some(lost(name, reason, main, cx).into_any_element()),
         Status::Connecting => Banner::new(
             "host-lost",
             Severity::Info,
@@ -127,6 +124,65 @@ pub(super) fn banner(name: &str, status: &Status, main: &Entity<MainWindow>) -> 
         _ => return None,
     };
     Some(banner.into_any_element())
+}
+
+fn lost(name: &str, reason: &str, main: &Entity<MainWindow>, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let severity = Severity::Warning;
+    let summary = format!("Not connected to {name}, showing its last readings");
+    let reason = SharedString::from(reason.to_owned());
+    let connect = main.clone();
+    div()
+        .id("host-lost")
+        .role(Role::Alert)
+        .aria_label(summary.clone())
+        .aria_description(reason.clone())
+        .flex()
+        .flex_wrap()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .min_h(theme.control_height(ControlSize::Lg))
+        .px_3()
+        .py_1()
+        .bg(severity.subtle(&theme.colors))
+        .border_b_1()
+        .border_color(theme.colors.border)
+        .text_color(theme.colors.fg)
+        .text_size(theme.text_size(TextSize::Base))
+        .child(
+            marked("host-loss-notice")
+                .id("host-loss-notice")
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap_2()
+                .child(
+                    div().flex_none().child(
+                        Icon::new(severity.icon())
+                            .size(IconSize::Sm)
+                            .color(severity.color(&theme.colors)),
+                    ),
+                )
+                .child(div().min_w_0().child(summary))
+                .tooltip(Tooltip::rich(move |_, _| {
+                    marked("host-loss-reason")
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(reason.lines().map(|line| div().child(line.to_owned())))
+                        .into_any_element()
+                })),
+        )
+        .child(
+            marked("host-connect").flex_none().child(
+                Button::new("host-connect", "Connect")
+                    .size(ControlSize::Sm)
+                    .icon(IconName::RefreshCw)
+                    .on_click(move |_, _, cx| connect.update(cx, MainWindow::reconnect)),
+            ),
+        )
 }
 
 /// What the copy that comes with the app measures besides the host's own commands.

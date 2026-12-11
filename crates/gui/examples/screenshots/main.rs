@@ -521,6 +521,17 @@ fn states() -> Vec<State> {
     let custom = || vec![Run(Command::AddHost), Press("shift-tab enter")];
     let live = |installable| Status::Live(Measure::Shell { installable });
     let refused = || Status::Ended("deploy@10.0.0.1: Permission denied (publickey).".into());
+    let lost = || {
+        Host(
+            "web",
+            Status::Ended(
+                "Read from remote host 192.0.2.12: Operation timed out\n\
+                 client_loop: send disconnect: Broken pipe"
+                    .into(),
+            ),
+            true,
+        )
+    };
     let all_hosts = |more: Vec<Do>| {
         let refused = "deploy@10.0.0.4: Permission denied (publickey,password).";
         let mut steps = vec![
@@ -1169,11 +1180,19 @@ fn states() -> Vec<State> {
             "host-lost",
             light,
             LARGE,
-            vec![Host(
-                "web",
-                Status::Ended("The connection was lost".into()),
-                true,
-            )],
+            vec![lost()],
+        ),
+        (
+            "host-lost-tooltip",
+            light,
+            LARGE,
+            vec![lost(), Point(530., 104.), Rest],
+        ),
+        (
+            "host-lost-tooltip-narrow",
+            dark,
+            (640., 400.),
+            vec![lost(), Point(210., 104.), Rest],
         ),
         (
             "host-narrow",

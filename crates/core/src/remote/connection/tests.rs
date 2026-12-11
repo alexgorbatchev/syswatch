@@ -374,7 +374,7 @@ fn what_ssh_says_is_the_reason_it_ended() {
     };
     assert_eq!(
         failing("printf 'a\\nb\\nc\\n\\nme@box: Permission \\033[1mdenied\\n' >&2; exit 1"),
-        "b · c · me@box: Permission ·[1mdenied"
+        "b\nc\nme@box: Permission ·[1mdenied"
     );
     assert_eq!(failing("exit 1"), "SSH ended with status 255");
     assert_eq!(failing("kill -9 $PPID"), "SSH ended");

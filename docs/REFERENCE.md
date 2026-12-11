@@ -171,8 +171,9 @@ being saved. Forwarding, remote commands and local commands your SSH config sets
 are turned off, and an existing shared connection is used but never created.
 
 A host that does not answer fails after 20 seconds, and a lost one is noticed within a
-minute. The last readings stay on screen under a notice; connect again from it or from
-the computer menu.
+minute. The last readings stay on screen under a notice. Hover over the warning to see
+the SSH error on separate lines. Use the notice's **Connect** button or the computer
+menu to try again.
 
 ### How a host is measured
 
