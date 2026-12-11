@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::JoinHandle;
 use std::time::Instant;
 
 use russh::keys::PrivateKey;
@@ -11,6 +12,7 @@ use syswatch_core::remote::askpass::Prompt;
 use syswatch_core::remote::{Event, Measure, Status};
 use tokio::net::TcpListener;
 use tokio::process::{ChildStdin, Command};
+use tokio::sync::oneshot;
 
 use super::*;
 
@@ -213,6 +215,16 @@ struct Running {
     machine: Machine,
     port: u16,
     key: String,
+    server: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some((stop, server)) = self.server.take() {
+            let _ = stop.send(());
+            let _ = server.join();
+        }
+    }
 }
 
 impl Running {
@@ -242,7 +254,8 @@ fn start(machine: Machine) -> Running {
     let port = listener.local_addr().unwrap().port();
     listener.set_nonblocking(true).unwrap();
     let serving = machine.clone();
-    std::thread::spawn(move || {
+    let (stop, mut stopped) = oneshot::channel();
+    let server = std::thread::spawn(move || {
         let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
         runtime.block_on(async move {
             let config = Arc::new(server::Config {
@@ -253,7 +266,14 @@ fn start(machine: Machine) -> Running {
                 ..server::Config::default()
             });
             let listener = TcpListener::from_std(listener).unwrap();
-            while let Ok((stream, _)) = listener.accept().await {
+            loop {
+                let accepted = tokio::select! {
+                    _ = &mut stopped => break,
+                    accepted = listener.accept() => accepted,
+                };
+                let Ok((stream, _)) = accepted else {
+                    break;
+                };
                 serving.open.fetch_add(1, Ordering::SeqCst);
                 let guest = Guest {
                     machine: serving.clone(),
@@ -268,7 +288,12 @@ fn start(machine: Machine) -> Running {
             }
         });
     });
-    Running { machine, port, key }
+    Running {
+        machine,
+        port,
+        key,
+        server: Some((stop, server)),
+    }
 }
 
 fn methods(machine: &Machine) -> MethodSet {
@@ -360,6 +385,9 @@ fn a_host_is_measured_with_its_own_commands() {
     within_time("end", || {
         (host.machine.open.load(Ordering::SeqCst) == 0).then_some(())
     });
+    let port = host.port;
+    drop(host);
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
 }
 
 #[test]
