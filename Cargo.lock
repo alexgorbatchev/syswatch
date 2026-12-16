@@ -1201,6 +1201,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cli-command-kit"
+version = "0.4.0"
+source = "git+https://github.com/alexgorbatchev/cli-command-kit-rust.git?rev=8f4941c04d0b34f94c000dad61c11c307380ea93#8f4941c04d0b34f94c000dad61c11c307380ea93"
+dependencies = [
+ "clap",
+ "clap_complete",
+ "dirs 7.0.0",
+ "tempfile",
+ "terminal_size",
+ "unicode-width",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3301,7 +3314,7 @@ version = "0.1.0"
 source = "git+https://github.com/alexgorbatchev/gpui-screenshots?rev=16c0c5d2b669f790cd4014b230247a6471589ca1#16c0c5d2b669f790cd4014b230247a6471589ca1"
 dependencies = [
  "anyhow",
- "cli-command-kit",
+ "cli-command-kit 0.3.0",
  "comfy-table",
  "gpui-pre",
  "gpui-pre-platform",
@@ -7259,7 +7272,7 @@ name = "syswatch"
 version = "0.17.1"
 dependencies = [
  "anyhow",
- "cli-command-kit",
+ "cli-command-kit 0.4.0",
  "comfy-table",
  "serde_json",
  "syswatch-core",
