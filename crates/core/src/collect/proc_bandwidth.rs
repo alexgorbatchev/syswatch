@@ -69,9 +69,8 @@ impl Drop for WorkerHandle {
                 cvar.notify_all();
             }
             if let Ok(mut guard) = self.child.lock() {
-                if let Some(mut child) = guard.take() {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                if let Some(child) = guard.take() {
+                    stop_stream(child);
                 }
             }
         }
@@ -316,9 +315,8 @@ fn macos_streaming_worker(
 
         // Reap the child if Drop has not already taken it.
         if let Ok(mut slot) = child_slot.lock() {
-            if let Some(mut c) = slot.take() {
-                let _ = c.kill();
-                let _ = c.wait();
+            if let Some(child) = slot.take() {
+                stop_stream(child);
             }
         }
 
@@ -358,21 +356,49 @@ fn macos_streaming_worker(
 /// the descriptor is permanently readable at end of file and nettop spins on
 /// it, measured at about 1.4 cores on an M4 Pro, against under 2% of one core
 /// with an open pipe and the same sample cadence and counters.
+///
+/// The returned `Child` is a shell that runs `program` and kills it when that
+/// pipe closes. The pipe closes however this process ends, also when it is
+/// killed or exits without running destructors. `nettop` itself never exits
+/// then: it kept running for weeks, spinning on the closed pipe. Stop the
+/// stream with `stop_stream`, never by killing the shell alone.
 #[cfg(any(target_os = "macos", test))]
 fn spawn_stream(
     program: &str,
     args: &[&str],
 ) -> std::io::Result<(std::process::Child, std::fs::File)> {
+    use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
     let (reader, terminal) = open_raw_pty()?;
-    let child = Command::new(program)
+    let child = Command::new("/bin/sh")
+        .args(["-c", STREAM_GUARD, "sh", program])
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::from(terminal))
         .stderr(Stdio::null())
+        .process_group(0)
         .spawn()?;
     Ok((child, reader))
+}
+
+/// Runs its arguments as a command until that command's stdin, which nothing
+/// is written to, reaches end of file. The command gets that stdin through
+/// descriptor 3, as a shell gives a background command `/dev/null`. The shell
+/// lets go of the terminal, so that reading it ends when the command does.
+#[cfg(any(target_os = "macos", test))]
+const STREAM_GUARD: &str =
+    r#"exec 3<&0; "$@" <&3 3<&- & exec 3<&- >/dev/null; read -r _; kill -9 $!"#;
+
+/// Kill what `spawn_stream` started, the shell and its program, and reap it.
+#[cfg(any(target_os = "macos", test))]
+fn stop_stream(mut child: std::process::Child) {
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: `kill` takes no pointers. The child leads its own process
+        // group and has not been reaped, so its id names no other group.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    let _ = child.wait();
 }
 
 /// A pseudo-terminal's controller and raw-mode terminal side, both closed on
@@ -873,14 +899,59 @@ mod tests {
         let script = "exec 3<&0; cat <&3 >/dev/null & c=$!; sleep 0.3; \
                       if kill -0 $c 2>/dev/null; then echo open; else echo closed; fi; \
                       kill $c 2>/dev/null";
-        let (mut child, output) = spawn_stream("sh", &["-c", script]).expect("spawn sh");
+        let (child, output) = spawn_stream("sh", &["-c", script]).expect("spawn sh");
         let mut line = String::new();
         std::io::BufReader::new(output)
             .read_line(&mut line)
             .expect("read");
-        let _ = child.kill();
-        let _ = child.wait();
+        stop_stream(child);
         assert_eq!(line.trim(), "open");
+    }
+
+    /// Starts a stream of a program that ignores a closed stdin, as nettop does,
+    /// and returns the program's own PID with it.
+    fn stream_ignoring_stdin() -> (std::process::Child, std::fs::File, libc::pid_t) {
+        let (child, output) =
+            spawn_stream("sh", &["-c", "echo $$; exec sleep 60"]).expect("spawn sh");
+        let mut line = String::new();
+        let mut output = std::io::BufReader::new(output);
+        output.read_line(&mut line).expect("read");
+        let pid = line.trim().parse().expect("a PID");
+        (child, output.into_inner(), pid)
+    }
+
+    /// Whether `pid` is gone within a few seconds.
+    fn ends(pid: libc::pid_t) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            // SAFETY: signal 0 only asks whether the process exists.
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // SAFETY: as above; the test does not leave its program behind.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        false
+    }
+
+    #[test]
+    fn stream_program_ends_when_its_owner_is_gone() {
+        // Closing the descriptors without a signal is what the system does for
+        // an app that was killed.
+        let (mut child, output, pid) = stream_ignoring_stdin();
+        drop(child.stdin.take());
+        drop(output);
+        let ended = ends(pid);
+        stop_stream(child);
+        assert!(ended, "the program outlived its owner");
+    }
+
+    #[test]
+    fn stopping_a_stream_ends_its_program() {
+        let (child, _output, pid) = stream_ignoring_stdin();
+        stop_stream(child);
+        assert!(ends(pid), "the program outlived the stream");
     }
 
     /// Reads every line of `output` until end of file or the `EIO` Linux
@@ -900,11 +971,11 @@ mod tests {
     fn stream_child_writes_to_a_raw_terminal() {
         // nettop buffers whole blocks into a pipe; on a terminal it writes each
         // line as it goes. Raw mode passes the bytes through without `\r\n`.
-        let (mut child, output) =
+        let (child, output) =
             spawn_stream("sh", &["-c", "if [ -t 1 ]; then printf 'tty\\na\\n'; fi"])
                 .expect("spawn sh");
         let bytes = read_until_closed(output);
-        let _ = child.wait();
+        stop_stream(child);
         assert_eq!(String::from_utf8_lossy(&bytes), "tty\na\n");
     }
 
@@ -912,7 +983,7 @@ mod tests {
     fn stream_child_lines_arrive_while_it_still_runs() {
         // Perl's stdout, like nettop's, is line-buffered only on a terminal: into
         // a pipe this line would wait for the child to exit 30 s later.
-        let (mut child, output) =
+        let (child, output) =
             spawn_stream("perl", &["-e", "print qq(ready\\n); sleep 30"]).expect("spawn perl");
         let (tx, rx) = mpsc::channel();
         let reader = std::thread::spawn(move || {
@@ -921,8 +992,7 @@ mod tests {
             let _ = tx.send(line);
         });
         let line = rx.recv_timeout(Duration::from_secs(10));
-        let _ = child.kill();
-        let _ = child.wait();
+        stop_stream(child);
         let _ = reader.join();
         assert_eq!(line.as_deref().map(str::trim), Ok("ready"));
     }
