@@ -25,7 +25,7 @@ export const entries = [
   {
     code: "W01",
     name: "Toolbar",
-    description: "The row along the top of the window: a button for each view, the computer menu, SysWatch’s own usage and the uptime.",
+    description: "The row along the top of the window: a button for each view, then the computer menu.",
     adjustments: [
       ["Order", "Which view comes first."],
       ["Labels", "When names give way to icons alone in a narrow window."],
