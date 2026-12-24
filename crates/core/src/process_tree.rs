@@ -154,7 +154,7 @@ pub fn matches_filter(p: &ProcTick, needle: &str) -> bool {
 
 pub fn machine_pct(snap: &Snapshot, raw: f32) -> Option<f32> {
     let cores = snap.cpu.per_core.len().max(snap.host.cpu_cores as usize);
-    (cores > 0).then(|| raw / cores as f32)
+    (cores > 0).then_some(raw / cores as f32)
 }
 
 /// Prefer executable/bundle names; fall back to the OS-reported process name.
