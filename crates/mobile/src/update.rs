@@ -88,7 +88,7 @@ impl Updates {
             },
             State::Current => told("This is the newest version.", Tint::Good, check, false),
             State::Unreachable => told(
-                "Could not look for a newer version. Check your connection.",
+                "Could not look for a newer version. Try again later, or check your connection.",
                 Tint::Wrong,
                 Some(("Try Again", Ask::Check)),
                 false,
