@@ -7278,7 +7278,7 @@ dependencies = [
 
 [[package]]
 name = "syswatch"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "cli-command-kit 0.4.0",
@@ -7291,7 +7291,7 @@ dependencies = [
 
 [[package]]
 name = "syswatch-core"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "async-channel",
  "dirs 5.0.1",
@@ -7314,7 +7314,7 @@ dependencies = [
 
 [[package]]
 name = "syswatch-gui"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7337,7 +7337,7 @@ dependencies = [
 
 [[package]]
 name = "syswatch-mobile"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -7365,7 +7365,7 @@ dependencies = [
 
 [[package]]
 name = "syswatch-pairing"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "async-channel",
  "chacha20poly1305",
@@ -7381,7 +7381,7 @@ dependencies = [
 
 [[package]]
 name = "syswatch-profile"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "ely-core",
@@ -7395,7 +7395,7 @@ dependencies = [
 
 [[package]]
 name = "syswatch-reader"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "libc",
  "serde",
