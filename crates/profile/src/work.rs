@@ -359,7 +359,10 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::PoisonError;
+
     use super::*;
+    use crate::meter::STARTING;
 
     fn text() -> Text {
         gpui_platform::current_platform(true).text_system()
@@ -376,6 +379,7 @@ mod tests {
 
     #[test]
     fn programs_sampling_starts_are_measured() {
+        let _alone = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
         let row = children(SMALL);
         assert_eq!(row.name, "Programs sampling starts");
         assert_eq!(row.every, SECOND * 2);
@@ -390,6 +394,7 @@ mod tests {
     #[test]
     #[cfg_attr(target_os = "macos", ignore = "tests run off the main thread")]
     fn all_of_it_is_measured() {
+        let _alone = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
         let rows = all(SMALL, text()).unwrap();
         let names: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
         assert!(

@@ -231,8 +231,16 @@ impl Reference {
     }
 }
 
+/// Held by tests that start programs or measure them: all of this process are counted, so
+/// those of a test beside it would be too.
+#[cfg(test)]
+pub(crate) static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
+    use std::io::Read as _;
+    use std::sync::PoisonError;
+
     use super::*;
 
     #[test]
@@ -269,17 +277,26 @@ mod tests {
         assert!(counted.allocations < 1_000, "{}", counted.allocations);
     }
 
+    /// Takes a shell more than 50 ms.
+    const WORK: &str = "i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done";
+
     /// A program this test started, ended when the test ends however it ends.
     struct Started(std::process::Child);
 
     impl Started {
+        /// One that goes on after [`WORK`], which it is through with when this returns,
+        /// however little of a busy computer it gets.
         fn busy() -> Self {
-            Self::shell("while :; do :; done")
+            let mut started = Self::shell(&format!("{WORK}; echo; while :; do :; done"));
+            let told = started.0.stdout.as_mut().unwrap();
+            told.read_exact(&mut [0]).unwrap();
+            started
         }
 
         fn shell(script: &str) -> Self {
             let child = std::process::Command::new("sh")
                 .args(["-c", script])
+                .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap();
             Self(child)
@@ -312,16 +329,16 @@ mod tests {
 
     #[test]
     fn programs_this_one_starts_count_while_they_run_and_after_they_end() {
+        let _alone = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut busy = None;
-        let running = children_cost(|| {
-            busy = Some(Started::busy());
-            std::thread::sleep(Duration::from_millis(500));
-        });
-        assert!(running.time > Duration::from_millis(200), "{running:?}");
+        let running = children_cost(|| busy = Some(Started::busy()));
+        assert!(running.time > Duration::from_millis(50), "{running:?}");
         let ended = children_cost(|| drop(busy.take()));
-        assert!(ended.time < Duration::from_millis(100), "{ended:?}");
+        // It may run on for a while on a busy computer, but what it took before is not
+        // told again.
+        assert!(ended.time < running.time, "{ended:?} after {running:?}");
         let finished = children_cost(|| {
-            let mut child = Started::shell("i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done");
+            let mut child = Started::shell(WORK);
             let _ = child.0.wait();
         });
         assert!(finished.time > Duration::from_millis(50), "{finished:?}");
