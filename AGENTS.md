@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-23 17:52
+last_modified: 2026-12-24 07:05
 status: current
 ---
 
@@ -275,8 +275,10 @@ over SSH, with their own commands or with a copy of the CLI.
   code to `retired`. Never renumber or reuse a code.
 - Persist standing guidance here by updating the relevant rule in place. Keep
   task history, progress, handoffs, and temporary approvals out of this file.
-- Never publish releases, tags, packages, or production deployments without
-  explicit authorization. Before committing or pushing, inspect the destination
+- Release SysWatch without asking Alex: tag and publish as `docs/RELEASING.md` describes when a
+  finished change reaches people only through a release and its checks pass. Never publish to
+  another destination, such as crates.io, or deploy to production without his explicit
+  authorization. Before committing or pushing, inspect the destination
   and changes for private internal domains; never put them on GitHub.
 
 See `docs/REFERENCE.md` for the maintained user-facing behavior reference.
