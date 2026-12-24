@@ -4,12 +4,19 @@
 # macOS builds run here; Linux builds run in containers through Docker
 # (scripts/release/Dockerfile). linux/arm64 runs on the current Docker host,
 # linux/amd64 on RELEASE_AMD64_CONTEXT when set (a Docker context name), else on
-# the current one, where an Apple Silicon Mac emulates it.
+# the current one, where an Apple Silicon Mac emulates it. ANDROID_KEYSTORE names the key
+# the phone app is signed with (scripts/package-android.sh).
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || {
   echo "release: build on an Apple Silicon Mac" >&2
+  exit 1
+}
+
+: "${ANDROID_KEYSTORE:?set ANDROID_KEYSTORE to the key the phone app is signed with}"
+test -f "$ANDROID_KEYSTORE" || {
+  echo "release: there is no key at $ANDROID_KEYSTORE" >&2
   exit 1
 }
 
@@ -93,6 +100,12 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
   cp "dist/syswatch-app-macos-${target%%-*}-$version.tar.gz" "$out/"
 done
 
+step "Packaging the phone app"
+rustup target add aarch64-linux-android >/dev/null
+just mobile package release
+bash scripts/release/check-apk.sh dist/syswatch.apk "$version"
+cp dist/syswatch.apk "$out/syswatch-android-$version.apk"
+
 # Before the long Linux builds, while someone is likely still at the screen.
 step "Launching the app for macOS"
 mkdir -p "$out/launch"
@@ -118,4 +131,4 @@ for name in "${expected[@]}"; do
     exit 1
   }
 done
-step "Built ${#expected[@]} archives into $out"
+step "Built ${#expected[@]} archives and the phone app into $out"

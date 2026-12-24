@@ -787,6 +787,17 @@ export const entries = [
     ],
     keywords: "mobile toast snackbar notification",
   },
+  {
+    code: "P18",
+    name: "Phone app version",
+    description:
+      "The last tile of the phone's first screen: the installed version, a newer one once a check found it, and the button that checks and updates.",
+    adjustments: [
+      ["Place", "Where the version is shown."],
+      ["What's new", "How much is told of a newer version."],
+    ],
+    keywords: "mobile update check install release",
+  },
 ];
 
 export function matches(entry, query, group = "") {

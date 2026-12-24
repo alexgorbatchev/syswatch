@@ -9,9 +9,14 @@
 #[path = "../../gui/examples/screenshots/demo.rs"]
 mod demo;
 
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Entity, HeadlessAppContext, WindowAppearance};
+use gpui::{
+    point, px, App, AppContext as _, Entity, HeadlessAppContext, PlatformInput, ScrollDelta,
+    ScrollEvent, WindowAppearance,
+};
+use gpui_mobile_updater::{Reason, State, Update};
 use gpui_screenshots::{Driver, Runner, Scene};
 use syswatch_core::remote::askpass::Question;
 use syswatch_core::remote::{Connection, Event, Hop, Measure, Measuring, Route, Status};
@@ -21,6 +26,7 @@ use syswatch_mobile::app::{Phones, Screen};
 use syswatch_mobile::hosts::Hosts;
 use syswatch_mobile::ssh::Ssh;
 use syswatch_mobile::store::Store;
+use syswatch_mobile::update::Updater;
 use syswatch_pairing::Found;
 
 const DEMO_SECONDS: u64 = 420;
@@ -69,14 +75,18 @@ fn scene(
             } else {
                 env.none.clone()
             };
-            cx.new(|cx| Phones::new(shown, "Pixel 7".into(), || None, window, cx))
+            cx.new(|cx| {
+                let mut phones = Phones::new(shown, "Pixel 7".into(), || None, window, cx);
+                phones.update_with(updater(name), cx);
+                phones
+            })
         })
         .step(move |driver, _| steps(driver))
 }
 
 fn main() -> anyhow::Result<()> {
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
-    let screens: [(&'static str, WindowAppearance, bool, Steps); 24] = [
+    let screens: [(&'static str, WindowAppearance, bool, Steps); 34] = [
         ("hosts", dark, true, |_| Ok(())),
         ("hosts-light", light, true, |_| Ok(())),
         ("none", dark, false, |_| Ok(())),
@@ -132,6 +142,16 @@ fn main() -> anyhow::Result<()> {
         ("host-none", light, true, |driver| {
             step(driver, |view, window, cx| view.show_host("nas", window, cx))
         }),
+        ("hosts-end", dark, true, to_the_end),
+        ("update-checking", dark, false, |_| Ok(())),
+        ("update-current", light, false, |_| Ok(())),
+        ("update-unreachable", dark, false, |_| Ok(())),
+        ("update-available", dark, false, |_| Ok(())),
+        ("update-available-light", light, false, |_| Ok(())),
+        ("update-permission", dark, false, |_| Ok(())),
+        ("update-downloading", light, false, |_| Ok(())),
+        ("update-confirming", dark, false, |_| Ok(())),
+        ("update-failed", light, false, |_| Ok(())),
         // These change what others show.
         ("gone", dark, true, gone),
         ("question", light, true, question),
@@ -151,6 +171,38 @@ fn main() -> anyhow::Result<()> {
         .run()
 }
 
+/// What a made-up updater reports for the screen called `name`.
+fn updater(name: &str) -> Updater {
+    let update = Update {
+        version: "0.19.0".into(),
+        notes: "• The phone app updates itself from its first screen\n• Charts keep their scale \
+                when a host connects again"
+            .into(),
+        size: 15_204_352,
+    };
+    let state = match name.trim_end_matches("-light") {
+        "update-checking" => State::Checking,
+        "update-current" => State::Current,
+        "update-unreachable" => State::Unreachable,
+        "update-available" => State::Available(update),
+        "update-permission" => State::Permission(update),
+        "update-downloading" => State::Downloading {
+            done: update.size / 5 * 2,
+            update,
+        },
+        "update-confirming" => State::Confirming(update),
+        "update-failed" => State::Failed(update, Reason::Network),
+        _ => State::Idle,
+    };
+    let (reports, states) = async_channel::unbounded();
+    let _ = reports.try_send(state);
+    Updater {
+        installed: "0.18.0".into(),
+        states,
+        ask: Rc::new(|_| {}),
+    }
+}
+
 fn copy_key(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
     step(driver, |view, _, cx| view.show_key(cx))?;
     driver.click(205., 738.)
@@ -163,6 +215,21 @@ fn step(
     driver.update_view(act)?;
     driver.cx().run_until_parked();
     Ok(())
+}
+
+fn to_the_end(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
+    step(driver, |_, window, cx| {
+        window.defer(cx, |window, cx| {
+            let scrolled = ScrollEvent {
+                position: point(px(205.), px(600.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::Scroll(scrolled), cx);
+        });
+    })?;
+    // A finger leaves no pointer on what it scrolled.
+    driver.hover(1., 1.)
 }
 
 fn pair(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {

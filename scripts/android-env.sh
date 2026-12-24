@@ -2,7 +2,10 @@
 #
 # ANDROID_HOME and ANDROID_NDK_HOME name others than the newest ones installed.
 
-: "${ANDROID_HOME:=$HOME/Android/Sdk}"
+case $(uname -s) in
+Darwin) : "${ANDROID_HOME:=$HOME/Library/Android/sdk}" ;;
+*) : "${ANDROID_HOME:=$HOME/Android/Sdk}" ;;
+esac
 newest() { find "$1" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1; }
 : "${ANDROID_NDK_HOME:=$(newest "$ANDROID_HOME/ndk")}"
 if [ ! -d "$ANDROID_NDK_HOME" ]; then

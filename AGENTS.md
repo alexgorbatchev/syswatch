@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-23 17:05
+last_modified: 2026-12-23 17:52
 status: current
 ---
 
@@ -36,6 +36,7 @@ over SSH, with their own commands or with a copy of the CLI.
   the Android package:
   `just mobile package [release|profiling] [target ...]`, `x86_64-linux-android` for an
   emulator. Debug builds crash in emulators.
+  Never uninstall the app from a phone to get past another signer: that deletes its hosts and key.
 - Renew the pictures of the interface glossary, which needs Node and ffmpeg:
   `just glossary [code ...]`; check it without rendering: `just glossary-check`.
 - Build into `bin/`: `just build`. Package the app into `dist/`:
@@ -43,6 +44,7 @@ over SSH, with their own commands or with a copy of the CLI.
 - Releases are built, signed and uploaded from an Apple Silicon Mac, Linux through
   Docker: `just release-build`, `just release-sign`, `just release-upload <notes>`,
   as `docs/RELEASING.md` describes. GitHub Actions only runs CI.
+  Every release holds the phone app's package and `update.json`, or installed ones find no updates.
 - On Linux run GUI cargo commands through `just`: its recipes find libraries
   whose `-dev` packages are not installed.
 
@@ -240,6 +242,8 @@ over SSH, with their own commands or with a copy of the CLI.
   host's details to it only after `Host::problems` accepts them. A phone has no `ssh`: there
   `crates/mobile/src/ssh.rs` carries the same connection, with a key made on the phone
   that never leaves it, and refuses hosts whose key is another than is known.
+- The phone app looks for a newer version only when people press the button, never at launch
+  or on a schedule: call `check()` of `gpui-mobile-updater`, not `check_every()`.
 - Listen for phones only while people have that dialog open, and tell nothing to one that
   has not proved that it knows the code. Never hand over a password or private key.
 - Collect process/container metadata read-only. Keep actual OS PIDs and parent

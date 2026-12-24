@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-01 23:07
-last_modified: 2026-12-11 12:31
+last_modified: 2026-12-23 16:00
 status: current
 ---
 
@@ -297,8 +297,19 @@ told as one that did not take it. To take the key away, remove the line that end
 passwords entered there; they are not saved. A host that is not known yet shows its key to
 agree to, and one that has another key than it is known by is refused.
 
+The last tile of the first screen tells which version of the app is installed. **Check for
+Updates** asks GitHub for the latest release, and only that press does: the app never looks
+by itself. A newer version is shown under the installed one, with its size and what
+changed. **Update** downloads it, checks it against the release and has Android put it in
+place of the installed one. The first time, Android has to be told to allow that, in a
+screen the app opens, and it may ask for a confirmation. The app closes at the end. Android 17
+opens it again; earlier versions leave that to you. Hosts and the phone's key stay. A version found once is offered again
+after a restart without asking GitHub.
+
 `just mobile package` builds `dist/syswatch.apk`, with the Android SDK and NDK. It is
-signed with a key made in `.state/` the first time.
+signed with the key `ANDROID_KEYSTORE` names, or one made in `.state/` the first time.
+Android replaces an installed app only with a later build of the same key, so a phone with
+a package built after the latest release is told that it has the newest version.
 
 ## Charts
 

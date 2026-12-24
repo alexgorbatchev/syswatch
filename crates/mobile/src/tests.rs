@@ -34,6 +34,7 @@ fn pixel() -> crate::Device {
         insets: async_channel::bounded(1).1,
         raw_keys: true,
         leave: |_| {},
+        updater: None,
     }
 }
 

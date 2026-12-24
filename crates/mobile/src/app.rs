@@ -30,6 +30,7 @@ use crate::parts::{
     tinted_symbol, GAP,
 };
 use crate::ssh;
+use crate::update::{Updater, Updates};
 
 /// Points of a chart.
 const DETAIL: usize = 100;
@@ -81,6 +82,9 @@ pub struct Phones {
     /// What lies over the edges, in dots of the screen.
     insets: Edges<f32>,
     _told: Option<Task<()>>,
+    /// Where the platform can put a newer version in place of this one.
+    updates: Option<Updates>,
+    _reports: Option<Task<()>>,
     raw_keys: bool,
     leave: fn(&mut App),
     /// What a key says is being typed.
@@ -132,6 +136,8 @@ impl Phones {
             watching: Vec::new(),
             insets: Edges::default(),
             _told: None,
+            updates: None,
+            _reports: None,
             raw_keys: false,
             leave: |cx| cx.quit(),
             typing: false,
@@ -155,6 +161,30 @@ impl Phones {
                 }
             }
         }));
+    }
+
+    /// Show which version this is, and offer newer ones.
+    pub fn update_with(&mut self, updater: Updater, cx: &mut Context<Self>) {
+        let Updater {
+            installed,
+            states,
+            ask,
+        } = updater;
+        self.updates = Some(Updates::new(installed, ask));
+        self._reports = Some(cx.spawn(async move |this, cx| {
+            while let Ok(state) = states.recv().await {
+                let told = this.update(cx, |this, cx| {
+                    if let Some(updates) = &mut this.updates {
+                        updates.report(state);
+                    }
+                    cx.notify();
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+        }));
+        cx.notify();
     }
 
     /// Go back from the first screen so.
@@ -764,6 +794,7 @@ impl Phones {
             )
         };
         let head = bar("SysWatch", note, None, vec![add], cx);
+        let updates = self.updates.as_ref().map(|updates| updates.view(cx));
         let content = match machines {
             [] => div()
                 .flex()
@@ -777,13 +808,16 @@ impl Phones {
                      be installed on them.",
                     cx,
                 ))
-                .child(self.ways(cx)),
+                .child(self.ways(cx))
+                .children(updates)
+                .pb(GAP),
             machines => div()
                 .flex()
                 .flex_col()
                 .gap(GAP)
                 .p(GAP)
-                .children(machines.iter().map(|machine| self.tile(machine, cx))),
+                .children(machines.iter().map(|machine| self.tile(machine, cx)))
+                .children(updates),
         };
         self.screen_of(head, content)
     }

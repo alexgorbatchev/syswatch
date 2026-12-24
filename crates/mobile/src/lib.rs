@@ -4,6 +4,7 @@
 //! - [`ssh`] is the way to them, in this process, and [`hosts`] the connections,
 //! - [`app`] is the way between screens: [`list`] shows a host's processes, [`pair`]
 //!   takes hosts from a computer and [`form`] has one typed,
+//! - [`update`] shows its version and has a newer one put in its place,
 //! - [`parts`] is what screens are made of, in sizes for fingers.
 //!
 //! What screens show comes from the core's models, and how it looks from the desktop
@@ -25,6 +26,7 @@ pub mod pair;
 pub mod parts;
 pub mod ssh;
 pub mod store;
+pub mod update;
 
 use app::{Broken, Phones};
 use hosts::Hosts;
@@ -61,6 +63,8 @@ pub struct Device {
     pub raw_keys: bool,
     /// Goes back to what was shown before the app.
     pub leave: fn(&mut App),
+    /// Puts newer versions of the app in its place, where the platform can.
+    pub updater: Option<update::Updater>,
 }
 
 /// Open the app over what `directory` keeps.
@@ -79,6 +83,9 @@ pub fn launch(directory: &Path, device: Device, cx: &mut App) -> anyhow::Result<
                     let mut phones = Phones::new(hosts, device.name, Finder::new, window, cx);
                     phones.keep_clear_of(device.insets, cx);
                     phones.leave_with(device.leave);
+                    if let Some(updater) = device.updater {
+                        phones.update_with(updater, cx);
+                    }
                     if device.raw_keys {
                         phones.type_raw_keys();
                     }

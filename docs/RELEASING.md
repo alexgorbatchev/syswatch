@@ -1,14 +1,15 @@
 ---
 created_on: 2026-10-30 20:37
-last_modified: 2026-12-09 16:30
+last_modified: 2026-12-23 16:00
 status: current
 ---
 
 # Releases
 
 This fork distributes the SysWatch desktop app and `syswatch` command for macOS
-and Linux through `alexgorbatchev/syswatch` GitHub Releases. Releases are built,
-tested, signed and uploaded from an Apple Silicon Mac; GitHub only stores them.
+and Linux, and the phone app for Android, through `alexgorbatchev/syswatch`
+GitHub Releases. Releases are built, tested, signed and uploaded from an Apple
+Silicon Mac; GitHub only stores them.
 crates.io and upstream's Homebrew tap are not publication destinations.
 
 ## What a release holds
@@ -20,7 +21,14 @@ crates.io and upstream's Homebrew tap are not publication destinations.
   Each carries the static Linux and macOS commands it installs on hosts.
 - The Apple Silicon app in a disk image, signed with Developer ID, notarized and
   stapled, with an Applications shortcut beside it.
+- The phone app, `syswatch-android-<version>.apk`, for arm64 phones, and
+  `update.json`, which tells installed phone apps of it.
 - `SHA256SUMS` for all of them.
+
+Installed phone apps read `update.json` from whichever release GitHub calls the
+latest. Every release that is not a prerelease has to hold both files, also one that
+changes only the desktop app, or phones cannot find updates until the next release.
+Never replace the package of a published release: `update.json` holds its checksum.
 
 ## What it needs
 
@@ -29,6 +37,12 @@ crates.io and upstream's Homebrew tap are not publication destinations.
 - Docker with Buildx, able to run linux/arm64 containers natively and
   linux/amd64 ones, emulated or elsewhere. Set `RELEASE_AMD64_CONTEXT` to a
   Docker context on an x86_64 machine to build there instead of emulating.
+- The Android SDK with its build tools, a platform and an NDK, and JDK 21.
+- The key installed phone apps are signed with, in a file `ANDROID_KEYSTORE` names
+  (`ANDROID_KEYSTORE_PASS` where its password is not `android`). Android refuses an
+  update of another signer, and removing the app to get past that deletes its hosts
+  and its key. `scripts/release/check-apk.sh` holds the certificate's fingerprint.
+  Keep the key out of this repository, and keep a copy of it.
 - A Developer ID Application identity in the keychain and a `notarytool`
   keychain profile; see the `apple-notarize-app` skill.
 
@@ -39,24 +53,27 @@ crates.io and upstream's Homebrew tap are not publication destinations.
    refresh the README screenshots. Commit and push.
 2. Tag the commit with the version exactly, `git tag -a v0.16.0 -m 'SysWatch
    0.16.0'`, and push the tag. Never replace an existing tag.
-3. `just release-build` checks formatting, Clippy and tests on macOS and in a
-   linux/arm64 container, builds every archive into `dist/release/<version>/`,
+3. `ANDROID_KEYSTORE=<key> just release-build` checks formatting, Clippy and
+   tests on macOS and in a linux/arm64 container, builds every archive into `dist/release/<version>/`,
    runs each command it can, and launches the Apple Silicon app here, early,
    and each Linux app on a virtual display. Keep the screen unlocked until the
    macOS launch is done; emulated x86_64 Linux builds take about an hour.
    Launch screenshots go to `launch/` there; look at them. The x86_64 macOS
-   app is built but not launched.
+   app is built but not launched. The phone app is built and its signer checked;
+   install it on a phone or emulator to launch it.
 4. `SIGNING_IDENTITY=<Developer ID Application> just release-sign` signs the
    Apple Silicon app inside out with the hardened runtime, notarizes and
    staples it, then does the same for its disk image, and checks both with
    Gatekeeper. `NOTARY_PROFILE` and `NOTARY_KEYCHAIN` choose the credentials.
 5. Write release notes describing the user-visible changes, then
-   `just release-upload <notes.md>`. It refuses unless the checked out commit
+   `just release-upload <notes.md>`. It writes `update.json` from the notes,
+   which the phone app shows as plain text, and refuses a phone app whose version
+   code is not above the published one. It also refuses unless the checked out commit
    is clean and is what origin's tag points at, creates a draft release with
    every asset and `SHA256SUMS`, downloads it again and checks the sums. A
    version containing `-` is marked as a prerelease.
 6. Publish the draft: `gh release edit v<version> --draft=false`, and check the
-   release page.
+   release page. Press **Check for Updates** in a phone app of an earlier version.
 
 A failed step publishes nothing; fix it and run that step again. Each
 `just release-build` starts from an empty `dist/release/<version>/`. Docker

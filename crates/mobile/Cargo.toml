@@ -24,6 +24,8 @@ serde_json = { workspace = true }
 getrandom = "0.3"
 ely-core = { version = "=0.2.0", default-features = false }
 gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
+# Everywhere for what it reports; only Android's half does anything.
+gpui-mobile-updater = { git = "https://github.com/alexgorbatchev/gpui-mobile-updater", rev = "e48c2d72959e05a4099e926bcf993619c80d6acf" }
 # SSH in this process: a phone has no `ssh` to run.
 russh = { version = "0.65", default-features = false, features = ["flate2", "ring", "rsa"] }
 tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "time"] }

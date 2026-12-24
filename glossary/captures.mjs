@@ -268,5 +268,6 @@ export default {
     P15: { source: "crates/mobile/src/app", scene: "phone/question", target: box(0, 520, 411, 320), tolerance: 0.02 },
     P16: { source: "crates/mobile/src/app", scene: "phone/key", target: box(0, 438, 411, 402), tolerance: 0.03 },
     P17: { source: "crates/mobile/src/app", scene: "phone/copied", target: box(16, 768, 379, 58), spotlight: true },
+    P18: { source: "crates/mobile/src/update.rs", scene: "phone/update-available", target: box(16, 451, 379, 267) },
   },
 };

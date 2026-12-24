@@ -3,6 +3,7 @@
 use std::ffi::c_void;
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use android_activity::AndroidApp;
@@ -10,7 +11,9 @@ use async_channel::{Receiver, Sender};
 use gpui::Edges;
 use gpui_mobile::android::host::{set_gpu_backend, GpuBackend};
 use gpui_mobile::android::jni as platform;
+use gpui_mobile_updater::Updater;
 
+use super::update::{self, Ask};
 use super::Device;
 
 type Insets = (Sender<Edges<f32>>, Receiver<Edges<f32>>);
@@ -55,6 +58,7 @@ fn android_main(app: AndroidApp) {
     };
     let trying = Trying::begin(directory.join("drawing"));
     let _ = platform::init_platform(&app);
+    let updater = updater(&app);
     let Some(shared) = platform::shared_platform() else {
         log::error!("there is no platform");
         return;
@@ -67,12 +71,40 @@ fn android_main(app: AndroidApp) {
                 insets: insets().1.clone(),
                 raw_keys: true,
                 leave: |_| leave(),
+                updater,
             };
             match super::launch(&directory, device, cx) {
                 Ok(()) => trying.worked(),
                 Err(error) => log::error!("{error:#}"),
             }
         });
+}
+
+/// Has a newer version put in place of this one. It looks for one only when asked to.
+fn updater(app: &AndroidApp) -> Option<update::Updater> {
+    let (reports, states) = async_channel::unbounded();
+    // SAFETY: both stay valid while the app runs.
+    let updater = unsafe {
+        Updater::start(app.vm_as_ptr(), app.activity_as_ptr(), move |state| {
+            let _ = reports.try_send(state);
+        })
+    };
+    let updater = match updater {
+        Ok(updater) => updater,
+        Err(error) => {
+            log::error!("the app cannot be updated: {error}");
+            return None;
+        }
+    };
+    Some(update::Updater {
+        installed: env!("CARGO_PKG_VERSION").into(),
+        states,
+        ask: Rc::new(move |ask| match ask {
+            Ask::Check => updater.check(),
+            Ask::Install => updater.install(),
+            Ask::Cancel => updater.cancel(),
+        }),
+    })
 }
 
 /// As other apps do with the way back from their first screen.
