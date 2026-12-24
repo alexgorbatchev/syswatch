@@ -5,12 +5,17 @@ use std::time::SystemTime;
 use ely_core::buttons::{Button, IconButton};
 use ely_core::primitives::{Icon, IconName};
 use ely_core::theme::{ActiveTheme as _, ControlSize, IconSize};
-use gpui::{div, prelude::*, px, AnyElement, App, Entity};
+use gpui::{div, prelude::*, px, AnyElement, App, Entity, Global};
 use syswatch_core::format;
 
 use super::MainWindow;
 use crate::command::Command;
 use crate::components::{marked, quiet};
+
+/// The time to count from instead of the clock's, for pictures that stay the same.
+pub struct Now(pub SystemTime);
+
+impl Global for Now {}
 
 /// A strip over the views while they show the moment `at`.
 pub(super) fn strip(at: SystemTime, main: &Entity<MainWindow>, cx: &App) -> AnyElement {
@@ -28,7 +33,10 @@ pub(super) fn strip(at: SystemTime, main: &Entity<MainWindow>, cx: &App) -> AnyE
     };
     let back = main.clone();
     // A clock that was set back is no age.
-    let age = SystemTime::now().duration_since(at).unwrap_or_default();
+    let now = cx
+        .try_global::<Now>()
+        .map_or_else(SystemTime::now, |now| now.0);
+    let age = now.duration_since(at).unwrap_or_default();
     div()
         .flex()
         .flex_none()

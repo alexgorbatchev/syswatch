@@ -24,7 +24,7 @@ test-affected base="":
 
 # List, render headlessly, or open live app screenshot scenes of a made-up computer
 screenshots *args: setup
-    cargo run --locked -p syswatch-gui --example screenshots -- "$@"
+    TZ=UTC cargo run --locked -p syswatch-gui --example screenshots -- "$@"
 
 # The same of this computer, which is not for others to see
 screenshots-live *args: setup

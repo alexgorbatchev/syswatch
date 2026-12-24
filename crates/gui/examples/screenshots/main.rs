@@ -28,7 +28,7 @@ use syswatch_gui::hosts::Hosts;
 use syswatch_gui::monitor::Monitor;
 use syswatch_gui::preferences::Preferences;
 use syswatch_gui::theme;
-use syswatch_gui::window::MainWindow;
+use syswatch_gui::window::{MainWindow, Now};
 
 /// Something done before a picture is taken.
 enum Do {
@@ -130,6 +130,9 @@ fn setup(cx: &mut App) -> anyhow::Result<Env> {
             past.track_self(pid);
         }
         example_past(&taken, past, cx);
+        if let Some(last) = past.latest() {
+            cx.set_global(Now(last.t));
+        }
     });
     far.host.hostname = "web".into();
 
@@ -1292,6 +1295,10 @@ fn sampled(samples: usize) -> Vec<Snapshot> {
     (0..samples).map(sample).collect()
 }
 
+/// From the samples to the time that is made of them. The clock would give each picture
+/// another time of day.
+const LATER: Duration = Duration::from_secs(3600);
+
 /// Has samples that began at one time begin at another, with all that runs in them.
 fn move_to(sample: &mut Snapshot, from: SystemTime, to: SystemTime, second: u64) {
     sample.t = to + Duration::from_secs(second);
@@ -1305,7 +1312,7 @@ fn move_to(sample: &mut Snapshot, from: SystemTime, to: SystemTime, second: u64)
 /// of work in it.
 fn example_past(taken: &[Snapshot], past: &mut Monitor, cx: &mut gpui::Context<Monitor>) {
     const SECONDS: u64 = 45 * 60;
-    let start = SystemTime::now() - Duration::from_secs(SECONDS);
+    let start = taken[0].t + LATER;
     for second in 0..SECONDS {
         let Some(sample) = taken.get(second as usize / 7 % taken.len()) else {
             return;
@@ -1337,7 +1344,7 @@ fn example_minute(
     monitor: &mut Monitor,
     cx: &mut gpui::Context<Monitor>,
 ) {
-    let start = SystemTime::now() - Duration::from_secs(60);
+    let start = taken[0].t + LATER;
     for second in 0..60 {
         let Some(sample) = taken.get(second % taken.len().max(1)) else {
             return;

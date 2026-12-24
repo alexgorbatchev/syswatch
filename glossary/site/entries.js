@@ -27,8 +27,8 @@ export const entries = [
     name: "Toolbar",
     description: "The row along the top of the window: a button for each view, then the computer menu.",
     adjustments: [
-      ["Order", "Which view comes first."],
-      ["Labels", "When names give way to icons alone in a narrow window."],
+      ["Order", "All Hosts comes first, then Overview; the view used most could lead."],
+      ["Labels", "Icons with names, and icons alone in a narrow window; it could always be icons."],
     ],
     keywords: "tabs navigation menu bar title bar",
   },
@@ -37,8 +37,8 @@ export const entries = [
     name: "Computer menu",
     description: "Opens from the name of the computer in the toolbar and lists All Hosts, this computer and every saved host.",
     adjustments: [
-      ["Grouping", "How computers and commands are parted."],
-      ["Status", "What is told about each host in the list."],
+      ["Grouping", "Computers first, commands under a line; commands could move to a menu of their own."],
+      ["Status", "Names only; each host could say whether it is connected."],
     ],
     keywords: "host picker switcher dropdown",
   },
@@ -47,8 +47,8 @@ export const entries = [
     name: "SysWatch’s own usage",
     description: "The CPU and memory that SysWatch and its helpers use, at the right of the toolbar beside the uptime.",
     adjustments: [
-      ["Warning colors", "The CPU use at which it turns amber or red."],
-      ["Visibility", "At which window widths it is left out."],
+      ["Readings", "CPU and memory of SysWatch itself; it could show just CPU."],
+      ["Place", "Always in the toolbar; it could move into Settings."],
     ],
     keywords: "self usage readout",
   },
@@ -58,8 +58,8 @@ export const entries = [
     description:
       "Stays under the toolbar while the window shows a past moment, with its time, arrows to step and the way back.",
     adjustments: [
-      ["Color", "How strongly it says that this is not now."],
-      ["Steps", "How far each arrow moves."],
+      ["Strength", "A pale blue strip; a stronger color would say louder that this is not now."],
+      ["Place", "Directly under the toolbar; it could stay at the bottom of the window."],
     ],
     keywords: "history time travel past banner",
   },
@@ -69,8 +69,8 @@ export const entries = [
     description:
       "Names another computer over its views, with its system and uptime and the buttons to leave it.",
     adjustments: [
-      ["Details", "What is told about the host."],
-      ["Buttons", "Which actions stay within reach."],
+      ["Details", "System and uptime after the name; it could add the address."],
+      ["Buttons", "Three with names; the rarer ones could move into a menu."],
     ],
     keywords: "remote header connection",
   },
@@ -80,8 +80,8 @@ export const entries = [
     description:
       "A strip across the window when a host is lost while its last readings stay. Its tooltip has the error of SSH.",
     adjustments: [
-      ["Color", "How urgent it looks."],
-      ["Wording", "How much it says before the tooltip."],
+      ["Place", "A strip across the whole window; it could be a small mark beside the name of the host."],
+      ["Error", "Only in the tooltip; the first line could stand in the strip."],
     ],
     keywords: "banner warning disconnected offline error",
   },
@@ -90,8 +90,8 @@ export const entries = [
     name: "Settings",
     description: "The dialog for the theme, how charts are drawn, and how much of the past is kept.",
     adjustments: [
-      ["Choices", "The steps offered for each setting."],
-      ["Order", "Which settings come first."],
+      ["Choices", "Fixed steps to press; the times could be typed instead."],
+      ["Order", "Looks first, then the history; the history could come first."],
     ],
     keywords: "preferences options dialog",
   },
@@ -100,8 +100,8 @@ export const entries = [
     name: "Keyboard shortcuts",
     description: "The list of every key, over the window after pressing ? or the keyboard button.",
     adjustments: [
-      ["Grouping", "How related keys are kept together."],
-      ["Columns", "How many lists stand side by side."],
+      ["Layout", "One list; it could be two side by side, so that nothing scrolls."],
+      ["Order", "Views first, then rows; it could start with the keys for the list."],
     ],
     keywords: "hotkeys help keys",
     note: "The upper part of the list",
@@ -112,8 +112,8 @@ export const entries = [
     description:
       "Processor use over the last minutes, with a bar for each thread and power, temperature and pressure below.",
     adjustments: [
-      ["Chart height", "How much room the past gets."],
-      ["Footer", "Which readings stand below the bars."],
+      ["Chart height", "About a quarter of the card; it could take more and push the cores down."],
+      ["Footer", "Power, temperature and pressure; it could drop what this computer cannot measure."],
     ],
     keywords: "processor load panel",
   },
@@ -122,8 +122,8 @@ export const entries = [
     name: "Memory card",
     description: "Memory in use over the last minutes, with a bar for its share and what is free and swapped.",
     adjustments: [
-      ["Unit", "How sizes are written."],
-      ["Warning colors", "The use at which the bar changes color."],
+      ["Main figure", "Memory in use with the total beside it; it could be the percentage."],
+      ["Footer", "Free and swap; it could add the cache."],
     ],
     keywords: "RAM panel",
   },
@@ -132,8 +132,8 @@ export const entries = [
     name: "Network card",
     description: "Download above the line and upload below it, with the peaks and the number of links.",
     adjustments: [
-      ["Colors", "Which color stands for each direction."],
-      ["Scale", "How the height of the chart follows the traffic."],
+      ["Direction", "Download above the line, upload below; they could be two lines from one baseline."],
+      ["Footer", "Peaks and links; it could name the busiest process."],
     ],
     keywords: "traffic bandwidth panel mirrored",
   },
@@ -142,8 +142,8 @@ export const entries = [
     name: "Disk card",
     description: "Reads above the line and writes below it, with a bar for how full each volume is.",
     adjustments: [
-      ["Colors", "Which color stands for each direction."],
-      ["Volumes", "How many are listed and in which order."],
+      ["Direction", "Reads above the line, writes below; they could be two charts."],
+      ["Volumes", "One bar for each; it could show only the fullest."],
     ],
     keywords: "storage drive panel",
   },
@@ -152,8 +152,8 @@ export const entries = [
     name: "Core bars",
     description: "One bar for each thread in the CPU card, blue below 80%, amber from there and red from 95%.",
     adjustments: [
-      ["Thresholds", "The load at which the color changes."],
-      ["Height", "How tall the bars are."],
+      ["Order", "By thread number; the busiest could come first."],
+      ["Height", "Low bars under the chart; they could take the room of the chart."],
     ],
     keywords: "threads equalizer",
   },
@@ -163,8 +163,8 @@ export const entries = [
     description:
       "Follows the pointer over a chart and marks the same moment, with its time and reading, on every other one.",
     adjustments: [
-      ["Marks", "How the line and the dots are drawn."],
-      ["Reading", "Where the value at that moment is shown."],
+      ["Marks", "A line with a dot on the chart; it could be the line alone."],
+      ["Reading", "Above the chart at its left; it could follow the pointer."],
     ],
     keywords: "hover crosshair cursor scrubber",
   },
@@ -174,8 +174,8 @@ export const entries = [
     description:
       "How the large charts look when Settings chose bars instead of lines. The newest bar keeps a cap at its highest reading.",
     adjustments: [
-      ["Width", "How wide bars and the gaps between them are."],
-      ["Fading", "How much fainter finished bars are."],
+      ["Width", "Thin bars close together; they could be fewer and wider."],
+      ["Latest bar", "Stands out with a cap; it could look like the others."],
     ],
     keywords: "histogram columns",
   },
@@ -184,8 +184,8 @@ export const entries = [
     name: "Moving charts",
     description: "Every chart advances to the left as readings arrive, with the newest at its right edge.",
     adjustments: [
-      ["Pace", "How often a chart advances."],
-      ["Range", "How much time fits in its width."],
+      ["Pace", "A step for each reading; it could glide between them."],
+      ["Range", "Eight minutes in this example; it could be shorter and show more detail."],
     ],
     keywords: "live update scrolling animation",
     clip: true,
@@ -196,8 +196,8 @@ export const entries = [
     name: "Vitals",
     description: "The figures under the chart of the CPU view: peak, averages, load, temperature, fan and pressure.",
     adjustments: [
-      ["Figures", "Which readings are shown."],
-      ["Columns", "How many stand in a row."],
+      ["Figures", "Eight, all of the same size; peak and average could be larger."],
+      ["Columns", "Four in a row; they could be one line across the card."],
     ],
     keywords: "stats load average cpu page",
   },
@@ -206,8 +206,8 @@ export const entries = [
     name: "Core charts",
     description: "A small chart for each core in the CPU view, colored by its load now.",
     adjustments: [
-      ["Columns", "How many charts stand in a row."],
-      ["Thresholds", "The load at which the color changes."],
+      ["Order", "By core number; the busiest could come first."],
+      ["Columns", "Three in this narrow window; it could be four smaller ones."],
     ],
     keywords: "threads sparklines cpu page",
   },
@@ -216,8 +216,8 @@ export const entries = [
     name: "Composition",
     description: "Bars for used, free and swapped memory in the Memory view.",
     adjustments: [
-      ["Parts", "Which kinds of memory are told apart."],
-      ["Colors", "Which color each part has."],
+      ["Shape", "A bar for each part; it could be one bar divided into parts."],
+      ["Parts", "Used, free and swap; it could tell the cache apart."],
     ],
     keywords: "breakdown ram memory page",
   },
@@ -226,8 +226,8 @@ export const entries = [
     name: "Traffic",
     description: "The figures under the chart of the Network view: peaks, averages and the busiest link.",
     adjustments: [
-      ["Figures", "Which readings are shown."],
-      ["Columns", "How many stand in a row."],
+      ["Figures", "Peaks, averages and links; it could add the total since the start."],
+      ["Columns", "Four in a row; download and upload could stand in two columns."],
     ],
     keywords: "stats network page interface",
   },
@@ -236,8 +236,8 @@ export const entries = [
     name: "Volumes",
     description: "A bar for how full each volume is, under the chart of the Disk view.",
     adjustments: [
-      ["Order", "Which volume comes first."],
-      ["Warning colors", "How full a volume is when its bar changes color."],
+      ["Scale", "Every bar has the full width; its length could follow the size of the volume."],
+      ["Figure", "Used of total; it could be what is left."],
     ],
     keywords: "disk space usage mounts disk page",
   },
@@ -247,8 +247,8 @@ export const entries = [
     description:
       "Tiles sized by how much each folder takes, after scanning a folder with Analyze space in the Disk view.",
     adjustments: [
-      ["Colors", "How folders are told apart."],
-      ["Smallest tile", "When entries are put together instead."],
+      ["Colors", "A color of its own for each folder; it could follow size or age."],
+      ["Small folders", "Shown as tiles without a name; they could be put together as Other."],
     ],
     keywords: "treemap disk usage allocated",
   },
@@ -258,8 +258,8 @@ export const entries = [
     description:
       "One project, folder or program with all it runs: its count, age, CPU and memory, then network and disk.",
     adjustments: [
-      ["Height", "How many rows fit without scrolling."],
-      ["Columns", "Which readings a row has, and in which order."],
+      ["Height", "One low line; a taller row would be easier to press."],
+      ["Columns", "Every reading at once; it could show only CPU and memory in a narrow window."],
     ],
     keywords: "line item table entry",
     note: "The left part of the row",
@@ -270,8 +270,8 @@ export const entries = [
     description:
       "Parts the list by how much rows take: Heavy, Busy, Light and Idle. A fainter one starts the folders and apps of a tier.",
     adjustments: [
-      ["Thresholds", "How much a row must take to move up."],
-      ["Weight", "How strongly the line and title stand out."],
+      ["Look", "A small title in a thin line; it could be a filled band."],
+      ["Tiers", "Four by load; it could be two, such as Active and Idle."],
     ],
     keywords: "section group heading divider",
   },
@@ -280,8 +280,8 @@ export const entries = [
     name: "Column title",
     description: "Names a column. Press it to sort, or point at it for what the column shows.",
     adjustments: [
-      ["Explanation", "What the tooltip says."],
-      ["Alignment", "Where the title stands over its values."],
+      ["Alignment", "At the right, over the numbers; it could start at the left of its column."],
+      ["Explanation", "After pointing at the title; it could wait for a press on the (i)."],
     ],
     keywords: "header tooltip info",
   },
@@ -290,8 +290,8 @@ export const entries = [
     name: "Sorted column",
     description: "An arrow marks the column that sorts the list, which then has no tier headers.",
     adjustments: [
-      ["Marker", "How the sorted column stands out."],
-      ["Order", "Which rows come first among equals."],
+      ["Marker", "An arrow before the title; the whole column could be tinted."],
+      ["Headers", "The tiers go away while a column sorts; they could stay."],
     ],
     keywords: "sort arrow descending",
   },
@@ -301,8 +301,8 @@ export const entries = [
     description:
       "The small lines beside the CPU and memory of a row show its own past over the same time as the large charts.",
     adjustments: [
-      ["Scale", "How clearly light use can be seen."],
-      ["Color", "When a line is gray instead."],
+      ["Place", "At the right of each figure; it could lie behind the figure."],
+      ["Detail", "A line with a filled ground; it could be the line alone."],
     ],
     keywords: "sparkline trend history",
   },
@@ -312,8 +312,8 @@ export const entries = [
     description:
       "An open row shows what is in it: repository, folder, checkout, tool and helpers, joined by thin lines.",
     adjustments: [
-      ["Indentation", "How far each level moves to the right."],
-      ["Lines", "How strongly the branches are drawn."],
+      ["Indentation", "One icon for each level; it could be half as much, so that long names fit."],
+      ["Lines", "Thin lines join the levels; indentation alone could do."],
     ],
     keywords: "worktree hierarchy nested expand children",
   },
@@ -322,8 +322,8 @@ export const entries = [
     name: "List toolbar",
     description: "The counts at the top right of the process list, then find, show system processes and show details.",
     adjustments: [
-      ["Counts", "What is counted."],
-      ["Buttons", "Which actions stay within reach."],
+      ["Counts", "Groups and processes; it could show only what is hidden."],
+      ["Buttons", "Icons alone; they could have names in a wide window."],
     ],
     keywords: "filter search actions",
   },
@@ -332,8 +332,8 @@ export const entries = [
     name: "Find field",
     description: "Opens over the list with the magnifier or /, and finds rows by some of their letters.",
     adjustments: [
-      ["Width", "How much room it takes."],
-      ["Count", "How the number of matches is told."],
+      ["Place", "At the right, beside the count; it could take the full width of the list."],
+      ["Opening", "Only when asked for; the field could always be there."],
     ],
     keywords: "search box filter input fuzzy",
   },
@@ -343,8 +343,8 @@ export const entries = [
     description:
       "While finding, single processes in one flat list, with where they are and the matching letters marked.",
     adjustments: [
-      ["Marks", "How matching letters stand out."],
-      ["Place", "How much of the way to a process is shown."],
+      ["Order", "As they were in the list; the best match could come first."],
+      ["Place", "A shortened path before the name; it could follow the name in gray."],
     ],
     keywords: "search results highlight matches",
   },
@@ -353,8 +353,8 @@ export const entries = [
     name: "Row menu",
     description: "Opens with a right click on a row, with everything that can be done to it.",
     adjustments: [
-      ["Order", "Which commands come first."],
-      ["Grouping", "Where the menu is divided."],
+      ["Order", "Kill comes first; it could be last, away from a careless press."],
+      ["Copying", "Three commands; they could be one that opens a menu."],
     ],
     keywords: "context menu right click",
   },
@@ -363,8 +363,8 @@ export const entries = [
     name: "Kill menu",
     description: "Opens beside the row menu and lists the signals that can be sent to the processes of a row.",
     adjustments: [
-      ["Order", "Which signals come first."],
-      ["Names", "How each signal is called."],
+      ["Signals", "Ten, divided by what they do; the rare ones could sit behind More."],
+      ["Names", "A plain name with the signal beside it; the signal could be in a tooltip."],
     ],
     keywords: "signals terminate force quit submenu",
   },
@@ -374,8 +374,8 @@ export const entries = [
     description:
       "Asks before any signal but Terminate is sent, and says to how many processes, where, and what it does.",
     adjustments: [
-      ["Wording", "How the consequence is told."],
-      ["Button color", "How dangerous the action looks."],
+      ["Processes", "Their number and group; it could list the names."],
+      ["Preset", "The red button is first at hand; Cancel could be instead."],
     ],
     keywords: "confirmation dialog kill confirm",
   },
@@ -384,8 +384,8 @@ export const entries = [
     name: "Group highlight",
     description: "The rows of one group light up together while the pointer is over any of them.",
     adjustments: [
-      ["Strength", "How clearly the group stands out."],
-      ["Fading", "How quickly it lights up."],
+      ["Strength", "A faint light over the group; it could be a line around it."],
+      ["Reach", "The whole group under the pointer; it could be the row alone."],
     ],
     keywords: "hover section background",
   },
@@ -394,8 +394,8 @@ export const entries = [
     name: "Several rows selected",
     description: "Rows chosen together with Shift or Ctrl, whose menu and details then stand for all of them.",
     adjustments: [
-      ["Color", "How strongly selected rows stand out."],
-      ["Joining", "Whether neighbors read as one block."],
+      ["Joining", "Neighbors read as one block; each row could stand by itself."],
+      ["Count", "In the menu alone; it could also stand over the list."],
     ],
     keywords: "multi selection multiple",
   },
@@ -404,8 +404,8 @@ export const entries = [
     name: "Activity tint",
     description: "A row turns red for a moment when processes start in it, and blue when they end.",
     adjustments: [
-      ["Strength", "How many processes give it its full color."],
-      ["Fading", "How long it takes to disappear."],
+      ["Strength", "A faint tint across the row; it could be a dot before the name."],
+      ["Colors", "Red for a start, blue for an end; both could be one color."],
     ],
     keywords: "flash pulse started exited blink",
     clip: true,
@@ -415,8 +415,8 @@ export const entries = [
     name: "Workload row",
     description: "A job that named itself, under the project it belongs to and over the processes it runs.",
     adjustments: [
-      ["Icon", "How a workload is told from a folder."],
-      ["Title", "How long titles are cut."],
+      ["Icon", "A checklist; it could follow the kind of job, such as a test or a build."],
+      ["Place", "Under its project; workloads could have a list of their own."],
     ],
     keywords: "task run annotation job",
   },
@@ -426,8 +426,8 @@ export const entries = [
     description:
       "The name of the selected row and its kind, at the top of the details. The (i) says what that kind means.",
     adjustments: [
-      ["Cutting", "Which end of a long name is left out."],
-      ["Kind", "How prominent it is."],
+      ["Kind", "At the right with an (i); it could stand under the name."],
+      ["Name", "The end of a path; it could be the whole path on two lines."],
     ],
     keywords: "title inspector sidebar",
   },
@@ -436,8 +436,8 @@ export const entries = [
     name: "Usage tiles",
     description: "CPU and memory of the selected row with their past, under the heading of the details.",
     adjustments: [
-      ["Height", "How much room the past gets."],
-      ["Readings", "Which figures have a tile."],
+      ["Height", "Low charts under the figures; they could be as tall as in the cards."],
+      ["Readings", "CPU and memory; network and disk could have tiles too."],
     ],
     keywords: "cards sparkline inspector",
   },
@@ -446,8 +446,8 @@ export const entries = [
     name: "Inside",
     description: "What the selected row consists of, as a tree with ages, CPU and memory.",
     adjustments: [
-      ["Folding", "Which programs are put together."],
-      ["Columns", "Which readings each row has."],
+      ["Folding", "The first levels are open; it could start closed."],
+      ["Columns", "Age, CPU and memory; it could add the number of processes."],
     ],
     keywords: "tree children contents runs on",
   },
@@ -457,8 +457,8 @@ export const entries = [
     description:
       "Programs that only started each other share a row in the details, as in +4. Its tooltip has every one of them.",
     adjustments: [
-      ["Names", "Which of them are named."],
-      ["Tooltip", "What is told about each."],
+      ["Name", "A number and the last program; it could show the first and the last."],
+      ["Figures", "For each program in the tooltip; it could add the sum."],
     ],
     keywords: "collapsed chain launcher wrapper",
   },
@@ -467,8 +467,8 @@ export const entries = [
     name: "Command box",
     description: "The command line of the selected process, with a button that copies it whole.",
     adjustments: [
-      ["Length", "How many lines are shown."],
-      ["Button", "When and where it appears."],
+      ["Length", "Grows with the command; it could stay one line that scrolls."],
+      ["Button", "Always there; it could appear while the pointer is over the box."],
     ],
     keywords: "arguments copy",
   },
@@ -477,8 +477,8 @@ export const entries = [
     name: "Process facts",
     description: "PID, parent, user, state, transfer rates and more of one process, in two columns.",
     adjustments: [
-      ["Facts", "Which are shown, and in which order."],
-      ["Columns", "How they are aligned."],
+      ["Columns", "Two, each with names and values; it could be one that is easier to scan."],
+      ["Order", "Who runs it first, then what it uses; the use could lead."],
     ],
     keywords: "properties metadata table",
   },
@@ -487,8 +487,8 @@ export const entries = [
     name: "Agent sessions",
     description: "The live sessions of a coding agent under its process, with their names and states.",
     adjustments: [
-      ["Details", "What is told about each session."],
-      ["Guesses", "How uncertain matches are marked."],
+      ["Order", "What works now comes first; it could be the newest."],
+      ["Details", "Title, ID, then state; the ID could move to a tooltip."],
     ],
     keywords: "claude codex antigravity conversation",
   },
@@ -497,8 +497,8 @@ export const entries = [
     name: "Host tile",
     description: "One computer in All Hosts: CPU, memory, traffic and its fullest volume.",
     adjustments: [
-      ["Charts", "Which readings have one."],
-      ["Size", "How many tiles fit in a row."],
+      ["Charts", "CPU, memory and network; it could be figures alone, so that more tiles fit."],
+      ["Disk", "Only the fullest volume; it could show all of them."],
     ],
     keywords: "machine card server",
   },
@@ -507,8 +507,8 @@ export const entries = [
     name: "Host tile, not connected",
     description: "Takes the place of the charts when a host cannot be reached, with the reason and a button.",
     adjustments: [
-      ["Reason", "How much of the error is shown."],
-      ["Color", "How urgent it looks."],
+      ["Size", "As large as a connected one; it could be a single line."],
+      ["Reason", "The whole message of SSH; it could be shortened, with the rest in a tooltip."],
     ],
     keywords: "offline failed error unreachable",
   },
@@ -518,8 +518,8 @@ export const entries = [
     description:
       "In All Hosts every computer has its own CPU column, as shares of different computers are never added up.",
     adjustments: [
-      ["Width", "How narrow a column may get."],
-      ["Order", "Which computer comes first."],
+      ["Width", "Follows the name of the computer; all could be equally narrow."],
+      ["Empty cells", "Left blank; they could have a dash."],
     ],
     keywords: "columns per host fleet",
   },
@@ -528,8 +528,8 @@ export const entries = [
     name: "Hosts",
     description: "The dialog that lists saved hosts, to change or remove them and to connect a phone.",
     adjustments: [
-      ["Details", "What is told about each host."],
-      ["Buttons", "Which actions each row has."],
+      ["Details", "Where each host came from; it could say when it was last reached."],
+      ["Buttons", "Icons on every row; they could appear while the pointer is over it."],
     ],
     keywords: "manage servers dialog",
   },
@@ -538,8 +538,8 @@ export const entries = [
     name: "Add host",
     description: "The dialog that offers the hosts of the SSH config, or takes the details of another under Custom.",
     adjustments: [
-      ["List", "What is told about each host."],
-      ["Tabs", "Which way is offered first."],
+      ["First tab", "The SSH config; it could be Custom while the config is empty."],
+      ["Rows", "Name and address in one line; the address could stand under the name."],
     ],
     keywords: "new server ssh config dialog",
   },
@@ -548,8 +548,8 @@ export const entries = [
     name: "Connecting",
     description: "Fills the window while a host that was not measured before is being reached.",
     adjustments: [
-      ["Wording", "What is told while waiting."],
-      ["Spinner", "How large and how fast it is."],
+      ["Place", "Alone in the middle; the empty cards could stand behind it."],
+      ["Progress", "A spinner; it could tell what is being done."],
     ],
     keywords: "loading spinner progress",
   },
@@ -558,8 +558,8 @@ export const entries = [
     name: "Host password",
     description: "Asks for the password or passphrase that SSH wants, for the computer in its title.",
     adjustments: [
-      ["Wording", "How the question of SSH is shown."],
-      ["Buttons", "Their names and order."],
+      ["Question", "The words of SSH; it could name the user and host separately."],
+      ["Keeping", "Asked every time it is needed; it could offer to remember."],
     ],
     keywords: "prompt login passphrase",
   },
@@ -568,8 +568,8 @@ export const entries = [
     name: "Trust question",
     description: "Shows the key of a host that is not known yet, to agree to before connecting.",
     adjustments: [
-      ["Key", "How the fingerprint is laid out."],
-      ["Wording", "How much of the message of SSH is shown."],
+      ["Key", "Within the message of SSH; it could stand by itself, in larger letters."],
+      ["Preset", "Trusting is the strong button; Cancel could be."],
     ],
     keywords: "fingerprint host key authenticity",
   },
@@ -578,8 +578,8 @@ export const entries = [
     name: "Host view, not connected",
     description: "Fills the window when a host could not be reached, with the error of SSH and what can be done.",
     adjustments: [
-      ["Error", "How much of it is shown."],
-      ["Buttons", "Which one is offered first."],
+      ["Error", "In a box under the title; it could be folded away."],
+      ["First button", "Connect; it could be the one that shows this computer."],
     ],
     keywords: "failed error offline",
   },
@@ -588,8 +588,8 @@ export const entries = [
     name: "Install question",
     description: "Says what installing SysWatch on a host puts there and what it adds.",
     adjustments: [
-      ["Wording", "What is promised and what is changed."],
-      ["Buttons", "Their names and order."],
+      ["Text", "Two paragraphs; it could be a short list of what is gained."],
+      ["Preset", "Install is the strong button; both could look alike."],
     ],
     keywords: "helper copy setup dialog",
   },
@@ -598,8 +598,8 @@ export const entries = [
     name: "Connect a phone",
     description: "The dialog that hands the hosts to the phone app, here after a phone has taken them.",
     adjustments: [
-      ["Steps", "What is asked at each."],
-      ["Wording", "How the access is explained."],
+      ["Text", "What the key may do, in one paragraph; it could be a list."],
+      ["Preset", "Letting it sign in is the strong button; both could look alike."],
     ],
     keywords: "pairing android sign in",
   },
@@ -608,8 +608,8 @@ export const entries = [
     name: "Phone access results",
     description: "Tells for each host whether the phone may sign in there now.",
     adjustments: [
-      ["Marks", "How success and failure are told apart."],
-      ["Reasons", "How much is said about each."],
+      ["Order", "As the hosts are saved; failures could come first."],
+      ["Reasons", "Under each name; only failures could have one."],
     ],
     keywords: "pairing let in checklist",
   },
@@ -618,8 +618,8 @@ export const entries = [
     name: "Phone host card",
     description: "One computer on the first screen of the phone app. Press it for its processes.",
     adjustments: [
-      ["Charts", "Which readings have one."],
-      ["Height", "How many hosts fit on the screen."],
+      ["Charts", "CPU, memory and network; it could be figures alone, so that more hosts fit."],
+      ["Disk", "Only the fullest volume; it could be left out."],
     ],
     keywords: "mobile tile android machine",
   },
@@ -628,8 +628,8 @@ export const entries = [
     name: "Phone host card, not connected",
     description: "Takes the place of the charts when a host cannot be reached, with the reason and what can be done.",
     adjustments: [
-      ["Reason", "How much of the error is shown."],
-      ["Buttons", "Which actions are offered."],
+      ["Buttons", "One under the other, in full width; they could share a line."],
+      ["Reason", "The whole message; it could be shortened."],
     ],
     keywords: "mobile offline failed error",
   },
@@ -638,8 +638,8 @@ export const entries = [
     name: "Phone welcome",
     description: "The first screen of the phone app while it has no hosts, with the three ways to add one.",
     adjustments: [
-      ["Wording", "How the app introduces itself."],
-      ["Order", "Which way comes first."],
+      ["Order", "From your computer comes first; it could be typing a host."],
+      ["Rows", "A title and what it does; the title alone could do."],
     ],
     keywords: "mobile empty onboarding start",
   },
@@ -648,8 +648,8 @@ export const entries = [
     name: "Phone add sheet",
     description: "Rises from the bottom after pressing + on the phone, with the same three ways.",
     adjustments: [
-      ["Rows", "How each way is explained."],
-      ["Backdrop", "How dark the rest becomes."],
+      ["Height", "As tall as its rows; it could fill the screen."],
+      ["Cancel", "A button under the rows; swiping down alone could do."],
     ],
     keywords: "mobile bottom sheet new",
   },
@@ -658,8 +658,8 @@ export const entries = [
     name: "Phone computer list",
     description: "The phone screen that lists computers offering their hosts, and takes the address of one it did not find.",
     adjustments: [
-      ["Wording", "How the steps are explained."],
-      ["Rows", "What is told about each computer."],
+      ["Steps", "A paragraph above the list; it could be numbered steps with pictures."],
+      ["Address", "Typed under the list; it could sit behind a button."],
     ],
     keywords: "mobile pairing discover network",
   },
@@ -668,8 +668,8 @@ export const entries = [
     name: "Phone code sheet",
     description: "Takes the code that the computer shows, before the phone gets its hosts.",
     adjustments: [
-      ["Field", "How the code is typed."],
-      ["Wording", "How the exchange is explained."],
+      ["Field", "One for the whole code; it could be a box for each letter."],
+      ["Text", "What is exchanged, under the button; it could sit behind an (i)."],
     ],
     keywords: "mobile pairing pin",
   },
@@ -678,8 +678,8 @@ export const entries = [
     name: "Phone host form",
     description: "The phone screen for typing a host by hand.",
     adjustments: [
-      ["Fields", "Which are asked for, and in which order."],
-      ["Hints", "What an empty field says."],
+      ["Fields", "Host, user, port and name; port and name could be folded away."],
+      ["Hints", "Inside the empty fields; they could stand under them."],
     ],
     keywords: "mobile type address user port",
   },
@@ -688,8 +688,8 @@ export const entries = [
     name: "Phone meters",
     description: "CPU and memory of a computer over its processes, moving with every measurement.",
     adjustments: [
-      ["Height", "How much room the past gets."],
-      ["Pace", "How often a new reading arrives."],
+      ["Height", "Low charts side by side; they could be taller, one under the other."],
+      ["Readings", "CPU and memory; network could join them."],
     ],
     keywords: "mobile charts live cards animation",
     clip: true,
@@ -700,8 +700,8 @@ export const entries = [
     name: "Phone sort bar",
     description: "Chooses the order of the processes on the phone: Default, Age, CPU or Memory.",
     adjustments: [
-      ["Marker", "How the chosen order stands out."],
-      ["Touch area", "How easy each word is to press."],
+      ["Marker", "Blue letters; it could be a line under the word."],
+      ["Order", "Default and Age at the left, readings over their columns; all could stand together."],
     ],
     keywords: "mobile tabs order",
   },
@@ -710,8 +710,8 @@ export const entries = [
     name: "Phone process row",
     description: "One project, folder or program on the phone. The arrow opens it, the rest shows its details.",
     adjustments: [
-      ["Height", "How easy a row is to press."],
-      ["Readings", "Which figures a row has."],
+      ["Height", "Room for a finger; it could be lower, so that more rows fit."],
+      ["Arrow", "Opens the row at the left; it could stand at the right."],
     ],
     keywords: "mobile list item",
   },
@@ -721,8 +721,8 @@ export const entries = [
     description:
       "The screen of one row on the phone, with what is known of it. The lightning bolt opens the kill sheet.",
     adjustments: [
-      ["Facts", "Which are shown, and in which order."],
-      ["Buttons", "Which actions the heading has."],
+      ["Facts", "One in each line; they could stand in two columns."],
+      ["Buttons", "Icons in the heading; they could have names at the bottom, near the thumb."],
     ],
     keywords: "mobile process screen facts",
   },
@@ -731,8 +731,8 @@ export const entries = [
     name: "Phone kill sheet",
     description: "Explains every signal before one is chosen for the processes of a row.",
     adjustments: [
-      ["Explanations", "How much is said about each signal."],
-      ["Order", "Which signals come first."],
+      ["Explanations", "Two or three lines for each signal; they could open with a press."],
+      ["Signals", "All of them in one list; it could start with Terminate and Force Quit alone."],
     ],
     keywords: "mobile signals terminate",
   },
@@ -742,8 +742,8 @@ export const entries = [
     description:
       "Asks before a signal is sent from the phone, Terminate too, with what it does and to how many processes.",
     adjustments: [
-      ["Wording", "How the consequence is told."],
-      ["Button color", "How dangerous the action looks."],
+      ["Buttons", "The red one stands above Cancel; they could change places."],
+      ["Processes", "Their number and group; it could list the names."],
     ],
     keywords: "mobile confirmation confirm",
   },
@@ -752,8 +752,8 @@ export const entries = [
     name: "Phone host sheet",
     description: "What can be done with a host from the phone, such as disconnecting or removing it.",
     adjustments: [
-      ["Order", "Which action comes first."],
-      ["Colors", "How removal stands out."],
+      ["Order", "Remove comes right before Cancel; it could stand apart, away from a careless press."],
+      ["Details", "Address and state; it could say when the host was last reached."],
     ],
     keywords: "mobile actions remove connect",
   },
@@ -762,8 +762,8 @@ export const entries = [
     name: "Phone trust question",
     description: "Shows the key of a host that the phone does not know yet, to agree to before connecting.",
     adjustments: [
-      ["Key", "How the fingerprint is laid out."],
-      ["Wording", "How the question is asked."],
+      ["Key", "Within the text; it could stand by itself, in larger letters."],
+      ["Preset", "Trust is the strong button; Cancel could be."],
     ],
     keywords: "mobile fingerprint host key",
   },
@@ -772,8 +772,8 @@ export const entries = [
     name: "Phone key sheet",
     description: "The public key of the phone, to copy to a host by hand.",
     adjustments: [
-      ["Wording", "Where the key belongs."],
-      ["Key", "How the long line is laid out."],
+      ["Key", "Wrapped over several lines; it could be one line that scrolls."],
+      ["Sharing", "Copied by hand; it could also open the share menu."],
     ],
     keywords: "mobile ssh public authorized_keys",
   },
@@ -782,8 +782,8 @@ export const entries = [
     name: "Phone message",
     description: "A short note at the bottom of the phone screen, such as Copied, that goes away by itself.",
     adjustments: [
-      ["Duration", "How long it stays."],
-      ["Place", "Where it appears."],
+      ["Place", "At the bottom, over the content; it could be at the top."],
+      ["Width", "As wide as the screen; it could be as wide as its words."],
     ],
     keywords: "mobile toast snackbar notification",
   },
@@ -793,22 +793,9 @@ export const entries = [
     description:
       "The last tile of the phone's first screen: the installed version, a newer one once a check found it, and the button that checks and updates.",
     adjustments: [
-      ["Place", "Where the version is shown."],
-      ["What's new", "How much is told of a newer version."],
+      ["Place", "The last tile of the first screen; it could sit behind a menu."],
+      ["What's new", "Listed in the tile; it could open with a press."],
     ],
     keywords: "mobile update check install release",
   },
 ];
-
-export function matches(entry, query, group = "") {
-  if (!entry.code.startsWith(group)) return false;
-  const { code, name, description, adjustments, keywords = "" } = entry;
-  const text = normalize([code, groups[code[0]], name, description, ...adjustments.flat(), keywords].join(" "));
-  return normalize(query)
-    .split(/\s+/)
-    .every((word) => text.includes(word));
-}
-
-function normalize(text) {
-  return text.toLowerCase().replaceAll(/[#-]/g, " ").trim();
-}

@@ -64,12 +64,12 @@ impl Store {
         })))
     }
 
-    /// Keeps nothing.
+    /// Keeps nothing, for tests and made-up screens. Its key is always the same.
     pub fn in_memory() -> Self {
         Self(Arc::new(Inner {
             directory: None,
             kept: Mutex::default(),
-            key: Arc::new(new_key()),
+            key: Arc::new(key_of(&[7; 32])),
         }))
     }
 
@@ -171,7 +171,11 @@ fn address(hop: &Hop) -> String {
 fn new_key() -> PrivateKey {
     let mut seed = [0; 32];
     getrandom::fill(&mut seed).expect("the system has random numbers");
-    let pair = KeypairData::Ed25519(Ed25519Keypair::from_seed(&seed));
+    key_of(&seed)
+}
+
+fn key_of(seed: &[u8; 32]) -> PrivateKey {
+    let pair = KeypairData::Ed25519(Ed25519Keypair::from_seed(seed));
     PrivateKey::new(pair, "syswatch").expect("it needs no password")
 }
 

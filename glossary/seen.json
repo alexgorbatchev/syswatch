@@ -1,0 +1,279 @@
+{
+  "C01": {
+    "crates/gui/src/window/cards.rs#fn cpu(": "4c862e85dd96",
+    "crates/gui/src/window/cards.rs#fn card(": "deafc367b6bf"
+  },
+  "C02": {
+    "crates/gui/src/window/cards.rs#fn memory(": "518f735ed0e2",
+    "crates/gui/src/window/cards.rs#fn card(": "deafc367b6bf"
+  },
+  "C03": {
+    "crates/gui/src/window/cards.rs#fn network(": "4ceb3a6da6b5",
+    "crates/gui/src/window/cards.rs#fn card(": "deafc367b6bf"
+  },
+  "C04": {
+    "crates/gui/src/window/cards.rs#fn disk(": "28b9347b3786",
+    "crates/gui/src/window/cards.rs#fn card(": "deafc367b6bf"
+  },
+  "C05": {
+    "crates/gui/src/window/cards.rs#fn cpu(": "4c862e85dd96",
+    "crates/gui/src/components/bars.rs": "7445587bde20"
+  },
+  "C06": {
+    "crates/gui/src/window/cursor.rs": "c6e4892c0bb5"
+  },
+  "C07": {
+    "crates/gui/src/components/bars.rs": "7445587bde20",
+    "crates/gui/src/components/chart.rs#fn paint_bars(": "a9181b94317a"
+  },
+  "C08": {
+    "crates/gui/src/components/chart.rs#fn paint_chart(": "ea23b3a88c53"
+  },
+  "D01": {
+    "crates/gui/src/window/details/mod.rs#fn heading(": "1774ff3e903c"
+  },
+  "D02": {
+    "crates/gui/src/window/details/tiles.rs#fn tiles(": "208577c1778d",
+    "crates/gui/src/window/details/tiles.rs#fn meters(": "5896816953db"
+  },
+  "D03": {
+    "crates/gui/src/window/details/tree.rs#fn tree_row(": "e4ce47408435",
+    "crates/gui/src/window/details/tree.rs#fn lines(": "e9df68afe44e"
+  },
+  "D04": {
+    "crates/gui/src/window/details/tree.rs#fn unfold(": "748e12d5aa98",
+    "crates/gui/src/window/details/tip.rs": "8cefce500e67"
+  },
+  "D05": {
+    "crates/gui/src/window/details/facts.rs#fn command(": "13bcfeed89d7"
+  },
+  "D06": {
+    "crates/gui/src/window/details/facts.rs#fn fact(": "5a4af8b64af1",
+    "crates/gui/src/window/details/facts.rs#fn list(": "460fdd093160"
+  },
+  "D07": {
+    "crates/gui/src/window/details/facts.rs#fn sessions(": "1cfe79384c9c",
+    "crates/gui/src/window/details/facts.rs#fn guessed(": "9677c0df144f"
+  },
+  "H01": {
+    "crates/gui/src/window/fleet/tile.rs#fn tile(": "fa6c1525d79b",
+    "crates/gui/src/window/fleet/tile.rs#fn readings(": "a019859ddf74"
+  },
+  "H02": {
+    "crates/gui/src/window/fleet/tile.rs#fn waiting(": "008102d2524a"
+  },
+  "H03": {
+    "crates/gui/src/window/fleet/list.rs#fn columns(": "2dafd85eaf6e",
+    "crates/gui/src/window/fleet/list.rs#fn head(": "769d5198e8bc"
+  },
+  "H04": {
+    "crates/gui/src/window/host_list.rs": "067ddddf14b8"
+  },
+  "H05": {
+    "crates/gui/src/window/host_form.rs#fn render(": "01b7d3cce2a1",
+    "crates/gui/src/window/host_form.rs#fn choose(": "607c65c8ab7f"
+  },
+  "H06": {
+    "crates/gui/src/window/connection.rs#fn busy(": "aa028d8a878c",
+    "crates/gui/src/window/connection.rs#fn page(": "1dc9e76530bf"
+  },
+  "H07": {
+    "crates/gui/src/window/connection.rs#fn asks(": "cedfb1c23ddd",
+    "crates/gui/src/window/connection.rs#fn prompt(": "2b9cb293563e"
+  },
+  "H08": {
+    "crates/gui/src/window/connection.rs#fn asks(": "cedfb1c23ddd",
+    "crates/gui/src/window/connection.rs#fn prompt(": "2b9cb293563e"
+  },
+  "H09": {
+    "crates/gui/src/window/connection.rs#fn page(": "1dc9e76530bf",
+    "crates/gui/src/window/connection.rs#fn centered(": "23dff43f43aa"
+  },
+  "H10": {
+    "crates/gui/src/window/connection.rs#fn install(": "f531e41ee016"
+  },
+  "H11": {
+    "crates/gui/src/window/phone.rs#fn render(": "ed8ee07f33c8",
+    "crates/gui/src/window/phone.rs#fn waiting_for(": "97436b6f431e",
+    "crates/gui/src/window/phone.rs#fn taken(": "a57a1fa05222"
+  },
+  "H12": {
+    "crates/gui/src/window/phone.rs#fn outcome(": "9077ca1bb5f2",
+    "crates/gui/src/window/phone.rs#fn let_in_so_far(": "c236acede099"
+  },
+  "L01": {
+    "crates/gui/src/window/processes.rs#fn row_line(": "f83853ae6a68",
+    "crates/gui/src/window/processes.rs#fn line(": "a8829af3bf7b",
+    "crates/gui/src/window/processes.rs#fn cell(": "4472323c66cc"
+  },
+  "L02": {
+    "crates/gui/src/window/section.rs#fn header(": "ca27bf9372f4"
+  },
+  "L03": {
+    "crates/gui/src/window/processes.rs#fn head(": "26320abf554b",
+    "crates/gui/src/window/processes.rs#fn headers(": "02596f92737c"
+  },
+  "L04": {
+    "crates/gui/src/window/processes.rs#fn head(": "26320abf554b",
+    "crates/gui/src/window/processes.rs#fn sort(": "edef85881098"
+  },
+  "L05": {
+    "crates/gui/src/window/processes.rs#fn fit_charts(": "d5fbf0b4fd05",
+    "crates/gui/src/window/processes.rs#fn minimum_chart_width(": "79184ceac159"
+  },
+  "L06": {
+    "crates/gui/src/window/processes.rs#fn tree_row(": "64fe0f7a76f7",
+    "crates/gui/src/window/processes.rs#fn tree(": "1bdbffcb11e9"
+  },
+  "L07": {
+    "crates/gui/src/window/processes.rs#fn system_toggle(": "cb03fc80cf3d",
+    "crates/gui/src/window/processes.rs#fn key_menu_place(": "423a71e39d15"
+  },
+  "L08": {
+    "crates/gui/src/window/finder.rs": "23a076991260"
+  },
+  "L09": {
+    "crates/gui/src/window/finder.rs": "23a076991260",
+    "crates/gui/src/components/marked.rs": "5082dc47b7f6"
+  },
+  "L10": {
+    "crates/gui/src/window/row_menu.rs": "dce3cb97a2a6"
+  },
+  "L11": {
+    "crates/gui/src/window/row_menu.rs": "dce3cb97a2a6",
+    "crates/gui/src/window/ending.rs#fn item<": "7781c43c542a"
+  },
+  "L12": {
+    "crates/gui/src/window/ending.rs#fn question(": "dfba820d9551",
+    "crates/gui/src/window/ending.rs#fn dialog(": "37a902f56c50"
+  },
+  "L13": {
+    "crates/gui/src/window/section.rs#fn hover(": "69ad8728e02b",
+    "crates/gui/src/window/section.rs#fn follow(": "9f019f30c4d1",
+    "crates/gui/src/window/section.rs#fn light(": "c2787d4423a8"
+  },
+  "L14": {
+    "crates/gui/src/window/processes.rs#fn select(": "bc2c1e4f1fa2",
+    "crates/gui/src/window/processes.rs#fn toggle(": "ec7566806315"
+  },
+  "L15": {
+    "crates/gui/src/window/process_activity.rs": "2351af98cf28"
+  },
+  "L16": {
+    "crates/gui/src/window/processes.rs#fn row_label(": "ae4bde7f71b9",
+    "crates/gui/src/window/processes.rs#fn row_icon(": "bdb2b4bcb6ca"
+  },
+  "P01": {
+    "crates/mobile/src/app.rs#fn tile(": "d2c8f938b923"
+  },
+  "P02": {
+    "crates/mobile/src/app.rs#fn waiting(": "a442fc2e9de2"
+  },
+  "P03": {
+    "crates/mobile/src/app.rs#fn ways(": "15c174c57274"
+  },
+  "P04": {
+    "crates/mobile/src/app.rs#fn ways(": "15c174c57274",
+    "crates/mobile/src/app.rs#fn add(": "eb7ddfca0944"
+  },
+  "P05": {
+    "crates/mobile/src/pair.rs#fn render(": "f98bb58392d4"
+  },
+  "P06": {
+    "crates/mobile/src/pair.rs#fn code(": "f78c14b0e53f"
+  },
+  "P07": {
+    "crates/mobile/src/form.rs": "247faa1ecb23"
+  },
+  "P08": {
+    "crates/mobile/src/list.rs#fn tiles(": "66392d73db03",
+    "crates/gui/src/components/chart.rs#fn paint_chart(": "ea23b3a88c53"
+  },
+  "P09": {
+    "crates/mobile/src/list.rs#fn head(": "c4eb04da8ded",
+    "crates/mobile/src/list.rs#fn sort(": "400c4a693390"
+  },
+  "P10": {
+    "crates/mobile/src/list.rs#fn row(": "e412d9ab5d49"
+  },
+  "P11": {
+    "crates/mobile/src/app.rs#fn content(": "bcb6895fb0e0",
+    "crates/mobile/src/app.rs#fn measured(": "007bcd351d89",
+    "crates/mobile/src/app.rs#fn about(": "55ed313d58ee"
+  },
+  "P12": {
+    "crates/mobile/src/app.rs#fn ends(": "66ebf63bfd3c"
+  },
+  "P13": {
+    "crates/mobile/src/app.rs#fn kill_title(": "9c15dd9f1943",
+    "crates/mobile/src/app.rs#fn ask_to_signal(": "f4393d4319ed"
+  },
+  "P14": {
+    "crates/mobile/src/app.rs#fn asked(": "3e2c7d6482f3",
+    "crates/mobile/src/app.rs#fn show_host(": "02007d767e47"
+  },
+  "P15": {
+    "crates/mobile/src/app.rs#fn question(": "f49ee51aea9e"
+  },
+  "P16": {
+    "crates/mobile/src/app.rs#fn show_key(": "70a4b9b5fb42",
+    "crates/mobile/src/app.rs#fn key(": "79c45da49cd5"
+  },
+  "P17": {
+    "crates/mobile/src/app.rs#fn tell(": "b7b78f18ba9b"
+  },
+  "P18": {
+    "crates/mobile/src/update.rs#fn view(": "768226048b90",
+    "crates/mobile/src/update.rs#fn line(": "46057bd99ace",
+    "crates/mobile/src/update.rs#fn note(": "b234661c4a30"
+  },
+  "V01": {
+    "crates/gui/src/window/pages.rs#fn vitals(": "8e0e85bee51c",
+    "crates/gui/src/window/pages.rs#fn readings(": "8966319fb340"
+  },
+  "V02": {
+    "crates/gui/src/window/pages.rs#fn core(": "9ff3fe24d5ed"
+  },
+  "V03": {
+    "crates/gui/src/window/pages.rs#fn memory(": "3ca1f1402e9a"
+  },
+  "V04": {
+    "crates/gui/src/window/pages.rs#fn network(": "ab034ae8f241"
+  },
+  "V05": {
+    "crates/gui/src/window/pages.rs#fn disk(": "28c442a1dcb4"
+  },
+  "V06": {
+    "crates/gui/src/window/disk_space.rs#fn render(": "07c2957696fc"
+  },
+  "W01": {
+    "crates/gui/src/window/toolbar.rs#fn toolbar(": "04c88b96f9c3",
+    "crates/gui/src/window/toolbar.rs#fn view_buttons(": "e928ada1a954"
+  },
+  "W02": {
+    "crates/gui/src/window/toolbar.rs#fn machines(": "09a27df56d3d"
+  },
+  "W03": {
+    "crates/gui/src/window/toolbar.rs#fn self_usage(": "eadd7b29eac7"
+  },
+  "W04": {
+    "crates/gui/src/window/look.rs": "a157d264ffd2"
+  },
+  "W05": {
+    "crates/gui/src/window/host_bar.rs#fn bar(": "2cea00e26c89",
+    "crates/gui/src/window/host_bar.rs#fn about(": "0c7e481b8523"
+  },
+  "W06": {
+    "crates/gui/src/window/connection.rs#fn banner(": "fb0d8f84a193",
+    "crates/gui/src/window/connection.rs#fn lost(": "9b8786da438c"
+  },
+  "W07": {
+    "crates/gui/src/window/settings.rs#fn dialog(": "55b739bf905a",
+    "crates/gui/src/window/settings.rs#fn theme_choice(": "089c5fa73505",
+    "crates/gui/src/window/settings.rs#fn charts_choice(": "c1166e7874e8",
+    "crates/gui/src/window/settings.rs#fn keep(": "aa06e5fb2113"
+  },
+  "W08": {
+    "crates/gui/src/window/shortcuts.rs": "670c4647f611"
+  }
+}

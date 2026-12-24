@@ -63,6 +63,7 @@ use ending::Ending;
 pub use fleet::readings;
 use fleet::{Fleet, Member};
 use host_form::{HostForm, Saved};
+pub use look::Now;
 pub use phone::PhoneDialog;
 pub use processes::{name_run, Processes};
 use row_menu::Asked;

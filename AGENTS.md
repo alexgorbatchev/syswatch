@@ -268,10 +268,11 @@ over SSH, with their own commands or with a copy of the CLI.
   effect.
 - Show only the made-up computer of `crates/gui/examples/screenshots/demo.rs` in anything
   public. Renew the README's pictures with `just snaps` only for a release.
-- Codes in requests, such as `L03`, refer to the entries of `glossary/site/entries.js`. Update
-  the glossary in the same commit as a change to the interface: renew the pictures of a
-  changed part with `just glossary` and correct its text, add an entry for a new part worth
-  naming, and move the code of a removed part to `retired`. Never reuse or renumber a code.
+- Codes such as `P03` refer to entries in `glossary/site/entries.js`; `glossary/captures.mjs`
+  names their source. In the same commit as an interface change, run `just glossary CODE...`
+  for the changed parts, look at the new pictures and correct the text. Give a new part an
+  entry and a capture. For a removed part, delete its entry, capture and media, and add its
+  code to `retired`. Never renumber or reuse a code.
 - Persist standing guidance here by updating the relevant rule in place. Keep
   task history, progress, handoffs, and temporary approvals out of this file.
 - Never publish releases, tags, packages, or production deployments without

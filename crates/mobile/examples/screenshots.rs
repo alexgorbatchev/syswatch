@@ -9,17 +9,20 @@
 #[path = "../../gui/examples/screenshots/demo.rs"]
 mod demo;
 
+use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    point, px, App, AppContext as _, Entity, HeadlessAppContext, PlatformInput, ScrollDelta,
-    ScrollEvent, WindowAppearance,
+    point, px, App, AppContext as _, Entity, PlatformInput, ScrollDelta, ScrollEvent,
+    WindowAppearance,
 };
 use gpui_mobile_updater::{Reason, State, Update};
 use gpui_screenshots::{Driver, Runner, Scene};
 use syswatch_core::remote::askpass::Question;
-use syswatch_core::remote::{Connection, Event, Hop, Measure, Measuring, Route, Status};
+use syswatch_core::remote::{
+    Carrier, Connection, Event, Hop, Measure, Measuring, Route, Status, Way,
+};
 use syswatch_core::signal::Signal;
 use syswatch_gui::theme;
 use syswatch_mobile::app::{Phones, Screen};
@@ -34,26 +37,7 @@ const DEMO_SECONDS: u64 = 420;
 /// What is done before a picture is taken.
 type Steps = fn(&mut Driver<'_, Phones>) -> anyhow::Result<()>;
 
-struct Env {
-    hosts: Entity<Hosts>,
-    none: Entity<Hosts>,
-    /// The film brings them measurements and time that no other screen is to show.
-    film: Entity<Hosts>,
-}
-
-fn setup_headless(cx: &mut HeadlessAppContext) -> anyhow::Result<Env> {
-    let hosts = hosts(cx)?;
-    let none = cx.update(empty_hosts)?;
-    let film = self::hosts(cx)?;
-    Ok(Env { hosts, none, film })
-}
-
-fn setup_live(cx: &mut App) -> anyhow::Result<Env> {
-    let hosts = hosts_in_app(cx)?;
-    let none = empty_hosts(cx)?;
-    let film = hosts_in_app(cx)?;
-    Ok(Env { hosts, none, film })
-}
+struct Env;
 
 fn empty_hosts(cx: &mut App) -> anyhow::Result<Entity<Hosts>> {
     let store = Store::in_memory();
@@ -67,14 +51,10 @@ fn scene(
     Scene::new(name)
         .size(411., 840.)
         .appearance(appearance)
-        .view(move |env: &Env, window, cx| {
-            let shown = if name == "charts-film" {
-                env.film.clone()
-            } else if some {
-                env.hosts.clone()
-            } else {
-                env.none.clone()
-            };
+        .view(move |_: &Env, window, cx| {
+            // Each screen has hosts of its own, so that none shows what another did to them.
+            let shown = if some { hosts(cx) } else { empty_hosts(cx) };
+            let shown = shown.expect("made-up hosts need nothing");
             cx.new(|cx| {
                 let mut phones = Phones::new(shown, "Pixel 7".into(), || None, window, cx);
                 phones.update_with(updater(name), cx);
@@ -152,17 +132,16 @@ fn main() -> anyhow::Result<()> {
         ("update-downloading", light, false, |_| Ok(())),
         ("update-confirming", dark, false, |_| Ok(())),
         ("update-failed", light, false, |_| Ok(())),
-        // These change what others show.
         ("gone", dark, true, gone),
         ("question", light, true, question),
         ("charts-film", dark, true, film),
     ];
 
-    Runner::with_setup("syswatch-mobile", setup_headless)
+    Runner::with_setup("syswatch-mobile", |_| Ok(Env))
         .about("Render SysWatch phone screens to PNG files or open them live")
         .assets(ely_core::Assets)
         .init(syswatch_mobile::init)
-        .live_setup(setup_live)
+        .live_setup(|_| Ok(Env))
         .on_appearance(theme::follow)
         .before_capture(|driver, _| driver.settle())
         // Connections that lead nowhere are not waited for.
@@ -412,6 +391,7 @@ fn populate_hosts(hosts: &Entity<Hosts>, cx: &mut App) {
                 _ => live,
             };
             machine.monitor.update(cx, |monitor, cx| {
+                monitor.connect(silent(), cx);
                 monitor.take(Event::Status(status), cx);
                 if at < 2 {
                     for mut sample in samples.iter().skip(at * 180).cloned() {
@@ -425,18 +405,38 @@ fn populate_hosts(hosts: &Entity<Hosts>, cx: &mut App) {
 }
 
 /// A computer that is measured, one that is busier and one that is not reached.
-fn hosts(cx: &mut HeadlessAppContext) -> anyhow::Result<Entity<Hosts>> {
-    let (store, ssh) = build_store()?;
-    let hosts = cx.update(|cx| cx.new(|cx| Hosts::new(store, ssh, cx)));
-    cx.run_until_parked();
-    cx.update(|cx| populate_hosts(&hosts, cx));
-    std::thread::sleep(Duration::from_millis(10));
-    Ok(hosts)
-}
-
-fn hosts_in_app(cx: &mut App) -> anyhow::Result<Entity<Hosts>> {
+fn hosts(cx: &mut App) -> anyhow::Result<Entity<Hosts>> {
     let (store, ssh) = build_store()?;
     let hosts = cx.new(|cx| Hosts::new(store, ssh, cx));
     populate_hosts(&hosts, cx);
     Ok(hosts)
+}
+
+/// A connection that never says anything. A real one gives up after a while, and a slow
+/// computer then shows that instead.
+fn silent() -> Connection {
+    struct Nowhere;
+    impl Way for Nowhere {
+        fn end(&self) {}
+        fn wait(&self) -> Option<i32> {
+            None
+        }
+    }
+    let measuring = Measuring {
+        helpers: Default::default(),
+        tick_ms: 1000,
+    };
+    let connection = Connection::through(measuring, |_| {
+        let (near, far) = UnixStream::pair()?;
+        std::mem::forget(far);
+        Ok(Carrier {
+            input: Box::new(near.try_clone()?),
+            output: Box::new(near),
+            problems: Box::new(std::io::empty()),
+            way: Box::new(Nowhere),
+        })
+    });
+    // Its first word, that it is connecting, would replace the status a screen is to show.
+    let _ = connection.events().try_recv();
+    connection
 }
