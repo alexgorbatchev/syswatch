@@ -9,7 +9,7 @@ use ely_core::buttons::ButtonVariant;
 use ely_core::primitives::IconName;
 use ely_core::theme::ActiveTheme as _;
 use gpui::{div, prelude::*, AnyElement, App, Div, Hsla, Window};
-use gpui_mobile_updater::{Reason, State};
+use gpui_mobile_updater::{Note, Reason, State};
 use syswatch_core::format;
 use syswatch_gui::components::{marked, meter, Panel};
 
@@ -180,16 +180,16 @@ impl Updates {
         });
         // They are read before deciding, and in nobody's way afterwards.
         let offered = match &self.state {
-            State::Available(update) if !update.notes.is_empty() => Some(update),
+            State::Available(update) => update.notes.as_ref(),
             _ => None,
         };
-        let notes = offered.map(|update| {
+        let notes = offered.map(|notes| {
             marked("update-notes")
                 .flex()
                 .flex_col()
                 .gap_1()
                 .child(small("What's new", cx).text_color(colors.fg))
-                .children(update.notes.lines().map(|text| note(text, cx)))
+                .children(notes.iter().map(|part| note(part, cx)))
         });
         marked("updates")
             .child(
@@ -225,17 +225,17 @@ fn line(name: &'static str, value: String, color: Hsla, cx: &App) -> Div {
         .child(small(value, cx).text_color(color))
 }
 
-/// A line of the notes. What wraps of a bullet starts under its text.
-fn note(text: &str, cx: &App) -> Div {
-    let (bullet, text) = match text.strip_prefix("• ") {
-        Some(text) => (Some("•"), text),
-        None => (None, text),
+/// What wraps of a bullet starts under its text.
+fn note(note: &Note, cx: &App) -> Div {
+    let (bullet, text) = match note {
+        Note::Item(text) => (Some("•"), text),
+        Note::Paragraph(text) => (None, text),
     };
     small("", cx)
         .flex()
         .gap_2()
         .children(bullet)
-        .child(div().flex_1().min_w_0().child(text.to_owned()))
+        .child(div().flex_1().min_w_0().child(text.clone()))
 }
 
 #[cfg(test)]

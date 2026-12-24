@@ -17,7 +17,7 @@ use gpui::{
     point, px, App, AppContext as _, Entity, PlatformInput, ScrollDelta, ScrollEvent,
     WindowAppearance,
 };
-use gpui_mobile_updater::{Reason, State, Update};
+use gpui_mobile_updater::{Notes, Reason, State, Update};
 use gpui_screenshots::{Driver, Runner, Scene};
 use syswatch_core::remote::askpass::Question;
 use syswatch_core::remote::{
@@ -154,9 +154,10 @@ fn main() -> anyhow::Result<()> {
 fn updater(name: &str) -> Updater {
     let update = Update {
         version: "0.19.0".into(),
-        notes: "• The phone app updates itself from its first screen\n• Charts keep their scale \
-                when a host connects again"
-            .into(),
+        notes: Notes::parse(
+            "• The phone app updates itself from its first screen\n• Charts keep their scale \
+             when a host connects again",
+        ),
         size: 15_204_352,
     };
     let state = match name.trim_end_matches("-light") {

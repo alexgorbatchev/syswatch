@@ -223,9 +223,9 @@
     "crates/mobile/src/app.rs#fn tell(": "b7b78f18ba9b"
   },
   "P18": {
-    "crates/mobile/src/update.rs#fn view(": "768226048b90",
+    "crates/mobile/src/update.rs#fn view(": "1fac1945ba15",
     "crates/mobile/src/update.rs#fn line(": "46057bd99ace",
-    "crates/mobile/src/update.rs#fn note(": "b234661c4a30"
+    "crates/mobile/src/update.rs#fn note(": "587c8f85ea90"
   },
   "V01": {
     "crates/gui/src/window/pages.rs#fn vitals(": "8e0e85bee51c",

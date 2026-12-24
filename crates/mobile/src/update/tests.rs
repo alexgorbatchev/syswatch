@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use gpui::{px, size, Modifiers, TestAppContext, VisualTestContext};
-use gpui_mobile_updater::Update;
+use gpui_mobile_updater::{Notes, Update};
 
 use super::*;
 use crate::app::Phones;
@@ -14,7 +14,7 @@ const MB: u64 = 1024 * 1024;
 fn newer() -> Update {
     Update {
         version: "9.9.0".into(),
-        notes: "Better:\n• Faster".into(),
+        notes: Notes::parse("Better:\n• Faster"),
         size: 20 * MB,
     }
 }
@@ -92,7 +92,7 @@ fn every_state_shows_the_versions_and_what_can_be_done(cx: &mut TestAppContext) 
     let (reports, asked, cx) = open(&["box"], cx);
     let new = newer;
     let failed = |reason| State::Failed(new(), reason);
-    let cases: [(State, &[&str], Option<Ask>); 9] = [
+    let cases: [(State, &[&str], Option<Ask>); 10] = [
         (State::Checking, &["update-wait"], None),
         (
             State::Current,
@@ -107,6 +107,15 @@ fn every_state_shows_the_versions_and_what_can_be_done(cx: &mut TestAppContext) 
         (
             State::Available(new()),
             &["version-new", "update-act", "update-notes"],
+            Some(Ask::Install),
+        ),
+        // Releases from before notes were required.
+        (
+            State::Available(Update {
+                notes: None,
+                ..new()
+            }),
+            &["version-new", "update-act"],
             Some(Ask::Install),
         ),
         (
