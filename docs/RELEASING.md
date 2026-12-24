@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-30 20:37
-last_modified: 2026-12-24 07:50
+last_modified: 2026-12-24 10:52
 status: current
 ---
 
@@ -45,6 +45,13 @@ Never replace the package of a published release: `update.json` holds its checks
   Keep the key out of this repository, and keep a copy of it.
 - A Developer ID Application identity in the keychain and a `notarytool`
   keychain profile; see the `apple-notarize-app` skill.
+
+Over SSH the login keychain is locked and macOS allows 256 open files. Docker then
+cannot fetch even public images, because it asks the keychain for a login. Point
+`DOCKER_CONFIG` at a directory whose `config.json` has an entry in `auths`, such as
+`{"auths": {"registry.invalid": {}}}`, with links to `contexts` and `cli-plugins` of
+`~/.docker`. Run `ulimit -n 8192` before `just mobile test`, which opens more files than
+that.
 
 ## Release
 
