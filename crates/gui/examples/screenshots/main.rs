@@ -71,12 +71,15 @@ enum Do {
     /// A process membership change on the example machine.
     Churn(u32, u32),
     Wait(Duration),
+    /// Save so many frames of a clip for the glossary, with new samples or without.
+    Film(u32, bool),
 }
 
 /// A name, an appearance, a window size and what to do first.
 type State = (&'static str, WindowAppearance, (f32, f32), Vec<Do>);
 
 const LARGE: (f32, f32) = (1400., 940.);
+const NARROW: (f32, f32) = (640., 760.);
 
 struct Env {
     monitor: Entity<Monitor>,
@@ -213,7 +216,9 @@ fn scene_from_state(state: State) -> Scene<Env, MainWindow> {
         .iter()
         .any(|step| matches!(step, Do::Width(_) | Do::Charts(_)));
     let is_past = steps.iter().any(|step| matches!(step, Do::Past));
-    let is_churn = steps.iter().any(|step| matches!(step, Do::Churn(..)));
+    let is_churn = steps
+        .iter()
+        .any(|step| matches!(step, Do::Churn(..) | Do::Film(..)));
     let chart_gaps = steps.iter().any(|step| matches!(step, Do::ChartGaps));
     let workload_annotations = match name {
         "workloads-before" => Some(false),
@@ -311,12 +316,50 @@ fn scene_from_state(state: State) -> Scene<Env, MainWindow> {
         });
 
     if !steps.is_empty() {
-        scene = scene.step(move |driver, env| run_steps(&steps, driver, env));
+        scene = scene.step(move |driver, env| run_steps(name, &steps, driver, env));
     }
     scene
 }
 
-fn run_steps(steps: &[Do], driver: &mut Driver<'_, MainWindow>, env: &Env) -> anyhow::Result<()> {
+/// Saves what the glossary makes a clip of: every frame after a twentieth of a second, and
+/// with samples four seconds of the made-up computer in each second.
+fn film(
+    name: &str,
+    frames: u32,
+    samples: bool,
+    driver: &mut Driver<'_, MainWindow>,
+    env: &Env,
+) -> anyhow::Result<()> {
+    let Ok(directory) = std::env::var("GLOSSARY_FRAMES") else {
+        return Ok(());
+    };
+    let directory = Path::new(&directory).join(name);
+    std::fs::create_dir_all(&directory)?;
+    // A scene may film more than once.
+    let filmed = std::fs::read_dir(&directory)?.count();
+    let root = env.active_root.borrow().clone();
+    for frame in 0..frames {
+        if let Some(root) = root.as_ref().filter(|_| samples && frame % 5 == 0) {
+            let sample = demo::at(DEMO_SECONDS + u64::from(frame / 5));
+            driver
+                .cx()
+                .update(|cx| root.update(cx, |monitor, cx| monitor.push(sample, cx)));
+        }
+        driver.advance(Duration::from_millis(50));
+        driver.settle()?;
+        let handle = driver.handle();
+        let picture = driver.cx().capture_screenshot(handle)?;
+        picture.save(directory.join(format!("{:04}.png", filmed + frame as usize)))?;
+    }
+    Ok(())
+}
+
+fn run_steps(
+    name: &str,
+    steps: &[Do],
+    driver: &mut Driver<'_, MainWindow>,
+    env: &Env,
+) -> anyhow::Result<()> {
     for step in steps {
         match step {
             Do::Run(command) => {
@@ -361,6 +404,7 @@ fn run_steps(steps: &[Do], driver: &mut Driver<'_, MainWindow>, env: &Env) -> an
             Do::Twice(x, y) => driver.double_click(*x, *y)?,
             Do::Rest => driver.advance(Duration::from_secs(1)),
             Do::Wait(duration) => driver.advance(*duration),
+            Do::Film(frames, samples) => film(name, *frames, *samples, driver, env)?,
             Do::Churn(started, exited) => {
                 let (started, exited) = (*started, *exited);
                 if let Some(root) = env.active_root.borrow().clone() {
@@ -616,6 +660,11 @@ fn states() -> Vec<State> {
         ("expanded-light", light, LARGE, expand()),
         ("cpu", dark, LARGE, show(View::Cpu)),
         ("memory", dark, LARGE, show(View::Memory)),
+        ("cpu-narrow", dark, NARROW, show(View::Cpu)),
+        ("memory-narrow", dark, NARROW, show(View::Memory)),
+        ("network-narrow", dark, NARROW, show(View::Network)),
+        ("disk-narrow", dark, NARROW, show(View::Disk)),
+        ("charts-film", dark, LARGE, vec![Do::Film(60, true)]),
         ("network", light, LARGE, show(View::Network)),
         ("disk", dark, LARGE, show(View::Disk)),
         (
@@ -742,7 +791,7 @@ fn states() -> Vec<State> {
             "sort-cpu",
             dark,
             LARGE,
-            vec![Width(360.), Pick(638., 404.), Point(2., 2.)],
+            vec![Width(360.), Pick(439., 404.), Point(2., 2.)],
         ),
         (
             "sort-memory",
@@ -751,10 +800,10 @@ fn states() -> Vec<State> {
             vec![
                 Width(360.),
                 Run(Command::Show(View::Processes)),
-                Pick(845., 112.),
+                Pick(592., 112.),
                 first(),
                 toggle(),
-                Point(845., 112.),
+                Point(592., 112.),
                 Rest,
             ],
         ),
@@ -762,19 +811,19 @@ fn states() -> Vec<State> {
             "sort-age",
             dark,
             LARGE,
-            vec![Width(360.), Pick(575., 404.), first(), toggle(), Point(2., 2.)],
+            vec![Width(360.), Pick(319., 404.), first(), toggle(), Point(2., 2.)],
         ),
         (
             "all-hosts-sort-age",
             light,
             LARGE,
-            all_hosts(vec![Width(360.), Pick(866., 680.), Point(2., 2.)]),
+            all_hosts(vec![Width(360.), Pick(366., 680.), Point(2., 2.)]),
         ),
         (
             "all-hosts-sort",
             dark,
             LARGE,
-            all_hosts(vec![Width(360.), Pick(489., 680.), Point(2., 2.)]),
+            all_hosts(vec![Width(360.), Pick(514., 680.), Point(2., 2.)]),
         ),
         (
             "details-wide",
@@ -813,6 +862,18 @@ fn states() -> Vec<State> {
         ("activity-dark", dark, LARGE, activity(true, Duration::ZERO)),
         ("activity-narrow", light, (760., 940.), activity(true, Duration::ZERO)),
         ("activity-fading", light, LARGE, activity(true, Duration::from_millis(3_600))),
+        (
+            "activity-film",
+            dark,
+            LARGE,
+            process_layout(vec![
+                Do::Churn(1, 0),
+                Do::Wait(Duration::from_secs(6)),
+                Do::Film(10, false),
+                Do::Churn(3, 5),
+                Do::Film(110, false),
+            ]),
+        ),
         ("activity-settled", light, LARGE, activity(true, Duration::from_secs(5))),
         (
             "processes",

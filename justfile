@@ -64,8 +64,16 @@ idle-memory: gui::build
 snaps:
     scripts/snaps.sh
 
+# Renew the pictures of the interface glossary, of all entries or of these codes
+glossary *codes:
+    node glossary/refresh.mjs "$@"
+
+# Fail if the entries, captures and pictures of the glossary disagree
+glossary-check:
+    node glossary/refresh.mjs --offline
+
 # Validate without modifying files
-check: fmt-check lint test profile
+check: fmt-check glossary-check lint test profile
 
 # Build release binaries into bin/
 build: terminal::build gui::build

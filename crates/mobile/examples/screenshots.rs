@@ -31,18 +31,22 @@ type Steps = fn(&mut Driver<'_, Phones>) -> anyhow::Result<()>;
 struct Env {
     hosts: Entity<Hosts>,
     none: Entity<Hosts>,
+    /// The film brings them measurements and time that no other screen is to show.
+    film: Entity<Hosts>,
 }
 
 fn setup_headless(cx: &mut HeadlessAppContext) -> anyhow::Result<Env> {
     let hosts = hosts(cx)?;
     let none = cx.update(empty_hosts)?;
-    Ok(Env { hosts, none })
+    let film = self::hosts(cx)?;
+    Ok(Env { hosts, none, film })
 }
 
 fn setup_live(cx: &mut App) -> anyhow::Result<Env> {
     let hosts = hosts_in_app(cx)?;
     let none = empty_hosts(cx)?;
-    Ok(Env { hosts, none })
+    let film = hosts_in_app(cx)?;
+    Ok(Env { hosts, none, film })
 }
 
 fn empty_hosts(cx: &mut App) -> anyhow::Result<Entity<Hosts>> {
@@ -52,13 +56,15 @@ fn empty_hosts(cx: &mut App) -> anyhow::Result<Entity<Hosts>> {
 }
 
 fn scene(
-    (name, appearance, some, steps): (&str, WindowAppearance, bool, Steps),
+    (name, appearance, some, steps): (&'static str, WindowAppearance, bool, Steps),
 ) -> Scene<Env, Phones> {
     Scene::new(name)
         .size(411., 840.)
         .appearance(appearance)
         .view(move |env: &Env, window, cx| {
-            let shown = if some {
+            let shown = if name == "charts-film" {
+                env.film.clone()
+            } else if some {
                 env.hosts.clone()
             } else {
                 env.none.clone()
@@ -70,7 +76,7 @@ fn scene(
 
 fn main() -> anyhow::Result<()> {
     let (dark, light) = (WindowAppearance::Dark, WindowAppearance::Light);
-    let screens: [(&str, WindowAppearance, bool, Steps); 23] = [
+    let screens: [(&'static str, WindowAppearance, bool, Steps); 24] = [
         ("hosts", dark, true, |_| Ok(())),
         ("hosts-light", light, true, |_| Ok(())),
         ("none", dark, false, |_| Ok(())),
@@ -129,6 +135,7 @@ fn main() -> anyhow::Result<()> {
         // These change what others show.
         ("gone", dark, true, gone),
         ("question", light, true, question),
+        ("charts-film", dark, true, film),
     ];
 
     Runner::with_setup("syswatch-mobile", setup_headless)
@@ -229,6 +236,33 @@ fn row(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
             });
         }
     })
+}
+
+/// Saves what the glossary makes a clip of: four seconds of measurements in each second.
+fn film(driver: &mut Driver<'_, Phones>) -> anyhow::Result<()> {
+    host(driver)?;
+    let Ok(directory) = std::env::var("GLOSSARY_FRAMES") else {
+        return Ok(());
+    };
+    let directory = std::path::Path::new(&directory).join("charts-film");
+    std::fs::create_dir_all(&directory)?;
+    for frame in 0..60 {
+        if frame % 5 == 0 {
+            step(driver, |view, _, cx| {
+                let studio = view.hosts().read(cx).get("studio");
+                if let Some(monitor) = studio.map(|host| host.monitor.clone()) {
+                    let sample = demo::at(DEMO_SECONDS + frame / 5);
+                    monitor.update(cx, |monitor, cx| monitor.push(sample, cx));
+                }
+            })?;
+        }
+        driver.advance(Duration::from_millis(50));
+        driver.settle()?;
+        let handle = driver.handle();
+        let picture = driver.cx().capture_screenshot(handle)?;
+        picture.save(directory.join(format!("{frame:04}.png")))?;
+    }
+    Ok(())
 }
 
 /// A row whose processes ended while it was shown.

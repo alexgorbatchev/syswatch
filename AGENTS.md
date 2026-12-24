@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-05 08:31
+last_modified: 2026-12-23 16:13
 status: current
 ---
 
@@ -36,6 +36,8 @@ over SSH, with their own commands or with a copy of the CLI.
   the Android package:
   `just mobile package [release|profiling] [target ...]`, `x86_64-linux-android` for an
   emulator. Debug builds crash in emulators.
+- Renew the pictures of the interface glossary, which needs Node and ffmpeg:
+  `just glossary [code ...]`; check it without rendering: `just glossary-check`.
 - Build into `bin/`: `just build`. Package the app into `dist/`:
   `just gui package [target]`; `scripts/smoke-app.sh` launches a package.
 - Releases are built, signed and uploaded from an Apple Silicon Mac, Linux through
@@ -61,6 +63,8 @@ over SSH, with their own commands or with a copy of the CLI.
 - `scripts/profile`: tools that measure the running app and tell where its time goes.
 - `crates/cli`: the `syswatch` command, on `cli-command-kit`.
 - `skills/syswatch/SKILL.md`: the CLI's agent skill.
+- `glossary`: names and pictures of the parts of both apps. `site/entries.js` holds the
+  entries and `captures.mjs` the scene and the box that each picture shows.
 
 ## Product intent
 
@@ -260,6 +264,9 @@ over SSH, with their own commands or with a copy of the CLI.
   effect.
 - Show only the made-up computer of `crates/gui/examples/screenshots/demo.rs` in anything
   public. Renew the README's pictures with `just snaps` only for a release.
+- Codes in requests, such as `L03`, refer to the entries of `glossary/site/entries.js`. When a
+  change alters a listed part, renew its pictures with `just glossary` and correct its text
+  in the same commit. Never reuse or renumber a code.
 - Persist standing guidance here by updating the relevant rule in place. Keep
   task history, progress, handoffs, and temporary approvals out of this file.
 - Never publish releases, tags, packages, or production deployments without

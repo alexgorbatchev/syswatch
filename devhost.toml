@@ -1,0 +1,10 @@
+name = "syswatch"
+
+[services.glossary]
+serve = "glossary/site"
+host = "syswatch"
+primary = true
+health.http = "/index.html"
+
+[devtools]
+idleTimeout = "0s"
