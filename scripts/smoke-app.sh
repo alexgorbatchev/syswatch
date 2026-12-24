@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Launch a packaged app, save a screenshot and fail unless it draws and stays up.
+# Where macOS allows no screenshot, as over SSH, its window has to be on the screen.
 set -euo pipefail
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
@@ -23,7 +24,10 @@ if [ "$(uname -s)" = Darwin ]; then
   kill -0 "$app"
   if ! perl -e 'alarm 15; exec @ARGV' agent-snip screen capture -o "$screenshot"; then
     echo "agent-snip screen capture timed out or needs macOS Screen Recording permission; falling back to screencapture -x" >&2
-    screencapture -x "$screenshot"
+    if ! screencapture -x "$screenshot"; then
+      echo "no picture of the app: allow Screen Recording, or run this at the Mac" >&2
+      swift "$(dirname "$0")/mac-window.swift" "$app"
+    fi
   fi
   exit 0
 fi

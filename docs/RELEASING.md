@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-30 20:37
-last_modified: 2026-12-23 16:00
+last_modified: 2026-12-24 07:50
 status: current
 ---
 
@@ -58,7 +58,8 @@ Never replace the package of a published release: `update.json` holds its checks
    runs each command it can, and launches the Apple Silicon app here, early,
    and each Linux app on a virtual display. Keep the screen unlocked until the
    macOS launch is done; emulated x86_64 Linux builds take about an hour.
-   Launch screenshots go to `launch/` there; look at them. The x86_64 macOS
+   Launch screenshots go to `launch/` there; look at them. Over SSH macOS allows
+   none of its own app, whose window has to be on the screen instead. The x86_64 macOS
    app is built but not launched. The phone app is built and its signer checked;
    install it on a phone or emulator to launch it.
 4. `SIGNING_IDENTITY=<Developer ID Application> just release-sign` signs the
