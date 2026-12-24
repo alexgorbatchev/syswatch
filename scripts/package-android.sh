@@ -27,6 +27,7 @@ for target in "${targets[@]}"; do
   cargo build --locked -p syswatch-mobile --lib --target "$target" --profile "$profile"
 done
 
+mkdir -p "$root/.cache"
 work=$(mktemp -d "$root/.cache/apk.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 source=crates/mobile/android
