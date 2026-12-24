@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 16:39
-last_modified: 2026-12-23 16:13
+last_modified: 2026-12-23 17:05
 status: current
 ---
 
@@ -264,9 +264,10 @@ over SSH, with their own commands or with a copy of the CLI.
   effect.
 - Show only the made-up computer of `crates/gui/examples/screenshots/demo.rs` in anything
   public. Renew the README's pictures with `just snaps` only for a release.
-- Codes in requests, such as `L03`, refer to the entries of `glossary/site/entries.js`. When a
-  change alters a listed part, renew its pictures with `just glossary` and correct its text
-  in the same commit. Never reuse or renumber a code.
+- Codes in requests, such as `L03`, refer to the entries of `glossary/site/entries.js`. Update
+  the glossary in the same commit as a change to the interface: renew the pictures of a
+  changed part with `just glossary` and correct its text, add an entry for a new part worth
+  naming, and move the code of a removed part to `retired`. Never reuse or renumber a code.
 - Persist standing guidance here by updating the relevant rule in place. Keep
   task history, progress, handoffs, and temporary approvals out of this file.
 - Never publish releases, tags, packages, or production deployments without
