@@ -76,7 +76,7 @@ case "$target" in
     codesign --verify --strict "$bundle"
     tar czf "dist/$archive" -C "$stage/volume" SysWatch.app
     ln -s /Applications "$stage/volume/Applications"
-    hdiutil create -ov -volname SysWatch -srcfolder "$stage/volume" -format UDZO "dist/$name.dmg"
+    bash scripts/make-dmg.sh "$stage/volume" "dist/$name.dmg"
     ;;
   *-linux-gnu)
     name="syswatch-app-linux-$arch-$version"
