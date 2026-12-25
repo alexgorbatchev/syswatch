@@ -62,7 +62,7 @@ fn discover(cwd: &Path) -> Option<ProjectIdentity> {
 
 /// The host and repository an origin names, without credentials.
 pub(crate) fn remote_identity(origin: &str) -> Option<(String, String)> {
-    let url = gix_url::parse(origin.into()).ok()?;
+    let url = gix_url::parse(origin).ok()?;
     let mut host = url.host()?.to_ascii_lowercase();
     if let Some(port) = url.port {
         let standard = matches!(

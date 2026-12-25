@@ -791,6 +791,8 @@ fn parse_macos_lsof_connections(text: &str) -> Vec<ConnectionDetail> {
         pid: None,
         process_name: None,
         kernel_rtt_us: None,
+        rx_bytes: None,
+        tx_bytes: None,
     };
     let mut connected = false;
     let address = |text: &str| text.trim_matches(|c| c == '[' || c == ']').to_string();
@@ -1261,6 +1263,8 @@ time,,bytes_in,bytes_out,
             pid: Some(pid),
             process_name: Some(name.into()),
             kernel_rtt_us: None,
+            rx_bytes: None,
+            tx_bytes: None,
         }
     }
 

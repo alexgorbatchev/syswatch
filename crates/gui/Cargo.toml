@@ -22,13 +22,13 @@ syswatch-pairing = { workspace = true }
 syswatch-reader = { path = "../reader" }
 anyhow = { workspace = true }
 async-channel = "2.5"
-dirs = "5"
+dirs = "7"
 serde = { workspace = true }
 serde_json = { workspace = true }
 # The component library of t3code-rust, and its extensions. Ely requires this
 # exact GPUI release.
 ely-core = { version = "=0.2.0", default-features = false }
-gpui-components = { git = "https://github.com/alexgorbatchev/gpui-components", rev = "01ee5867e5f17a8cfe4e9d10c2d9a60af3df5e93" }
+gpui-components = { git = "https://github.com/alexgorbatchev/gpui-components", rev = "7c130de071b98a7eb262889af398af6e866df8ea" }
 # The published snapshot of Zed's GPUI. Platform crates are pinned to the same
 # release because they share unversioned internals.
 gpui = { package = "gpui-pre", version = "=0.3.10" }

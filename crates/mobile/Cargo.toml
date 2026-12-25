@@ -21,13 +21,23 @@ anyhow = { workspace = true }
 async-channel = "2.5"
 serde = { workspace = true }
 serde_json = { workspace = true }
-getrandom = "0.3"
+getrandom = "0.4"
 ely-core = { version = "=0.2.0", default-features = false }
 gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
 # Everywhere for what it reports; only Android's half does anything.
-gpui-mobile-updater = { git = "https://github.com/alexgorbatchev/gpui-mobile-updater", rev = "741e123a3b4b42f5488afd339ad7e96d530549e8" }
+gpui-mobile-updater = { git = "https://github.com/alexgorbatchev/gpui-mobile-updater", rev = "9063cab51edcafcc87c1f062a4abc83e875f639c" }
 # SSH in this process: a phone has no `ssh` to run.
-russh = { version = "0.65", default-features = false, features = ["flate2", "ring", "rsa"] }
+# Keep protocol options that russh exposed before they became feature-gated.
+russh = { version = "0.67", default-features = false, features = [
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "flate2",
+    "kex-dh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "ring",
+    "rsa",
+] }
 tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "time"] }
 
 [target.'cfg(target_os = "android")'.dependencies]

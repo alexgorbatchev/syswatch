@@ -201,13 +201,12 @@ async fn reach(
     through: Option<&Handle<Door>>,
 ) -> Result<Handle<Door>, String> {
     let known = store.keys_of(hop);
-    let config = Arc::new(client::Config {
-        keepalive_interval: Some(ALIVE),
-        keepalive_max: 3,
-        nodelay: true,
-        preferred: preferred(&known),
-        ..client::Config::default()
-    });
+    let mut config = client::Config::default();
+    config.keepalive_interval = Some(ALIVE);
+    config.keepalive_max = 3;
+    config.nodelay = true;
+    config.preferred = preferred(&known);
+    let config = Arc::new(config);
     let refused = Arc::default();
     let door = Door {
         hop: hop.clone(),

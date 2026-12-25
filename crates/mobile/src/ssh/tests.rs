@@ -258,13 +258,12 @@ fn start(machine: Machine) -> Running {
     let server = std::thread::spawn(move || {
         let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
         runtime.block_on(async move {
-            let config = Arc::new(server::Config {
-                keys: vec![PrivateKey::clone(&host_key)],
-                auth_rejection_time: Duration::ZERO,
-                methods: methods(&serving),
-                preferred: preferred(&[]),
-                ..server::Config::default()
-            });
+            let mut config = server::Config::default();
+            config.keys = vec![PrivateKey::clone(&host_key)];
+            config.auth_rejection_time = Duration::ZERO;
+            config.methods = methods(&serving);
+            config.preferred = preferred(&[]);
+            let config = Arc::new(config);
             let listener = TcpListener::from_std(listener).unwrap();
             loop {
                 let accepted = tokio::select! {
@@ -577,4 +576,15 @@ fn the_kind_of_key_a_host_is_known_by_comes_first() {
     );
     assert!(matches!(first("ssh-rsa AAAA"), Algorithm::Rsa { .. }));
     assert_eq!(preferred(&[]).key, Preferred::default().key);
+}
+
+#[test]
+fn aes_and_supported_key_exchanges_are_offered() {
+    let options = preferred(&[]);
+    for cipher in ["aes256-gcm@openssh.com", "aes256-ctr"] {
+        assert!(options.cipher.iter().any(|name| name.as_ref() == cipher));
+    }
+    for exchange in ["diffie-hellman-group14-sha256", "mlkem768x25519-sha256"] {
+        assert!(options.kex.iter().any(|name| name.as_ref() == exchange));
+    }
 }
